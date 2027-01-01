@@ -16,7 +16,9 @@ use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string};
+use objc2_foundation::{
+    NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string,
+};
 
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
@@ -382,6 +384,25 @@ fn tolerance(wakeup: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reporting_a_failed_save_does_not_wait_for_the_main_thread() {
+        // As in the running app, an observer on the main queue. No test thread
+        // serves that queue.
+        on_main_queue(
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(SAVE_FAILED),
+            || {},
+        );
+        let (done, finished) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            announce_save_failure();
+            done.send(()).unwrap();
+        });
+
+        assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
 
     #[test]
     fn only_countdown_steps_are_exact() {
