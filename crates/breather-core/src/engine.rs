@@ -2,6 +2,7 @@ mod actions;
 mod away;
 mod command;
 mod menu_view;
+mod pause;
 mod record;
 mod rules;
 #[cfg(test)]
@@ -185,7 +186,7 @@ pub struct Engine {
     /// One per break, in the order of `config.breaks`.
     slots: Vec<Slot>,
     running: Option<Running>,
-    pause: Option<command::Pause>,
+    pause: Option<pause::Pause>,
     away_since: Option<Timestamp>,
     menu: Option<MenuView>,
     rng: Rng,
