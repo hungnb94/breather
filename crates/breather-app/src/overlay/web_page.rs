@@ -34,7 +34,7 @@ const LOAD_REPLACED: isize = -999;
 /// No page learns where the Mac is.
 const NO_LOCATION: &str = "Object.defineProperty(Navigator.prototype, 'geolocation', \
     { get: () => undefined, configurable: false });";
-/// Removes what the content rules do not see.
+/// A second layer under Lockdown Mode, as a worker never runs it.
 const NO_PEERS: &str = "\
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
     Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
@@ -61,6 +61,12 @@ impl Source {
             }
             Self::Site(_) => scheme.eq_ignore_ascii_case("https"),
         }
+    }
+
+    /// Whether the page runs in Lockdown Mode. The content rules do not see
+    /// WebTransport or WebRTC, and no script reaches into a worker.
+    fn locks_down(&self) -> bool {
+        matches!(self, Self::Folder { .. })
     }
 
     /// The name and the text of the content rules. A rule's filter has no
@@ -361,7 +367,7 @@ impl PageDelegate {
 
 /// A new view with no memory of earlier ones: nothing is stored, and no script
 /// opens a window or plays a sound by itself.
-fn locked_view(frame: NSRect, scripts: &[&str], mtm: MainThreadMarker) -> Retained<PageView> {
+fn locked_view(frame: NSRect, source: &Source, mtm: MainThreadMarker) -> Retained<PageView> {
     // SAFETY: a new configuration is set up before a view copies it.
     let configuration = unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
@@ -370,7 +376,12 @@ fn locked_view(frame: NSRect, scripts: &[&str], mtm: MainThreadMarker) -> Retain
             .preferences()
             .setJavaScriptCanOpenWindowsAutomatically(false);
         configuration.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All);
-        for script in scripts {
+        if source.locks_down() {
+            configuration
+                .defaultWebpagePreferences()
+                .setLockdownModeEnabled(true);
+        }
+        for script in source.scripts() {
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                 WKUserScript::alloc(mtm),
                 &NSString::from_str(script),
@@ -442,7 +453,7 @@ pub struct WebPage {
 impl WebPage {
     /// A page that fills `frame` and stays unseen until it has loaded.
     pub fn new(source: Source, frame: NSRect, loads: &Loads, mtm: MainThreadMarker) -> Self {
-        let view = locked_view(frame, source.scripts(), mtm);
+        let view = locked_view(frame, &source, mtm);
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -563,6 +574,12 @@ mod tests {
         assert!(!rules.contains('|'));
         let scripts = local().scripts();
         assert!(scripts.iter().any(|s| s.contains("RTCPeerConnection")));
+    }
+
+    #[test]
+    fn only_a_local_page_is_locked_down() {
+        assert!(local().locks_down());
+        assert!(!Source::Site("https://example.org/".to_owned()).locks_down());
     }
 
     #[test]
