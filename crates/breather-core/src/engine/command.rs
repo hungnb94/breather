@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use super::{Button, Effect, Engine};
+use super::{Button, Effect, Engine, Postponed};
 use crate::config::{BreakId, Schedule, Span};
 use crate::schedule::next_due_within;
 
@@ -63,6 +63,7 @@ impl Engine {
             Command::Resume => self.resume(now),
             Command::Reset => {
                 for index in 0..self.slots.len() {
+                    self.slots[index].skipped = None;
                     self.schedule(index, now);
                 }
             }
@@ -99,6 +100,7 @@ impl Engine {
         slot.postpones.record(now);
         let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
+        slot.postponed = Some(Postponed::Length);
         let id = slot.id;
         effects.push(Effect::EndBreak(id));
         self.count_again(id, now);
@@ -135,8 +137,12 @@ impl Engine {
             return;
         }
         let delay = self.postpone_delay(index);
+        let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
+        if !slot.counts_down(schedule) {
+            slot.postponed = Some(Postponed::Time);
+        }
         slot.due = slot
             .due
             .and_then(|due| due.checked_add(delay).ok());
@@ -157,7 +163,11 @@ impl Engine {
         slot.skips.record(now);
         slot.skips.next_occurrence();
         slot.postpones.next_occurrence();
+        slot.postponed = None;
         let entry = &mut self.config.breaks[index];
+        if matches!(entry.schedule, Schedule::Hourly { .. }) {
+            slot.skipped = Some(due);
+        }
         let skipped = due.to_zoned_datetime(now.time_zone().clone());
         slot.due = next_due_within(
             &entry.schedule,
@@ -188,7 +198,7 @@ impl Engine {
         }
     }
 
-    /// Countdowns continue where the pause froze them. Fixed times are looked
+    /// Countdowns continue where the pause froze them. Times of day are looked
     /// up again, so that none that passed during the pause fires late.
     fn resume(&mut self, now: &ZonedDateTime) {
         let Some(pause) = self.pause.take() else {
@@ -196,17 +206,14 @@ impl Engine {
         };
         self.rest_floor = now.timestamp();
         for index in 0..self.slots.len() {
-            match self.config.breaks[index].schedule {
-                Schedule::Every { .. } | Schedule::Random { .. } => {
-                    let slot = &mut self.slots[index];
-                    let frozen = now
-                        .timestamp()
-                        .duration_since(pause.since.max(slot.counted_at));
-                    slot.due = slot.due.and_then(|due| due.checked_add(frozen).ok());
-                }
-                Schedule::Once { .. } | Schedule::Hourly { .. } | Schedule::Manual => {
-                    self.schedule(index, now);
-                }
+            let slot = &mut self.slots[index];
+            if slot.counts_down(&self.config.breaks[index].schedule) {
+                let frozen = now
+                    .timestamp()
+                    .duration_since(pause.since.max(slot.counted_at));
+                slot.due = slot.due.and_then(|due| due.checked_add(frozen).ok());
+            } else if slot.looks_up(now.timestamp()) {
+                self.schedule(index, now);
             }
         }
     }

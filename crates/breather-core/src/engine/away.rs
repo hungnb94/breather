@@ -2,8 +2,12 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use super::{Effect, Engine, until};
+use super::{Effect, Engine, Slot, until};
 use crate::config::Schedule;
+
+// A clock set back further than this is a new time, not a correction, and what
+// was skipped before says nothing about it.
+const LARGEST_CORRECTION: SignedDuration = SignedDuration::from_secs(3600);
 
 impl Engine {
     pub(super) fn go_away(&mut self, now: &ZonedDateTime) {
@@ -25,7 +29,7 @@ impl Engine {
         self.follow_rest(now, absent);
         self.rest = None;
         self.rest_floor = now_at;
-        self.look_up_fixed_times(now, |due| due <= now_at);
+        self.look_up_fixed_times(now, |_, _, due| due <= now_at);
     }
 
     /// Countdowns keep their length when the clock is set to another time.
@@ -33,10 +37,10 @@ impl Engine {
     pub(super) fn clock_changed(&mut self, now: &ZonedDateTime, shift: SignedDuration) {
         let moved = |at: Timestamp| at.checked_add(shift).unwrap_or(at);
         for (slot, entry) in self.slots.iter_mut().zip(&self.config.breaks) {
-            if matches!(
-                entry.schedule,
-                Schedule::Every { .. } | Schedule::Random { .. }
-            ) {
+            if shift < -LARGEST_CORRECTION {
+                slot.skipped = None;
+            }
+            if slot.counts_down(&entry.schedule) {
                 slot.due = slot.due.map(moved);
                 slot.counted_at = moved(slot.counted_at);
             }
@@ -54,16 +58,22 @@ impl Engine {
         }
         self.rest_floor = moved(self.rest_floor);
         self.away_since = self.away_since.map(moved);
-        self.look_up_fixed_times(now, |_| true);
+        let now_at = now.timestamp();
+        self.look_up_fixed_times(now, |slot, schedule, _| {
+            !slot.counts_down(schedule) && slot.looks_up(now_at)
+        });
     }
 
-    fn look_up_fixed_times(&mut self, now: &ZonedDateTime, stale: impl Fn(Timestamp) -> bool) {
+    fn look_up_fixed_times(
+        &mut self,
+        now: &ZonedDateTime,
+        stale: impl Fn(&Slot, &Schedule, Timestamp) -> bool,
+    ) {
         for index in 0..self.slots.len() {
-            let fixed = matches!(
-                self.config.breaks[index].schedule,
-                Schedule::Once { .. } | Schedule::Hourly { .. }
-            );
-            if fixed && self.slots[index].due.is_some_and(&stale) {
+            let schedule = &self.config.breaks[index].schedule;
+            let fixed = matches!(schedule, Schedule::Once { .. } | Schedule::Hourly { .. });
+            let slot = &self.slots[index];
+            if fixed && slot.due.is_some_and(|due| stale(slot, schedule, due)) {
                 self.schedule(index, now);
             }
         }

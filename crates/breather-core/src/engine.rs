@@ -70,6 +70,14 @@ pub struct BreakView {
     pub lock_remaining: Duration,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Postponed {
+    /// Put off while on screen: a length of time, which counts down.
+    Length,
+    /// A fixed time moved on, which stays a time of day.
+    Time,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Slot {
     id: BreakId,
@@ -78,6 +86,9 @@ struct Slot {
     counted_at: Timestamp,
     /// Lost its turn; counts again once the running break ends.
     deferred: bool,
+    postponed: Option<Postponed>,
+    /// The fixed time the user skipped; nothing up to it is due again.
+    skipped: Option<Timestamp>,
     postpones: Usage,
     skips: Usage,
 }
@@ -339,6 +350,7 @@ impl Engine {
             let keeps_countdown = previous.is_some_and(|(_, before)| same_timing(before, entry));
             if !keeps_countdown {
                 slot.set_due(None, now.timestamp());
+                slot.skipped = None;
             }
             self.slots.push(slot);
             if !keeps_countdown && self.running.is_none_or(|running| running.id != entry.id) {
@@ -361,10 +373,16 @@ impl Engine {
     /// Sets the next due time counted from `now`, and switches off a one-time
     /// break whose moment has passed.
     fn schedule(&mut self, index: usize, now: &ZonedDateTime) {
+        let from = match self.slots[index].skipped {
+            Some(skipped) if skipped > now.timestamp() => {
+                skipped.to_zoned_datetime(now.time_zone().clone())
+            }
+            _ => now.clone(),
+        };
         let entry = &mut self.config.breaks[index];
         let mut due = None;
         if entry.enabled {
-            due = next_due_within(&entry.schedule, &entry.active_hours, now, &mut self.rng);
+            due = next_due_within(&entry.schedule, &entry.active_hours, &from, &mut self.rng);
             let passed = due.is_none()
                 && matches!(entry.schedule, Schedule::Once { .. })
                 && next_due(&entry.schedule, now, &mut self.rng).is_none();
@@ -379,6 +397,7 @@ impl Engine {
     fn defer(&mut self, index: usize) {
         let slot = &mut self.slots[index];
         slot.due = None;
+        slot.postponed = None;
         slot.deferred = true;
     }
 
@@ -425,6 +444,8 @@ impl Slot {
             due: None,
             counted_at: now,
             deferred: false,
+            postponed: None,
+            skipped: None,
             postpones: Usage::default(),
             skips: Usage::default(),
         }
@@ -434,6 +455,18 @@ impl Slot {
         self.due = due;
         self.counted_at = now;
         self.deferred = false;
+        self.postponed = None;
+    }
+
+    /// Whether `due` is a length of time left rather than a time of day.
+    fn counts_down(&self, schedule: &Schedule) -> bool {
+        self.postponed == Some(Postponed::Length)
+            || matches!(schedule, Schedule::Every { .. } | Schedule::Random { .. })
+    }
+
+    /// Whether a time of day has to be taken from the schedule again.
+    fn looks_up(&self, now: Timestamp) -> bool {
+        self.postponed != Some(Postponed::Time) || self.due.is_none_or(|due| due <= now)
     }
 }
 

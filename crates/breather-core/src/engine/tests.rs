@@ -618,3 +618,86 @@ fn a_new_time_zone_moves_a_one_time_break() {
     // 09:00 UTC is 16:00 there.
     assert_eq!(status(&harness), next("a", 2 * 3600));
 }
+
+/// One break at half past every hour, or once at `at`, with 5-minute postpones.
+fn fixed(at: Option<&str>) -> Harness {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = at.map_or_else(
+        || Schedule::Hourly {
+            minutes: vec![Minute::try_from(30).unwrap()],
+        },
+        |at| Schedule::Once {
+            at: at.parse().unwrap(),
+        },
+    );
+    Harness::new(config)
+}
+
+fn pause_and_resume(harness: &mut Harness) {
+    command(harness, Command::Pause(None));
+    command(harness, Command::Resume);
+}
+
+fn set_clock_forward(harness: &mut Harness, secs: i64) {
+    let shift = SignedDuration::from_secs(secs);
+    harness.now = harness.now.checked_add(shift).unwrap();
+    harness.send(Event::ClockChanged { shift });
+}
+
+#[test]
+fn a_skipped_hourly_break_stays_skipped_after_resume_and_a_clock_change() {
+    let mut harness = fixed(None);
+    command(&mut harness, Command::SkipNext);
+    assert_eq!(status(&harness), next("a", 5400));
+    harness.skip_ahead(300);
+
+    pause_and_resume(&mut harness);
+    assert_eq!(status(&harness), next("a", 5100));
+
+    set_clock_forward(&mut harness, 60);
+    assert_eq!(status(&harness), next("a", 5040));
+}
+
+#[test]
+fn a_clock_set_far_back_forgets_the_skipped_time() {
+    let mut harness = fixed(None);
+    command(&mut harness, Command::SkipNext);
+
+    set_clock_forward(&mut harness, -24 * 3600);
+
+    assert_eq!(status(&harness), next("a", 1800));
+}
+
+#[test]
+fn a_postponed_fixed_time_survives_resume_and_a_clock_change() {
+    for (at, ahead) in [(None, 2100), (Some("2027-01-04T18:00:00"), 9 * 3600 + 300)] {
+        let mut harness = fixed(at);
+        command(&mut harness, Command::PostponeNext);
+        assert_eq!(status(&harness), next("a", ahead));
+        harness.skip_ahead(300);
+
+        pause_and_resume(&mut harness);
+        assert_eq!(status(&harness), next("a", ahead - 300));
+
+        set_clock_forward(&mut harness, 60);
+        assert_eq!(status(&harness), next("a", ahead - 360));
+    }
+}
+
+#[test]
+fn a_break_postponed_on_screen_counts_down_for_fixed_schedules_too() {
+    for at in [None, Some("2027-01-04T09:30:00")] {
+        let mut harness = fixed(at);
+        harness.run(1800);
+        command(&mut harness, Command::Postpone);
+
+        command(&mut harness, Command::Pause(None));
+        harness.skip_ahead(600);
+        command(&mut harness, Command::Resume);
+        assert_eq!(status(&harness), next("a", 300));
+
+        set_clock_forward(&mut harness, 3600);
+        assert_eq!(status(&harness), next("a", 300));
+        assert!(harness.engine.config().breaks[0].enabled);
+    }
+}
