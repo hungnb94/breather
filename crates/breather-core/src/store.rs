@@ -95,7 +95,8 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
 mod tests {
     use super::*;
     use crate::config::{
-        Action, ActionId, ActionKind, BreakId, Hotkey, HotkeyAction, Modifiers, SoundSource, Timing,
+        Action, ActionId, ActionKind, AppRef, AppliesTo, BreakId, CalendarFilter, Condition,
+        Hotkey, HotkeyAction, Modifiers, RuleOutcome, SoundSource, Timing,
     };
 
     fn changed_config() -> Config {
@@ -257,16 +258,74 @@ mod tests {
         let loaded = store.load().unwrap();
 
         assert_eq!(loaded.notice, None);
-        assert_eq!(loaded.config.version, 2);
+        assert_eq!(loaded.config.version, crate::config::CONFIG_VERSION);
         assert!(loaded.config.breaks.iter().all(|b| b.actions.is_empty()));
         assert!(loaded.config.general.hotkeys.is_empty());
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_1).unwrap();
-        expected["version"] = 2.into();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(
             fs::read(dir.path().join("config.v1.json")).unwrap(),
             VERSION_1
         );
+    }
+
+    const VERSION_2: &[u8] = include_bytes!("../tests/fixtures/config-v2.json");
+
+    #[test]
+    fn a_version_2_file_keeps_every_value_and_gains_no_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_2).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        assert!(loaded.config.rules.is_empty());
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_2).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v2.json")).unwrap(),
+            VERSION_2
+        );
+    }
+
+    #[test]
+    fn rules_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = changed_config();
+        let app = AppRef {
+            bundle_id: "us.zoom.xos".to_owned(),
+            name: "Zoom".to_owned(),
+        };
+        let filter = CalendarFilter {
+            calendars: vec!["work".to_owned()],
+            keywords: "họp, 会议".to_owned(),
+        };
+        for condition in [
+            Condition::AppInFront { app: app.clone() },
+            Condition::AppRunning { app },
+            Condition::FullScreen,
+            Condition::ScreenSaver,
+            Condition::CalendarEvent { filter },
+            Condition::Script {
+                path: "/tmp/check.sh".to_owned(),
+            },
+        ] {
+            config.add_rule(condition);
+        }
+        config.rules[0].outcome = RuleOutcome::Postpone { minutes: 5 };
+        config.rules[1].outcome = RuleOutcome::Rest;
+        config.rules[2].enabled = false;
+        config.rules[2].breaks = AppliesTo::Only {
+            breaks: vec![BreakId(2)],
+        };
+
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().config, config);
     }
 
     #[test]

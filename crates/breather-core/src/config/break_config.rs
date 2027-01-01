@@ -11,7 +11,7 @@ const INTERVAL_SECS: RangeInclusive<u32> = 1..=7 * 24 * 3600;
 // A fully transparent overlay would block every click while showing nothing.
 const OPACITY_PERCENT: RangeInclusive<u8> = 10..=100;
 const MAX_FADE_MS: u32 = 10_000;
-const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
+pub(super) const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
 const MAX_LOCK_SECS: u32 = 24 * 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

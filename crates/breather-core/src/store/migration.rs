@@ -12,6 +12,8 @@ const STEPS: [Step; CONFIG_VERSION as usize] = [
     // Version 2 adds actions and shortcuts, which a file without them has
     // none of.
     |_| {},
+    // Version 3 adds rules, which an older file has none of.
+    |_| {},
 ];
 
 /// Upgrades `document` in place and returns the version it had. `None` for a

@@ -2,6 +2,7 @@ mod action;
 mod break_config;
 mod break_list;
 mod hotkey;
+mod rule;
 
 use std::fmt;
 
@@ -15,14 +16,18 @@ pub use break_config::{
     NaturalBreak, Rgb, Schedule, ScreenScope, Span,
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
+pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub version: u32,
     pub breaks: Vec<BreakConfig>,
     pub general: General,
+    /// The upper rule wins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +56,8 @@ pub enum Field {
 pub enum ConfigError {
     DuplicateId(BreakId),
     OutOfRange { id: BreakId, field: Field },
+    DuplicateRuleId(RuleId),
+    RuleOutOfRange(RuleId),
 }
 
 impl fmt::Display for ConfigError {
@@ -60,6 +67,8 @@ impl fmt::Display for ConfigError {
             Self::OutOfRange { id, field } => {
                 write!(f, "break {}: {field:?} is out of range", id.0)
             }
+            Self::DuplicateRuleId(id) => write!(f, "two rules share the id {}", id.0),
+            Self::RuleOutOfRange(id) => write!(f, "rule {} is out of range", id.0),
         }
     }
 }
@@ -86,6 +95,7 @@ impl Default for Config {
                 BreakConfig::micro(BreakId(2)),
             ],
             general: General::default(),
+            rules: Vec::new(),
         }
     }
 }
@@ -97,6 +107,14 @@ impl Config {
                 return Err(ConfigError::DuplicateId(entry.id));
             }
             entry.validate()?;
+        }
+        for (index, rule) in self.rules.iter().enumerate() {
+            if repeats_an_id(&self.rules, index, |r| r.id) {
+                return Err(ConfigError::DuplicateRuleId(rule.id));
+            }
+            if !rule.is_valid() {
+                return Err(ConfigError::RuleOutOfRange(rule.id));
+            }
         }
         Ok(())
     }

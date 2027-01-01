@@ -1,4 +1,4 @@
-use super::{BreakConfig, BreakId, Config};
+use super::{AppliesTo, BreakConfig, BreakId, Config};
 
 impl Config {
     /// Appends a break with the Normal defaults and returns its id.
@@ -10,7 +10,8 @@ impl Config {
         id
     }
 
-    /// Inserts a copy right below the original. `None` if `id` is unknown.
+    /// Inserts a copy right below the original, under the same rules. `None`
+    /// if `id` is unknown.
     pub fn duplicate_break(&mut self, id: BreakId, name: impl Into<String>) -> Option<BreakId> {
         let index = self.position(id)?;
         let copy_id = self.next_id();
@@ -18,13 +19,27 @@ impl Config {
         copy.id = copy_id;
         copy.name = name.into();
         self.breaks.insert(index + 1, copy);
+        for rule in &mut self.rules {
+            if let AppliesTo::Only { breaks } = &mut rule.breaks
+                && breaks.contains(&id)
+            {
+                breaks.push(copy_id);
+            }
+        }
         Some(copy_id)
     }
 
     pub fn remove_break(&mut self, id: BreakId) -> bool {
-        self.position(id)
-            .map(|index| self.breaks.remove(index))
-            .is_some()
+        let Some(index) = self.position(id) else {
+            return false;
+        };
+        self.breaks.remove(index);
+        for rule in &mut self.rules {
+            if let AppliesTo::Only { breaks } = &mut rule.breaks {
+                breaks.retain(|kept| *kept != id);
+            }
+        }
+        true
     }
 
     pub fn rename_break(&mut self, id: BreakId, name: impl Into<String>) -> bool {
