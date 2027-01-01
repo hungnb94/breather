@@ -7,6 +7,7 @@ mod general;
 mod hours;
 mod natural_break;
 mod recorder;
+mod rules;
 mod schedule;
 mod sidebar;
 
@@ -137,8 +138,9 @@ define_class!(
             row: isize,
             _operation: NSTableViewDropOperation,
         ) -> NSDragOperation {
-            // Between two rows, and never below General.
-            let breaks = self.ivars().rows.borrow().len().saturating_sub(1);
+            // Between two breaks, and never below the pages under them.
+            let rows = self.ivars().rows.borrow().len();
+            let breaks = rows.saturating_sub(sidebar::FIXED_ROWS);
             let row = row.clamp(0, breaks.cast_signed());
             table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
             NSDragOperation::Move
@@ -277,7 +279,7 @@ impl Controller {
         self.ivars().language.get()
     }
 
-    /// Only breaks can be dragged, not General.
+    /// Only breaks can be dragged, not the pages under them.
     fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
         let rows = self.ivars().rows.borrow();
         let Selection::Break(id) = rows.get(usize::try_from(row).ok()?)?.selection else {
@@ -521,6 +523,10 @@ impl Controller {
             Selection::Break(id) => config
                 .break_by_id(id)
                 .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
+            Selection::Rules => {
+                rules::section(&mut form, &config, &self.ivars().runtime);
+                None
+            }
             Selection::General => {
                 general::section(&mut form, &config);
                 recorder::section(&mut form, &self.ivars().runtime);

@@ -547,6 +547,14 @@ impl<'a> Form<'a> {
         self.row("", &[&note]);
     }
 
+    /// A note that breaks into lines, for one too long for a line.
+    pub fn wrapping_note(&mut self, key: Key) {
+        let text = NSString::from_str(self.text_of(key));
+        let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
+        fix_width(&note, FAILURE_WIDTH);
+        self.row("", &[&note]);
+    }
+
     fn bind(
         &mut self,
         control: &NSControl,

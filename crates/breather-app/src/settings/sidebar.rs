@@ -4,6 +4,7 @@ use breather_core::i18n::{Key, Language};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
     Break(BreakId),
+    Rules,
     General,
 }
 
@@ -15,7 +16,10 @@ pub struct Row {
     pub dimmed: bool,
 }
 
-/// The breaks in their order, then General.
+/// The rows that follow the breaks and stay where they are.
+pub const FIXED_ROWS: usize = 2;
+
+/// The breaks in their order, then Rules and General.
 pub fn rows(config: &Config, language: Language) -> Vec<Row> {
     let breaks = config.breaks.iter().map(|entry| Row {
         selection: Selection::Break(entry.id),
@@ -26,12 +30,16 @@ pub fn rows(config: &Config, language: Language) -> Vec<Row> {
         },
         dimmed: !entry.enabled,
     });
-    let general = Row {
-        selection: Selection::General,
-        title: language.text(Key::General).to_owned(),
+    let page = |selection, title| Row {
+        selection,
+        title: language.text(title).to_owned(),
         dimmed: false,
     };
-    breaks.chain([general]).collect()
+    let pages: [Row; FIXED_ROWS] = [
+        page(Selection::Rules, Key::Rules),
+        page(Selection::General, Key::General),
+    ];
+    breaks.chain(pages).collect()
 }
 
 /// Where a dragged break ends up when it is dropped above the row `row`. The
@@ -70,6 +78,7 @@ mod tests {
             [
                 ("Normal".to_owned(), false),
                 ("Micro (off)".to_owned(), true),
+                ("Rules".to_owned(), false),
                 ("General".to_owned(), false),
             ]
         );

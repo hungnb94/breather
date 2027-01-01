@@ -217,4 +217,18 @@ messages! {
     HeldAsRest: "{condition}: counts as a rest", "{condition}: tính là đang nghỉ", "{condition}：视为正在休息";
     CheckingRuleScript: "Checking a rule’s script…", "Đang hỏi script của rule…", "正在检查规则脚本…";
     CountingAsRest: "You are resting", "Đang nghỉ", "正在休息中";
+    Rules: "Rules", "Quy tắc", "规则";
+    RulesIntro: "When a break is due, the first rule from the top that holds decides.", "Khi đến giờ nghỉ, quy tắc đúng đầu tiên tính từ trên xuống sẽ quyết định.", "休息时间到时，由从上往下第一条成立的规则决定。";
+    AddRule: "Add a rule…", "Thêm quy tắc…", "添加规则…";
+    AScriptSucceeds: "A script succeeds", "Script chạy thành công", "脚本运行成功";
+    RuleThen: "Then", "Thì", "则";
+    OutcomeSkip: "Skip the break", "Bỏ qua lượt nghỉ", "跳过本次休息";
+    OutcomePostpone: "Postpone the break", "Hoãn lượt nghỉ", "推迟本次休息";
+    OutcomeRest: "Count as a rest", "Coi như đang nghỉ", "视为正在休息";
+    RulePostponeMinutes: "Postpone by (min)", "Hoãn (phút)", "推迟（分钟）";
+    RuleBreaks: "Applies to", "Áp dụng cho", "适用于";
+    AllBreaks: "Every break", "Mọi giờ nghỉ", "所有休息";
+    ChosenBreaks: "Chosen breaks", "Giờ nghỉ được chọn", "所选休息";
+    RestRuleNote: "A break that ignores natural rests is not affected.", "Giờ nghỉ bỏ qua nghỉ tự nhiên không bị ảnh hưởng.", "忽略自然休息的休息不受影响。";
+    ScriptRuleNote: "The script runs only when a break is due and has 5 seconds. With “Count as a rest” it is asked again every minute.", "Script chỉ chạy khi đến giờ nghỉ và có 5 giây. Với “Coi như đang nghỉ”, script được hỏi lại mỗi phút.", "脚本仅在休息时间到时运行，限时 5 秒。选择“视为正在休息”时，每分钟再次运行。";
 }
