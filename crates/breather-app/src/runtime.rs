@@ -392,7 +392,6 @@ impl Runtime {
         }
     }
 
-    /// Shows the menu bar item; it fills on the next dispatch.
     fn take_log_answers(&self) {
         let answers: Vec<_> = self.logs.1.try_iter().collect();
         for answer in answers {
@@ -453,6 +452,7 @@ impl Runtime {
         }
     }
 
+    /// Shows the menu bar item; it fills on the next dispatch.
     pub fn show_menu_bar(self: &Rc<Self>, mtm: MainThreadMarker) {
         let menu_bar = MenuBar::new(Rc::downgrade(self), self.language.get(), mtm);
         self.menu_bar.replace(Some(menu_bar));
