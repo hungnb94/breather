@@ -2,6 +2,7 @@ mod menu_bar;
 mod notice;
 mod overlay;
 mod runtime;
+mod settings;
 mod system;
 
 use std::cell::RefCell;
@@ -12,7 +13,7 @@ use breather_core::engine::Engine;
 use breather_core::i18n::{Key, Language};
 use breather_core::store::{ConfigStore, Loaded};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem,
@@ -49,6 +50,12 @@ define_class!(
             }
         }
 
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+            self.ivars().runtime.show_settings();
+            false
+        }
+
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
             self.ivars().runtime.shut_down();
@@ -58,7 +65,7 @@ define_class!(
     impl AppDelegate {
         #[unsafe(method(showRequested:))]
         fn show_requested(&self, _notification: &NSNotification) {
-            NSApplication::sharedApplication(self.mtm()).activate();
+            self.ivars().runtime.show_settings();
         }
     }
 );
@@ -71,24 +78,50 @@ impl AppDelegate {
     }
 }
 
-/// Only Quit for now; its shortcut must work whenever the app is active.
+/// The menu of the app while one of its windows is in front. It carries the
+/// shortcuts for quitting, closing and editing text.
 fn install_main_menu(app: &NSApplication, language: Language, mtm: MainThreadMarker) {
-    // SAFETY: `terminate:` is a method of `NSApplication`, which receives the
-    // action through the responder chain.
-    let quit = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(language.text(Key::QuitApp)),
-            Some(sel!(terminate:)),
-            &NSString::from_str("q"),
-        )
+    let item = |title: Key, action: Sel, key: &str| {
+        // SAFETY: every action is a standard one, which goes to whoever in the
+        // responder chain answers it.
+        unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(language.text(title)),
+                Some(action),
+                &NSString::from_str(key),
+            )
+        }
     };
-    let app_menu = NSMenu::new(mtm);
-    app_menu.addItem(&quit);
-    let app_item = NSMenuItem::new(mtm);
-    app_item.setSubmenu(Some(&app_menu));
     let main_menu = NSMenu::new(mtm);
-    main_menu.addItem(&app_item);
+    let add_submenu = |title: &str, items: &[Retained<NSMenuItem>]| {
+        let menu = NSMenu::new(mtm);
+        menu.setTitle(&NSString::from_str(title));
+        for item in items {
+            menu.addItem(item);
+        }
+        let holder = NSMenuItem::new(mtm);
+        holder.setSubmenu(Some(&menu));
+        main_menu.addItem(&holder);
+    };
+    add_submenu(
+        "Breather",
+        &[
+            item(Key::CloseWindow, sel!(performClose:), "w"),
+            item(Key::QuitApp, sel!(terminate:), "q"),
+        ],
+    );
+    add_submenu(
+        language.text(Key::Edit),
+        &[
+            item(Key::Undo, sel!(undo:), "z"),
+            item(Key::Redo, sel!(redo:), "Z"),
+            item(Key::Cut, sel!(cut:), "x"),
+            item(Key::Copy, sel!(copy:), "c"),
+            item(Key::Paste, sel!(paste:), "v"),
+            item(Key::SelectAll, sel!(selectAll:), "a"),
+        ],
+    );
     app.setMainMenu(Some(&main_menu));
 }
 

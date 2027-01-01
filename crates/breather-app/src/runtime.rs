@@ -21,6 +21,7 @@ use objc2_foundation::{NSNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NS
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
+use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
 use crate::system::idle;
 use crate::system::presence::{self, Signal, on_main_queue};
@@ -46,6 +47,8 @@ pub struct Runtime {
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
     overlays: RefCell<Option<Overlays>>,
+    /// Built when first shown.
+    settings: RefCell<Option<Rc<Settings>>>,
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
@@ -76,6 +79,7 @@ impl Runtime {
             menu_bar: RefCell::default(),
             language: Cell::new(language),
             overlays: RefCell::default(),
+            settings: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
         })
@@ -149,6 +153,7 @@ impl Runtime {
                     config.add_break(name);
                 });
             }
+            Action::Settings => self.show_settings(),
             Action::Quit => {
                 if let Some(mtm) = MainThreadMarker::new() {
                     NSApplication::sharedApplication(mtm).terminate(None);
@@ -157,12 +162,35 @@ impl Runtime {
         }
     }
 
+    pub fn show_settings(self: &Rc<Self>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let existing = self.settings.borrow().clone();
+        let settings = existing.unwrap_or_else(|| {
+            let language = self.language.get();
+            let settings = Rc::new(Settings::new(Rc::downgrade(self), language, mtm));
+            self.settings.replace(Some(Rc::clone(&settings)));
+            settings
+        });
+        settings.show();
+    }
+
+    /// A copy of the configuration the engine runs on.
+    pub fn config(&self) -> Config {
+        self.engine.borrow().config().clone()
+    }
+
+    pub fn apply_config(self: &Rc<Self>, config: Config) {
+        self.dispatch(Event::ConfigChanged(config));
+    }
+
     /// Applies `change` to a fresh copy of the configuration, because the
     /// engine itself switches off a one-time break that has run.
     pub fn edit_config(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
-        let mut config = self.engine.borrow().config().clone();
+        let mut config = self.config();
         change(&mut config);
-        self.dispatch(Event::ConfigChanged(config));
+        self.apply_config(config);
     }
 
     /// An event raised while effects run waits in the queue, so the engine is
@@ -234,6 +262,10 @@ impl Runtime {
             Effect::Save(config) => {
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save(config);
+                }
+                let settings = self.settings.borrow().clone();
+                if let Some(settings) = settings {
+                    settings.config_saved();
                 }
             }
             Effect::MenuChanged(view) => {

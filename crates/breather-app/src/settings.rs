@@ -1,0 +1,576 @@
+mod form;
+mod sidebar;
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::{Rc, Weak};
+
+use breather_core::config::{BreakConfig, BreakId, Config};
+use breather_core::i18n::{Key, Language};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
+    NSControlTextEditingDelegate, NSLayoutConstraint, NSScrollView, NSStackView, NSTableColumn,
+    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSTextFieldDelegate,
+    NSView, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string};
+
+use crate::notice::Notice;
+use crate::runtime::Runtime;
+use form::{Binding, Form, set_checked};
+use sidebar::{Row, Selection};
+
+const WINDOW: NSSize = NSSize::new(760.0, 600.0);
+const SIDEBAR_WIDTH: f64 = 210.0;
+const BUTTON_BAR: f64 = 72.0;
+
+define_class!(
+    // SAFETY: `NSView` may be subclassed and `FlippedView` does not implement
+    // `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    struct FlippedView;
+
+    impl FlippedView {
+        // Keeps a short page at the top of its scroll view.
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+#[derive(Default)]
+struct Views {
+    window: OnceCell<Retained<NSWindow>>,
+    table: OnceCell<Retained<NSTableView>>,
+    detail: OnceCell<Retained<NSScrollView>>,
+    duplicate: OnceCell<Retained<NSButton>>,
+    delete: OnceCell<Retained<NSButton>>,
+    /// The Enabled checkbox of the page, which the engine can switch off.
+    enabled: RefCell<Option<Retained<NSButton>>>,
+    /// Kept while the control whose action replaced it still runs.
+    previous_page: RefCell<Option<Retained<NSView>>>,
+}
+
+struct Ivars {
+    runtime: Weak<Runtime>,
+    language: Cell<Language>,
+    selection: Cell<Selection>,
+    rows: RefCell<Vec<Row>>,
+    bindings: RefCell<Vec<Rc<Binding>>>,
+    /// Set while the table is filled, which is not a choice of the user.
+    filling: Cell<bool>,
+    views: Views,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `Controller` does
+    // not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    struct Controller;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for Controller {}
+
+    // SAFETY: every method is optional.
+    unsafe impl NSControlTextEditingDelegate for Controller {}
+
+    // SAFETY: every method is optional.
+    unsafe impl NSTextFieldDelegate for Controller {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSTableViewDataSource for Controller {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn number_of_rows(&self, _table: &NSTableView) -> isize {
+            self.ivars().rows.borrow().len().cast_signed()
+        }
+    }
+
+    // SAFETY: the signatures match the protocol's.
+    unsafe impl NSTableViewDelegate for Controller {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn view_for_row(
+            &self,
+            _table: &NSTableView,
+            _column: Option<&NSTableColumn>,
+            row: isize,
+        ) -> Option<Retained<NSView>> {
+            self.row_label(row)
+        }
+
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selection_changed(&self, _notification: &NSNotification) {
+            if !self.ivars().filling.get() {
+                self.follow_table();
+            }
+        }
+    }
+
+    impl Controller {
+        #[unsafe(method(changed:))]
+        fn changed(&self, sender: &NSControl) {
+            self.apply(sender);
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn text_changed(&self, notification: &NSNotification) {
+            if let Some(control) = control_of(notification) {
+                self.apply(&control);
+            }
+        }
+
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn editing_ended(&self, notification: &NSNotification) {
+            if let Some(control) = control_of(notification) {
+                self.restore(&control);
+            }
+        }
+
+        #[unsafe(method(addBreak:))]
+        fn add_break(&self, _sender: Option<&AnyObject>) {
+            let name = self.language().text(Key::NewBreakName);
+            self.change_list(|config| Some(Selection::Break(config.add_break(name))));
+        }
+
+        #[unsafe(method(duplicateBreak:))]
+        fn duplicate_break(&self, _sender: Option<&AnyObject>) {
+            let language = self.language();
+            let Selection::Break(id) = self.ivars().selection.get() else {
+                return;
+            };
+            self.change_list(|config| {
+                let name = &config.break_by_id(id)?.name;
+                let name = language.format(Key::BreakCopyName, &[("name", name)]);
+                config.duplicate_break(id, name).map(Selection::Break)
+            });
+        }
+
+        #[unsafe(method(deleteBreak:))]
+        fn delete_break(&self, _sender: Option<&AnyObject>) {
+            let Selection::Break(id) = self.ivars().selection.get() else {
+                return;
+            };
+            if self.confirm_delete(id) {
+                self.change_list(|config| {
+                    let index = config.breaks.iter().position(|b| b.id == id)?;
+                    config.remove_break(id);
+                    Some(sidebar::after_removal(config, index))
+                });
+            }
+        }
+    }
+);
+
+fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
+    notification.object()?.downcast::<NSControl>().ok()
+}
+
+impl Controller {
+    fn language(&self) -> Language {
+        self.ivars().language.get()
+    }
+
+    fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
+        let rows = self.ivars().rows.borrow();
+        let row = rows.get(usize::try_from(row).ok()?)?;
+        let label = NSTextField::labelWithString(&NSString::from_str(&row.title), self.mtm());
+        if row.dimmed {
+            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        }
+        Some(Retained::into_super(Retained::into_super(label)))
+    }
+
+    fn config(&self) -> Option<Config> {
+        self.ivars()
+            .runtime
+            .upgrade()
+            .map(|runtime| runtime.config())
+    }
+
+    fn binding(&self, control: &NSControl) -> Option<Rc<Binding>> {
+        let tag = usize::try_from(control.tag()).ok()?;
+        self.ivars().bindings.borrow().get(tag).cloned()
+    }
+
+    fn apply(&self, control: &NSControl) {
+        let Some(runtime) = self.ivars().runtime.upgrade() else {
+            return;
+        };
+        let Some(binding) = self.binding(control) else {
+            return;
+        };
+        let before = runtime.config();
+        let mut config = before.clone();
+        binding.apply(control, &mut config);
+        let valid = config.validate().is_ok();
+        if valid && config != before {
+            runtime.apply_config(config);
+        }
+        // A refused value must not stay on screen, unless it is being typed.
+        if binding.rebuilds() || (!valid && !binding.is_text()) {
+            self.show_page();
+        }
+    }
+
+    fn restore(&self, control: &NSControl) {
+        let stored = self
+            .binding(control)
+            .zip(self.config())
+            .and_then(|(binding, config)| binding.stored_text(&config));
+        if let Some(stored) = stored {
+            control.setStringValue(&NSString::from_str(&stored));
+        }
+    }
+
+    fn change_list(&self, change: impl FnOnce(&mut Config) -> Option<Selection>) {
+        let Some(runtime) = self.ivars().runtime.upgrade() else {
+            return;
+        };
+        let mut config = runtime.config();
+        let Some(selection) = change(&mut config) else {
+            return;
+        };
+        self.ivars().selection.set(selection);
+        runtime.apply_config(config);
+        self.reload();
+    }
+
+    fn confirm_delete(&self, id: BreakId) -> bool {
+        let language = self.language();
+        let Some(config) = self.config() else {
+            return false;
+        };
+        let Some(entry) = config.break_by_id(id) else {
+            return false;
+        };
+        let question = Notice {
+            title: language.format(Key::DeleteBreakTitle, &[("name", &entry.name)]),
+            detail: language.text(Key::DeleteBreakDetail).to_owned(),
+        };
+        let buttons = [language.text(Key::Delete), language.text(Key::Cancel)];
+        question.ask(&buttons, self.mtm()) == 0
+    }
+
+    /// Fills the sidebar and the page from the configuration.
+    fn reload(&self) {
+        self.fill_sidebar();
+        self.show_page();
+    }
+
+    fn fill_sidebar(&self) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let ivars = self.ivars();
+        let rows = sidebar::rows(&config, self.language());
+        let mut selected = rows
+            .iter()
+            .position(|row| row.selection == ivars.selection.get());
+        if selected.is_none() {
+            ivars.selection.set(rows[0].selection);
+            selected = Some(0);
+        }
+        ivars.rows.replace(rows);
+        let Some(table) = ivars.views.table.get() else {
+            return;
+        };
+        ivars.filling.set(true);
+        table.reloadData();
+        if let Some(selected) = selected {
+            table.selectRowIndexes_byExtendingSelection(
+                &NSIndexSet::indexSetWithIndex(selected),
+                false,
+            );
+        }
+        ivars.filling.set(false);
+        self.enable_list_buttons();
+    }
+
+    fn follow_table(&self) {
+        let ivars = self.ivars();
+        let Some(table) = ivars.views.table.get() else {
+            return;
+        };
+        let chosen = usize::try_from(table.selectedRow())
+            .ok()
+            .and_then(|row| ivars.rows.borrow().get(row).map(|row| row.selection));
+        if let Some(selection) = chosen {
+            ivars.selection.set(selection);
+            self.enable_list_buttons();
+            self.show_page();
+        }
+    }
+
+    fn enable_list_buttons(&self) {
+        let is_break = matches!(self.ivars().selection.get(), Selection::Break(_));
+        let views = &self.ivars().views;
+        for button in [&views.duplicate, &views.delete] {
+            if let Some(button) = button.get() {
+                button.setEnabled(is_break);
+            }
+        }
+    }
+
+    fn show_page(&self) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let target: &AnyObject = self;
+        let mut form = Form::new(
+            target,
+            ProtocolObject::from_ref(self),
+            self.language(),
+            self.mtm(),
+        );
+        let enabled = match self.ivars().selection.get() {
+            Selection::Break(id) => config
+                .break_by_id(id)
+                .map(|entry| break_page(&mut form, &config, entry)),
+            Selection::General => {
+                form.heading(Key::General);
+                None
+            }
+        };
+        let (page, bindings) = form.finish();
+        self.ivars().bindings.replace(bindings);
+        self.ivars().views.enabled.replace(enabled);
+        self.install_page(&page);
+    }
+
+    fn install_page(&self, page: &NSStackView) {
+        let views = &self.ivars().views;
+        let Some(scroll) = views.detail.get() else {
+            return;
+        };
+        // SAFETY: `initWithFrame:` is the initialiser of `NSView`.
+        let document: Retained<FlippedView> = unsafe {
+            msg_send![
+                FlippedView::alloc(self.mtm()),
+                initWithFrame: NSRect::ZERO,
+            ]
+        };
+        document.addSubview(page);
+        document.setTranslatesAutoresizingMaskIntoConstraints(false);
+        page.setTranslatesAutoresizingMaskIntoConstraints(false);
+        views.previous_page.replace(scroll.documentView());
+        scroll.setDocumentView(Some(&document));
+        let clip = scroll.contentView();
+        let pins: [Retained<NSLayoutConstraint>; 6] = [
+            document
+                .leadingAnchor()
+                .constraintEqualToAnchor(&clip.leadingAnchor()),
+            document
+                .topAnchor()
+                .constraintEqualToAnchor(&clip.topAnchor()),
+            document
+                .widthAnchor()
+                .constraintEqualToAnchor(&clip.widthAnchor()),
+            page.leadingAnchor()
+                .constraintEqualToAnchor_constant(&document.leadingAnchor(), 8.0),
+            page.topAnchor()
+                .constraintEqualToAnchor_constant(&document.topAnchor(), 12.0),
+            document
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&page.bottomAnchor(), 12.0),
+        ];
+        for pin in pins {
+            pin.setActive(true);
+        }
+    }
+
+    fn build_window(&self) {
+        let mtm = self.mtm();
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable;
+        // SAFETY: a plain window with a valid style and backing store.
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                NSRect::new(NSPoint::ZERO, WINDOW),
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        // SAFETY: the controller owns the window, so closing must not release it.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str(
+            self.language().text(Key::SettingsTitle),
+        ));
+        window.setAutorecalculatesKeyViewLoop(true);
+        window.center();
+        if let Some(content) = window.contentView() {
+            self.build_sidebar(&content);
+            let detail = NSScrollView::initWithFrame(
+                NSScrollView::alloc(mtm),
+                frame(
+                    SIDEBAR_WIDTH + 24.0,
+                    12.0,
+                    WINDOW.width - SIDEBAR_WIDTH - 36.0,
+                    WINDOW.height - 24.0,
+                ),
+            );
+            detail.setHasVerticalScroller(true);
+            detail.setDrawsBackground(false);
+            content.addSubview(&detail);
+            let _ = self.ivars().views.detail.set(detail);
+        }
+        let _ = self.ivars().views.window.set(window);
+    }
+
+    fn build_sidebar(&self, content: &NSView) {
+        let mtm = self.mtm();
+        let list = frame(
+            12.0,
+            BUTTON_BAR,
+            SIDEBAR_WIDTH,
+            WINDOW.height - BUTTON_BAR - 12.0,
+        );
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), list);
+        scroll.setHasVerticalScroller(true);
+        scroll.setBorderType(NSBorderType::BezelBorder);
+        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), list);
+        let column =
+            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
+        column.setWidth(SIDEBAR_WIDTH - 24.0);
+        table.addTableColumn(&column);
+        table.setHeaderView(None);
+        table.setAllowsEmptySelection(false);
+        table.setAccessibilityLabel(Some(&NSString::from_str(
+            self.language().text(Key::BreakList),
+        )));
+        // SAFETY: the controller owns the window and with it the table.
+        unsafe {
+            table.setDataSource(Some(ProtocolObject::from_ref(self)));
+            table.setDelegate(Some(ProtocolObject::from_ref(self)));
+        }
+        scroll.setDocumentView(Some(&table));
+        content.addSubview(&scroll);
+
+        let add = self.list_button(content, Key::AddBreak, sel!(addBreak:), 0);
+        let duplicate = self.list_button(content, Key::Duplicate, sel!(duplicateBreak:), 1);
+        let delete = self.list_button(content, Key::Delete, sel!(deleteBreak:), 2);
+        add.setEnabled(true);
+        let views = &self.ivars().views;
+        let _ = views.table.set(table);
+        let _ = views.duplicate.set(duplicate);
+        let _ = views.delete.set(delete);
+    }
+
+    fn list_button(
+        &self,
+        content: &NSView,
+        title: Key,
+        action: Sel,
+        column: u8,
+    ) -> Retained<NSButton> {
+        let target: &AnyObject = self;
+        // SAFETY: the action takes the sender, and the controller owns the
+        // window and with it the button.
+        let button = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(self.language().text(title)),
+                Some(target),
+                Some(action),
+                self.mtm(),
+            )
+        };
+        let width = SIDEBAR_WIDTH / 3.0;
+        let x = 12.0 + width * f64::from(column);
+        button.setFrame(frame(x, 12.0, width, 28.0));
+        content.addSubview(&button);
+        button
+    }
+}
+
+fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+}
+
+/// Returns the Enabled checkbox.
+fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Retained<NSButton> {
+    let id = entry.id;
+    let name = form.text_of(Key::Name);
+    let field = form.field(
+        name,
+        240.0,
+        move |config| config.break_by_id(id).map(|entry| entry.name.clone()),
+        config,
+        move |text, config| {
+            config.rename_break(id, text);
+        },
+    );
+    form.row(name, &[&field]);
+    form.checkbox(
+        form.text_of(Key::Enabled),
+        entry.enabled,
+        move |on, config| {
+            config.set_break_enabled(id, on);
+        },
+    )
+}
+
+/// The Settings window.
+pub struct Settings {
+    controller: Retained<Controller>,
+}
+
+impl Settings {
+    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+        let this = Controller::alloc(mtm).set_ivars(Ivars {
+            runtime,
+            language: Cell::new(language),
+            selection: Cell::new(Selection::General),
+            rows: RefCell::default(),
+            bindings: RefCell::default(),
+            filling: Cell::new(false),
+            views: Views::default(),
+        });
+        // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
+        let controller: Retained<Controller> = unsafe { msg_send![super(this), init] };
+        if let Some(config) = controller.config()
+            && let Some(first) = sidebar::rows(&config, language).first()
+        {
+            controller.ivars().selection.set(first.selection);
+        }
+        controller.build_window();
+        controller.reload();
+        Self { controller }
+    }
+
+    pub fn show(&self) {
+        let controller = &self.controller;
+        let Some(window) = controller.ivars().views.window.get() else {
+            return;
+        };
+        if !window.isVisible() {
+            controller.reload();
+        }
+        NSApplication::sharedApplication(controller.mtm()).activate();
+        window.makeKeyAndOrderFront(None);
+    }
+
+    /// Brings the sidebar and the Enabled checkbox up to date, without touching
+    /// a field the user may be typing in.
+    pub fn config_saved(&self) {
+        let controller = &self.controller;
+        controller.fill_sidebar();
+        let Selection::Break(id) = controller.ivars().selection.get() else {
+            return;
+        };
+        let enabled = controller
+            .config()
+            .and_then(|config| config.break_by_id(id).map(|entry| entry.enabled));
+        if let (Some(checkbox), Some(enabled)) =
+            (controller.ivars().views.enabled.borrow().as_ref(), enabled)
+        {
+            set_checked(checkbox, enabled);
+        }
+    }
+}

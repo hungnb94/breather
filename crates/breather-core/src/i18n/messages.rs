@@ -63,4 +63,24 @@ messages! {
     SettingsUnreadable: "Nothing was changed on disk.\n\n{error}", "Không có gì trên đĩa bị thay đổi.\n\n{error}", "磁盘上的内容未作任何更改。\n\n{error}";
     SettingsNotSavedTitle: "Your settings were not saved", "Cài đặt chưa được lưu", "设置未保存";
     SettingsNotSaved: "Recent changes may be lost when Breather quits.\n\n{error}", "Các thay đổi gần đây có thể mất khi thoát Breather.\n\n{error}", "退出 Breather 后，最近的更改可能会丢失。\n\n{error}";
+    SettingsTitle: "Breather Settings", "Cài đặt Breather", "Breather 设置";
+    General: "General", "Chung", "通用";
+    BreakList: "Breaks", "Giờ nghỉ", "休息";
+    AddBreak: "Add", "Thêm", "添加";
+    Duplicate: "Duplicate", "Nhân bản", "复制";
+    Delete: "Delete", "Xóa", "删除";
+    Cancel: "Cancel", "Hủy", "取消";
+    DeleteBreakTitle: "Delete “{name}”?", "Xóa “{name}”?", "删除“{name}”？";
+    DeleteBreakDetail: "This cannot be undone.", "Không thể hoàn tác.", "此操作无法撤销。";
+    Name: "Name", "Tên", "名称";
+    Enabled: "Enabled", "Bật", "启用";
+    BreakOff: "{name} (off)", "{name} (tắt)", "{name}（已停用）";
+    Edit: "Edit", "Sửa", "编辑";
+    Undo: "Undo", "Hoàn tác", "撤销";
+    Redo: "Redo", "Làm lại", "重做";
+    Cut: "Cut", "Cắt", "剪切";
+    Copy: "Copy", "Sao chép", "拷贝";
+    Paste: "Paste", "Dán", "粘贴";
+    SelectAll: "Select All", "Chọn tất cả", "全选";
+    CloseWindow: "Close Window", "Đóng cửa sổ", "关闭窗口";
 }

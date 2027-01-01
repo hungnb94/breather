@@ -22,6 +22,7 @@ const PAUSE_MINUTES: [u64; 4] = [15, 30, 60, 120];
 pub enum Action {
     Engine(Command),
     NewBreak,
+    Settings,
     Quit,
 }
 
@@ -106,6 +107,7 @@ pub fn model(view: &MenuView, language: Language) -> Model {
     entries.extend([
         item(text(Key::Reset), Action::Engine(Command::Reset), idle),
         Entry::Separator,
+        item(text(Key::Settings), Action::Settings, true),
         item(text(Key::QuitApp), Action::Quit, true),
     ]);
     Model {
@@ -435,6 +437,7 @@ mod tests {
                 "{command:?}"
             );
         }
+        assert!(found.contains(&(Action::Settings, true)));
         assert!(found.contains(&(Action::Quit, true)));
     }
 
