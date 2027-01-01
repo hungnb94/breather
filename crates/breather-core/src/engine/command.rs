@@ -67,9 +67,9 @@ impl Engine {
         }
     }
 
-    /// A running break takes only its own buttons; the other commands come
-    /// from the menu, which the overlay covers. No break is started for a
-    /// screen that is off.
+    /// A running break takes only its own buttons; every other command is
+    /// ignored then, wherever it comes from. No break is started while the
+    /// user is away.
     pub(super) fn command(
         &mut self,
         command: Command,
