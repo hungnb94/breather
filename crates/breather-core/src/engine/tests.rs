@@ -743,6 +743,50 @@ fn a_break_can_be_made_due_after_any_minutes() {
 }
 
 #[test]
+fn a_break_made_due_by_the_user_shows_once_outside_the_active_hours() {
+    let due = Command::DueIn {
+        id: BreakId(1),
+        minutes: 30,
+    };
+    for (active, afterwards) in [(true, next("a", 600)), (false, Status::NothingScheduled)] {
+        let mut config = config_of(&[(10, 30)]);
+        config.breaks[0].active_hours.days = [active; 7];
+        let mut harness = Harness::new(config);
+        command(&mut harness, due);
+
+        let shown = log(&[(1800, "show a"), (1830, "end 1")]);
+        assert_eq!(harness.run(1830), shown, "{active}");
+        assert_eq!(status(&harness), afterwards, "{active}");
+    }
+}
+
+#[test]
+fn a_rule_still_acts_on_a_break_made_due_outside_the_active_hours() {
+    let due = Command::DueIn {
+        id: BreakId(1),
+        minutes: 1,
+    };
+    for (outcome, expected) in [
+        (RuleOutcome::Skip, log(&[])),
+        (
+            RuleOutcome::Postpone { minutes: 2 },
+            log(&[(120, "show a")]),
+        ),
+    ] {
+        let mut config = config_of(&[(10, 30)]);
+        config.breaks[0].active_hours.days = [false; 7];
+        on_full_screen(&mut config, outcome);
+        let mut harness = Harness::new(config);
+        full_screen(&mut harness, true);
+        command(&mut harness, due);
+
+        assert_eq!(harness.run(60), log(&[]));
+        full_screen(&mut harness, false);
+        assert_eq!(harness.run(120), expected);
+    }
+}
+
+#[test]
 fn postponing_by_minutes_is_held_to_the_limit() {
     let mut config = config_of(&[(10, 30)]);
     config.breaks[0].controls.postpone_limit.per_day = Some(2);

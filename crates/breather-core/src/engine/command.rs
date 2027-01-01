@@ -33,8 +33,8 @@ pub enum Command {
     ResetBreak(BreakId),
     /// Counts every break again from now.
     Reset,
-    /// The break comes due after this long, whatever its schedule says. It
-    /// uses no postpone.
+    /// The break comes due after this long, whatever its schedule and its
+    /// active hours say. It uses no postpone.
     DueIn {
         id: BreakId,
         minutes: u32,
@@ -209,7 +209,7 @@ impl Engine {
         slot.pause = None;
         let due = at.checked_add(Span::from_minutes(minutes).duration()).ok();
         slot.set_due(due, at);
-        slot.postponed = Some(Postponed::Length);
+        slot.postponed = Some(Postponed::Asked);
     }
 
     fn record_postpone(&mut self, index: usize, now: &ZonedDateTime) {

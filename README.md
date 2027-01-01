@@ -270,7 +270,7 @@ Breather:
 | Pause Breaks | Pauses one break or all, for the given minutes or until resumed. |
 | Resume Breaks | Resumes one break or all. |
 | Reset Breaks | Counts one break or all again from now. |
-| Set When Break Is Due | Makes a break due after the given minutes. |
+| Set When Break Is Due | Makes a break due after the given minutes, for once also outside its days and hours. |
 | Get Break Status | Gives the name of a break, whether it is switched on, paused or on screen, and when it is due. |
 
 Minutes go from 1 to 10080. A shortcut remembers the break itself, so renaming
