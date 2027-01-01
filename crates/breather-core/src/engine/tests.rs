@@ -701,3 +701,47 @@ fn a_break_postponed_on_screen_counts_down_for_fixed_schedules_too() {
         assert!(harness.engine.config().breaks[0].enabled);
     }
 }
+
+fn set_once(harness: &mut Harness, at: &str) -> Vec<Effect> {
+    let mut config = harness.engine.config().clone();
+    config.breaks[0].schedule = Schedule::Once {
+        at: at.parse().unwrap(),
+    };
+    harness.send(Event::ConfigChanged(config))
+}
+
+#[test]
+fn editing_a_one_time_break_through_the_past_keeps_it_on() {
+    let mut harness = fixed(Some("2027-01-04T17:00:00"));
+
+    set_once(&mut harness, "2027-01-04T08:00:00");
+    assert!(harness.engine.config().breaks[0].enabled);
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    set_once(&mut harness, "2027-01-05T09:00:00");
+    assert_eq!(status(&harness), next("a", 24 * 3600));
+}
+
+#[test]
+fn a_new_time_switches_a_one_time_break_that_is_over_on_again() {
+    let mut harness = fixed(Some("2027-01-04T09:01:00"));
+    harness.run(90);
+    assert!(!harness.engine.config().breaks[0].enabled);
+
+    let effects = set_once(&mut harness, "2027-01-04T10:00:00");
+
+    assert!(matches!(&effects[..], [Effect::Save(saved)] if saved.breaks[0].enabled));
+    assert_eq!(status(&harness), next("a", 3510));
+}
+
+#[test]
+fn a_new_time_leaves_a_break_the_user_switched_off() {
+    let mut harness = fixed(Some("2027-01-04T17:00:00"));
+    let mut config = harness.engine.config().clone();
+    config.set_break_enabled(BreakId(1), false);
+    harness.send(Event::ConfigChanged(config));
+
+    set_once(&mut harness, "2027-01-04T18:00:00");
+
+    assert!(!harness.engine.config().breaks[0].enabled);
+}

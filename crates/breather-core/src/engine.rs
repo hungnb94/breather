@@ -340,11 +340,14 @@ impl Engine {
         let old_slots = std::mem::take(&mut self.slots);
         self.unsaved = true;
         for index in 0..self.config.breaks.len() {
-            let entry = &self.config.breaks[index];
+            let entry = &mut self.config.breaks[index];
             let previous = old_slots
                 .iter()
                 .zip(&old.breaks)
                 .find(|(_, before)| before.id == entry.id);
+            if previous.is_some_and(|(_, before)| moved_ahead_again(before, entry, now)) {
+                entry.enabled = true;
+            }
             let mut slot =
                 previous.map_or_else(|| Slot::idle(entry.id, now.timestamp()), |(slot, _)| *slot);
             let keeps_countdown = previous.is_some_and(|(_, before)| same_timing(before, entry));
@@ -354,7 +357,9 @@ impl Engine {
             }
             self.slots.push(slot);
             if !keeps_countdown && self.running.is_none_or(|running| running.id != entry.id) {
-                self.schedule(index, now);
+                // A time being typed may pass through the past, so an edit
+                // never switches a break off.
+                self.set_next_due(index, now);
             }
         }
         let Some(running) = self.running else {
@@ -373,25 +378,32 @@ impl Engine {
     /// Sets the next due time counted from `now`, and switches off a one-time
     /// break whose moment has passed.
     fn schedule(&mut self, index: usize, now: &ZonedDateTime) {
+        if self.set_next_due(index, now) {
+            self.config.breaks[index].enabled = false;
+            self.unsaved = true;
+        }
+    }
+
+    /// Returns whether the break is an enabled one-time break whose moment has
+    /// passed.
+    fn set_next_due(&mut self, index: usize, now: &ZonedDateTime) -> bool {
         let from = match self.slots[index].skipped {
             Some(skipped) if skipped > now.timestamp() => {
                 skipped.to_zoned_datetime(now.time_zone().clone())
             }
             _ => now.clone(),
         };
-        let entry = &mut self.config.breaks[index];
+        let entry = &self.config.breaks[index];
         let mut due = None;
+        let mut passed = false;
         if entry.enabled {
             due = next_due_within(&entry.schedule, &entry.active_hours, &from, &mut self.rng);
-            let passed = due.is_none()
+            passed = due.is_none()
                 && matches!(entry.schedule, Schedule::Once { .. })
                 && next_due(&entry.schedule, now, &mut self.rng).is_none();
-            if passed {
-                entry.enabled = false;
-                self.unsaved = true;
-            }
         }
         self.slots[index].set_due(due, now.timestamp());
+        passed
     }
 
     fn defer(&mut self, index: usize) {
@@ -482,6 +494,17 @@ fn same_timing(before: &BreakConfig, after: &BreakConfig) -> bool {
     before.enabled == after.enabled
         && before.schedule == after.schedule
         && before.active_hours == after.active_hours
+}
+
+/// Whether the user moved a one-time break that was over to a time ahead.
+fn moved_ahead_again(before: &BreakConfig, after: &BreakConfig, now: &ZonedDateTime) -> bool {
+    let (Schedule::Once { at: old }, Schedule::Once { at: new }) =
+        (&before.schedule, &after.schedule)
+    else {
+        return false;
+    };
+    let now = now.datetime();
+    !before.enabled && !after.enabled && *old <= now && *new > now
 }
 
 /// Zero when `to` is not ahead of `from`.

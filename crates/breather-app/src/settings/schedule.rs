@@ -103,9 +103,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         },
     );
 
-    let now = clock::now();
-    let zone = now.time_zone().clone();
-    let soon = an_hour_after(now.datetime());
+    let zone = clock::now().time_zone().clone();
     let titles = KINDS.map(|key| form.text_of(key));
     form.popup(
         Key::Repeats,
@@ -113,6 +111,8 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         kind_of(&entry.schedule),
         move |kind, config| {
             if let Some(entry) = config.break_mut(id) {
+                // Taken when chosen: the page may have been open for hours.
+                let soon = an_hour_after(clock::now().datetime());
                 entry.schedule = switched(&entry.schedule, kind, soon);
             }
         },
