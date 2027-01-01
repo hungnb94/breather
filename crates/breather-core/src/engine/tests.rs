@@ -1725,3 +1725,45 @@ fn a_rule_that_starts_to_hold_closes_the_question() {
 
     assert!(harness.tick().contains(&Effect::EndPrompt));
 }
+
+#[test]
+fn time_without_input_while_a_break_is_asked_about_is_not_a_rest() {
+    for (mode, last_input) in [
+        (NaturalBreak::Pause, 110),
+        (NaturalBreak::CountBack, 110),
+        (NaturalBreak::ResetAfter { minutes: 1 }, 80),
+    ] {
+        let mut config = config_of(&[(2, 30)]);
+        config.breaks[0].start = StartMode::Ask { secs: 60 };
+        config.breaks[0].natural_break = mode;
+        let mut harness = Harness::new(config);
+
+        let mut shown_at = None;
+        for second in 1..=180_u64 {
+            harness.skip_ahead(1);
+            let effects = harness.send(Event::Tick {
+                idle: Duration::from_secs(second.saturating_sub(last_input)),
+            });
+            if matches!(effects.first(), Some(Effect::ShowBreak(_))) {
+                shown_at = Some(second);
+                break;
+            }
+            assert!(!effects.contains(&Effect::EndPrompt), "{mode:?} {second}");
+        }
+
+        assert_eq!(shown_at, Some(180), "{mode:?}");
+    }
+}
+
+#[test]
+fn time_without_input_while_a_break_waits_for_a_pause_is_not_a_rest() {
+    let mut config = waiting_config(&[(1, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::Pause;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+
+    assert!(matches!(
+        idle(&mut harness, 40).first(),
+        Some(Effect::ShowBreak(_))
+    ));
+}

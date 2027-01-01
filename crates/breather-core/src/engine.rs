@@ -338,7 +338,8 @@ impl Engine {
 
     /// Credits time without input, counted back to the last input, and time
     /// under a rest rule to the countdowns. A running break or a pause is not
-    /// such a rest.
+    /// such a rest, and neither is time without input for a break that has
+    /// come due and waits to start.
     fn follow_rest(&mut self, now: &ZonedDateTime, idle: Duration) {
         if self.running.is_some() || self.pause.is_some() {
             for slot in &mut self.slots {
@@ -347,8 +348,18 @@ impl Engine {
             }
             return;
         }
+        let waiting = self.waiting_index();
         for index in 0..self.slots.len() {
             let ruled = self.rests_by_rule(index, now);
+            let idle = if waiting == Some(index) {
+                if !ruled {
+                    self.slots[index].end_rest(now.timestamp());
+                    continue;
+                }
+                Duration::ZERO
+            } else {
+                idle
+            };
             if let Some(rested) = self.slots[index].follow_rest(now.timestamp(), idle, ruled) {
                 self.credit_rest(index, rested, now);
             }
