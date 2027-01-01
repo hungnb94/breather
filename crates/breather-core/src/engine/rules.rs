@@ -70,6 +70,15 @@ impl Engine {
             )
     }
 
+    /// Whether a script the break goes by has been asked and has not answered
+    /// yet. An answer being renewed does not count.
+    pub(super) fn awaits_script(&self, index: usize, now: &ZonedDateTime) -> bool {
+        self.consulted_scripts(index, now).any(|rule| {
+            let unanswered = |check: &Check| check.rule == rule.id && check.answer.is_none();
+            self.checks.iter().any(unanswered)
+        })
+    }
+
     /// Asks every script the break still needs an answer from, all at once so
     /// that none adds to the wait. Returns whether the break has to wait.
     pub(super) fn ask_scripts(

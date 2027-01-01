@@ -1787,3 +1787,14 @@ fn a_break_does_not_give_way_to_one_a_rule_keeps_off_screen() {
         );
     }
 }
+
+#[test]
+fn the_menu_keeps_naming_the_rule_while_its_script_is_asked_again() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    answer(&mut harness, run, true);
+
+    harness.run(60);
+
+    assert!(harness.engine.script_deadline().is_some());
+    assert!(matches!(hold(&harness), Some(Hold::Rule { .. })));
+}

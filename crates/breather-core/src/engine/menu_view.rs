@@ -78,7 +78,7 @@ impl Engine {
         if let Some(wait) = self.wait_of(index, now.timestamp()) {
             return Some(wait);
         }
-        if slot.is_due(now.timestamp()) && self.script_deadline().is_some() {
+        if slot.is_due(now.timestamp()) && self.awaits_script(index, now) {
             return Some(Hold::CheckingScript);
         }
         if self.ruled_out(index, now) {
