@@ -751,7 +751,7 @@ impl Engine {
         }
         let old_slots = std::mem::take(&mut self.slots);
         self.unsaved = true;
-        // The id of a removed break can be given out again.
+        // The counts of a removed break leave the file.
         if old
             .breaks
             .iter()

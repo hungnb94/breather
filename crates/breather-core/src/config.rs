@@ -28,6 +28,14 @@ pub struct Config {
     /// The upper rule wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
+    /// A shortcut made for a removed break must not reach a newer one, so no
+    /// id up to this one is given out again. Zero in a file that never said.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub highest_id: u64,
+}
+
+fn is_zero(id: &u64) -> bool {
+    *id == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +134,7 @@ impl Default for Config {
             ],
             general: General::default(),
             rules: Vec::new(),
+            highest_id: 0,
         }
     }
 }

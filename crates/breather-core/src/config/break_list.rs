@@ -34,6 +34,7 @@ impl Config {
         let Some(index) = self.position(id) else {
             return false;
         };
+        self.highest_id = self.highest_id.max(id.0);
         self.breaks.remove(index);
         for rule in &mut self.rules {
             if let AppliesTo::Only { breaks } = &mut rule.breaks {
@@ -89,9 +90,11 @@ impl Config {
         self.breaks.iter().position(|entry| entry.id == id)
     }
 
-    fn next_id(&self) -> BreakId {
-        let highest = self.breaks.iter().map(|entry| entry.id.0).max();
-        BreakId(highest.map_or(1, |id| id.saturating_add(1)))
+    fn next_id(&mut self) -> BreakId {
+        let present = self.breaks.iter().map(|entry| entry.id.0);
+        let highest = present.fold(self.highest_id, u64::max);
+        self.highest_id = highest.saturating_add(1);
+        BreakId(self.highest_id)
     }
 }
 
@@ -160,6 +163,17 @@ mod tests {
         assert!(!config.rename_break(BreakId(1), "x"));
         assert!(!config.move_break(BreakId(1), 0));
         assert_eq!(config.duplicate_break(BreakId(1), "x"), None);
-        assert_eq!(config.add_break("New"), BreakId(1));
+        assert_eq!(config.add_break("New"), BreakId(3));
+    }
+
+    #[test]
+    fn the_id_of_a_removed_break_is_not_given_out_again() {
+        let mut config = Config::default();
+        let added = config.add_break("Stretch");
+        config.remove_break(added);
+
+        assert_eq!(config.add_break("Walk"), BreakId(4));
+        config.remove_break(BreakId(4));
+        assert_eq!(config.duplicate_break(BreakId(1), "x"), Some(BreakId(5)));
     }
 }

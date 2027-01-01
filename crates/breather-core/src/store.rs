@@ -318,6 +318,19 @@ mod tests {
     }
 
     #[test]
+    fn the_id_of_a_removed_break_stays_taken_after_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = Config::default();
+        config.remove_break(BreakId(2));
+        store.save(&config).unwrap();
+
+        let mut reloaded = store.load().unwrap().config;
+
+        assert_eq!(reloaded.add_break("New"), BreakId(3));
+    }
+
+    #[test]
     fn rules_survive_a_reload() {
         let dir = tempfile::tempdir().unwrap();
         let store = ConfigStore::new(dir.path());
