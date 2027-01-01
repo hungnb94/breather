@@ -295,6 +295,9 @@ messages! {
     PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
     PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";
     ThemeNotCopiedTitle: "Not every file was copied into the theme", "Chưa chép được hết tệp vào theme", "部分文件未能复制到主题中";
+    ImportUnsupported: "{file} cannot be used.", "Không dùng được {file}.", "无法使用 {file}。";
+    ImportTooLarge: "The files are larger than 200 MB.", "Các tệp lớn hơn 200 MB.", "文件超过 200 MB。";
+    ImportTooManyFiles: "There are more than 2000 files.", "Có hơn 2000 tệp.", "文件超过 2000 个。";
     ThemeOrderLabel: "Order", "Thứ tự", "顺序";
     ThemeInTurn: "In turn", "Lần lượt", "依次";
     ThemeAtRandom: "At random", "Ngẫu nhiên", "随机";

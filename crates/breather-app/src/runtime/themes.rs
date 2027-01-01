@@ -175,7 +175,7 @@ impl Runtime {
                 settings.themes_changed();
             }
             if let Some(error) = failure {
-                self.show_notice(&Notice::not_copied(&error.to_string(), self.language.get()));
+                self.show_notice(&Notice::not_copied(&error, self.language.get()));
             }
         }
     }

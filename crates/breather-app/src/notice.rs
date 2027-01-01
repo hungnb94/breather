@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use breather_core::i18n::{Key, Language};
 use breather_core::store::LoadNotice;
+use breather_core::theme::library::ImportError;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSModalResponse};
@@ -47,8 +48,18 @@ impl Notice {
         Self::new(Key::SettingsNotSavedTitle, detail, language)
     }
 
-    pub fn not_copied(error: &str, language: Language) -> Self {
-        Self::new(Key::ThemeNotCopiedTitle, error.to_owned(), language)
+    pub fn not_copied(error: &ImportError, language: Language) -> Self {
+        let detail = match error {
+            // The text of the system names the cause.
+            ImportError::Io { .. } => error.to_string(),
+            ImportError::Unsupported(path) => language.format(
+                Key::ImportUnsupported,
+                &[("file", &path.display().to_string())],
+            ),
+            ImportError::TooLarge => language.text(Key::ImportTooLarge).to_owned(),
+            ImportError::TooManyFiles => language.text(Key::ImportTooManyFiles).to_owned(),
+        };
+        Self::new(Key::ThemeNotCopiedTitle, detail, language)
     }
 
     pub fn not_trashed(error: &str, language: Language) -> Self {
@@ -122,6 +133,13 @@ mod tests {
 
         assert_eq!(notice.title, "Your settings were restored from the backup");
         assert!(notice.detail.ends_with("/tmp/config.corrupt-1.json"));
+    }
+
+    #[test]
+    fn a_refused_copy_is_explained_in_the_users_language() {
+        let notice = Notice::not_copied(&ImportError::TooLarge, Language::Vietnamese);
+
+        assert_eq!(notice.detail, "Các tệp lớn hơn 200 MB.");
     }
 
     #[test]
