@@ -260,6 +260,12 @@ impl LogList {
         }
     }
 
+    fn new_label(&self) -> Retained<NSTextField> {
+        let label = NSTextField::labelWithString(ns_string!(""), self.mtm());
+        label.setIdentifier(Some(ns_string!("cell")));
+        label
+    }
+
     fn cell(
         &self,
         table: &NSTableView,
@@ -274,12 +280,10 @@ impl LogList {
         // SAFETY: the owner is not used, and only labels are made under this
         // identifier.
         let reused = unsafe { table.makeViewWithIdentifier_owner(ns_string!("cell"), None) };
-        if let Some(label) = reused.and_then(|view| view.downcast::<NSTextField>().ok()) {
-            label.setStringValue(&text);
-            return Some(Retained::into_super(Retained::into_super(label)));
-        }
-        let label = NSTextField::labelWithString(&text, self.mtm());
-        label.setIdentifier(Some(ns_string!("cell")));
+        let label = reused
+            .and_then(|view| view.downcast::<NSTextField>().ok())
+            .unwrap_or_else(|| self.new_label());
+        label.setStringValue(&text);
         Some(Retained::into_super(Retained::into_super(label)))
     }
 }
