@@ -1222,10 +1222,13 @@ fn a_rest_rule_silences_the_announcement_of_the_break() {
     on_full_screen(&mut config, RuleOutcome::Rest);
     let mut harness = Harness::new(config);
     harness.run(550);
-    full_screen(&mut harness, true);
-    harness.skip_ahead(1);
 
-    assert_eq!(harness.tick(), [Effect::SilenceLoops(BreakId(1))]);
+    let effects = harness.send(Event::Conditions(Snapshot {
+        full_screen: true,
+        ..Snapshot::default()
+    }));
+
+    assert_eq!(effects, [Effect::SilenceLoops(BreakId(1))]);
 }
 
 fn script_rule(config: &mut Config, path: &str, outcome: RuleOutcome) -> RuleId {
