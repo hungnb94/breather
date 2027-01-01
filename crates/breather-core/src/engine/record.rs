@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use jiff::{Timestamp, ZonedDateTime};
 
-use super::{Effect, Engine, Running, until};
+use super::{Effect, Engine, Running, Slot, until};
 use crate::activity::{Outcome, Record};
 use crate::config::Timing;
 
@@ -106,6 +106,17 @@ impl Engine {
         if let Some((name, rest)) = closed {
             let outcome = Outcome::NaturalBreak;
             self.log(name, rest.since, rest.length, outcome, now, effects);
+        }
+    }
+
+    pub(super) fn close_natural_break_if_over(
+        &mut self,
+        now: &ZonedDateTime,
+        effects: &mut Vec<Effect>,
+    ) {
+        let goes_on = |slot: &Slot| slot.stood_in.is_some() && slot.rest.is_some();
+        if !self.slots.iter().any(goes_on) {
+            self.close_natural_break(now, effects);
         }
     }
 

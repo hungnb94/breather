@@ -559,6 +559,125 @@ fn reset_counts_every_break_again() {
     assert_eq!(status(&harness), next("a", 600));
 }
 
+fn pause_break(harness: &mut Harness, id: u64, secs: Option<u64>) -> Vec<Effect> {
+    let length = secs.map(Duration::from_secs);
+    let id = BreakId(id);
+    command(harness, Command::PauseBreak { id, length })
+}
+
+#[test]
+fn a_paused_break_waits_while_the_others_go_on() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (4, 30)]));
+    harness.run(60);
+
+    pause_break(&mut harness, 2, None);
+    assert_eq!(status(&harness), next("a", 540));
+    assert_eq!(harness.run(440), log(&[]));
+    command(&mut harness, Command::ResumeBreak(BreakId(2)));
+
+    assert_eq!(status(&harness), next("a", 100));
+    assert_eq!(harness.run(40), log(&[]));
+    command(&mut harness, Command::Start(BreakId(2)));
+    assert_eq!(harness.run(30), log(&[(30, "end 2")]));
+}
+
+#[test]
+fn a_pause_of_one_break_ends_by_itself_and_wakes_the_timer() {
+    let mut harness = Harness::new(config_of(&[(1, 30)]));
+
+    pause_break(&mut harness, 1, Some(10));
+
+    assert_eq!(status(&harness), Status::NothingScheduled);
+    assert_eq!(
+        harness.engine.next_wakeup(&harness.now),
+        Some(Duration::from_secs(10))
+    );
+    assert_eq!(harness.run(70), log(&[(70, "show a")]));
+}
+
+#[test]
+fn time_paused_twice_over_is_counted_once() {
+    for (single, all) in [(100, 200), (200, 100)] {
+        let mut harness = Harness::new(config_of(&[(10, 30)]));
+        command(&mut harness, Command::Pause(Some(Duration::from_secs(all))));
+        pause_break(&mut harness, 1, Some(single));
+
+        // Both ends pass between two ticks.
+        harness.skip_ahead(300);
+        harness.tick();
+
+        assert_eq!(status(&harness), next("a", 500), "{single} {all}");
+    }
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    command(&mut harness, Command::Pause(None));
+    pause_break(&mut harness, 1, None);
+    harness.skip_ahead(100);
+    command(&mut harness, Command::ResumeBreak(BreakId(1)));
+    harness.skip_ahead(100);
+    command(&mut harness, Command::Resume);
+
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn only_the_users_resume_lets_a_break_paused_by_itself_go() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    pause_break(&mut harness, 1, None);
+    command(&mut harness, Command::Pause(Some(Duration::from_secs(60))));
+
+    harness.run(100);
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    command(&mut harness, Command::Resume);
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn resetting_one_break_leaves_the_others_and_its_pause() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (20, 30)]));
+    harness.run(100);
+    pause_break(&mut harness, 1, None);
+
+    command(&mut harness, Command::ResetBreak(BreakId(1)));
+    harness.run(100);
+    command(&mut harness, Command::ResumeBreak(BreakId(1)));
+
+    assert_eq!(status(&harness), next("a", 600));
+    command(&mut harness, Command::ResetBreak(BreakId(2)));
+    command(&mut harness, Command::SkipNext);
+    assert_eq!(status(&harness), next("a", 1200));
+}
+
+#[test]
+fn switching_a_break_off_drops_its_pause() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    pause_break(&mut harness, 1, None);
+    let mut changed = harness.engine.config().clone();
+    changed.set_break_enabled(BreakId(1), false);
+    harness.send(Event::ConfigChanged(changed.clone()));
+    changed.set_break_enabled(BreakId(1), true);
+    harness.send(Event::ConfigChanged(changed));
+
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_paused_break_neither_waits_to_start_nor_costs_a_lower_one_its_turn() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(60);
+    assert!(menu_hold(&harness).is_some());
+    pause_break(&mut harness, 1, None);
+    assert_eq!(menu_hold(&harness), None);
+    assert_eq!(harness.run(120), log(&[]));
+
+    let mut config = config_of(&[(2, 30), (1, 30)]);
+    config.breaks[1].skip_before_upper = Some(5);
+    let mut harness = Harness::new(config);
+    pause_break(&mut harness, 1, None);
+
+    assert_eq!(harness.run(60), log(&[(60, "show b")]));
+}
+
 /// Ticks every 5 s for `secs` while the input stays untouched, then once with
 /// the user back.
 fn stay_away(harness: &mut Harness, secs: u64) -> Vec<Effect> {

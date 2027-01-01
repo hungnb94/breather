@@ -57,7 +57,7 @@ impl Engine {
                 Some(Warning {
                     index,
                     action,
-                    due: slot.due?,
+                    due: slot.coming_due()?,
                     lead: Duration::from_secs(u64::from(secs)),
                 })
             })

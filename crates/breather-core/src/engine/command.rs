@@ -24,6 +24,13 @@ pub enum Command {
     Resume,
     /// Pauses until resumed, or resumes.
     TogglePause,
+    /// Holds one break; `None` until it is resumed.
+    PauseBreak {
+        id: BreakId,
+        length: Option<Duration>,
+    },
+    ResumeBreak(BreakId),
+    ResetBreak(BreakId),
     /// Counts every break again from now.
     Reset,
 }
@@ -96,14 +103,29 @@ impl Engine {
             Command::Resume => self.resume(now),
             Command::TogglePause if self.pause.is_some() => self.resume(now),
             Command::TogglePause => self.pause_for(None, now, effects),
+            Command::PauseBreak { id, length } => self.pause_break(id, length, now, effects),
+            Command::ResumeBreak(id) => {
+                if let Some(index) = self.slot_index(id) {
+                    self.resume_break(index, now);
+                }
+            }
             Command::Reset => {
                 for index in 0..self.slots.len() {
-                    self.slots[index].skipped = None;
-                    self.slots[index].next_occurrence();
-                    self.schedule(index, now);
+                    self.reset(index, now);
+                }
+            }
+            Command::ResetBreak(id) => {
+                if let Some(index) = self.slot_index(id) {
+                    self.reset(index, now);
                 }
             }
         }
+    }
+
+    fn reset(&mut self, index: usize, now: &ZonedDateTime) {
+        self.slots[index].skipped = None;
+        self.slots[index].next_occurrence();
+        self.schedule(index, now);
     }
 
     /// Applies to the running break, and only while its button is enabled.
@@ -160,7 +182,7 @@ impl Engine {
         self.slots
             .iter()
             .enumerate()
-            .filter_map(|(index, slot)| slot.due.map(|due| (due, index)))
+            .filter_map(|(index, slot)| slot.coming_due().map(|due| (due, index)))
             .min()
             .map(|(_, index)| index)
     }

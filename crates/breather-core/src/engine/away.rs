@@ -56,6 +56,9 @@ impl Engine {
             }
             slot.rest_floor = moved(slot.rest_floor);
             slot.asking_since = slot.asking_since.map(moved);
+            if let Some(pause) = &mut slot.pause {
+                pause.shift(shift);
+            }
         }
         for check in &mut self.checks {
             check.shift(shift);
@@ -68,8 +71,7 @@ impl Engine {
             running.ends = moved(running.ends);
         }
         if let Some(pause) = &mut self.pause {
-            pause.since = moved(pause.since);
-            pause.until = pause.until.map(moved);
+            pause.shift(shift);
         }
         self.away_since = self.away_since.map(moved);
         let now_at = now.timestamp();

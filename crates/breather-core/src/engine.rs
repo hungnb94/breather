@@ -167,6 +167,8 @@ struct Slot {
     stood_in: Option<record::NaturalBreak>,
     /// A rest cannot reach back before this: a break or a pause ended here.
     rest_floor: Timestamp,
+    /// This break alone is held; lost when the app quits.
+    pause: Option<pause::Pause>,
 }
 
 #[derive(Debug, Clone)]
@@ -343,15 +345,16 @@ impl Engine {
         if self.waiting.is_some() {
             return Some(COUNTDOWN_STEP);
         }
+        let resume_by = self
+            .next_pause_end()
+            .map(|end| until(now, end).min(LONGEST_NAP));
         if let Some(pause) = self.pause {
-            return pause.until.map(|end| until(now, end).min(LONGEST_NAP));
+            let end = pause.until.map(|end| until(now, end).min(LONGEST_NAP));
+            return end.into_iter().chain(resume_by).min();
         }
         let nap = self.nap_until_due(zoned);
         let answer_by = self.script_deadline().map(|at| until(now, at));
-        match (nap, answer_by) {
-            (Some(nap), Some(answer_by)) => Some(nap.min(answer_by)),
-            (nap, answer_by) => nap.or(answer_by),
-        }
+        nap.into_iter().chain(answer_by).chain(resume_by).min()
     }
 
     fn nap_until_due(&self, zoned: &ZonedDateTime) -> Option<Duration> {
@@ -359,7 +362,7 @@ impl Engine {
         // A held break is due in the past and would keep the timer spinning.
         let held = |slot: &Slot| slot.held && slot.is_due(now);
         let counting = self.slots.iter().filter(|slot| !held(slot));
-        let Some(due) = counting.filter_map(|slot| slot.due).min() else {
+        let Some(due) = counting.filter_map(Slot::coming_due).min() else {
             return self.slots.iter().any(held).then_some(LONGEST_NAP);
         };
         let left = until(
@@ -411,6 +414,11 @@ impl Engine {
         }
         let waiting = self.waiting_index();
         for index in 0..self.slots.len() {
+            if self.slots[index].pause.is_some() {
+                self.slots[index].rest = None;
+                self.slots[index].resting_on = None;
+                continue;
+            }
             let ruled = self.rests_by_rule(index, now);
             let idle = if waiting == Some(index) {
                 if !ruled {
@@ -428,10 +436,7 @@ impl Engine {
                 self.credit_rest(index, rested, natural.then_some(since), now);
             }
         }
-        let goes_on = |slot: &Slot| slot.stood_in.is_some() && slot.rest.is_some();
-        if !self.slots.iter().any(goes_on) {
-            self.close_natural_break(now, effects);
-        }
+        self.close_natural_break_if_over(now, effects);
     }
 
     /// `since` is the start of a rest that is the user's own, `None` for one a
@@ -517,7 +522,7 @@ impl Engine {
         let mut wanted = Vec::new();
         for index in 0..self.slots.len() {
             self.slots[index].held = false;
-            if !self.slots[index].is_due(now.timestamp()) {
+            if !self.slots[index].is_due(now.timestamp()) || self.slots[index].pause.is_some() {
                 continue;
             }
             if !self.config.breaks[index].active_hours.contains(now) {
@@ -587,7 +592,8 @@ impl Engine {
         };
         let soon = rules::after(at, Span::from_minutes(minutes).duration().unsigned_abs());
         (0..index).any(|upper| {
-            self.slots[upper].due.is_some_and(|due| due <= soon) && !self.ruled_out(upper, now)
+            let coming = self.slots[upper].coming_due();
+            coming.is_some_and(|due| due <= soon) && !self.ruled_out(upper, now)
         })
     }
 
@@ -759,6 +765,9 @@ impl Engine {
                 || Slot::idle(entry.id, now.timestamp()),
                 |(slot, _)| slot.clone(),
             );
+            if !entry.enabled {
+                slot.pause = None;
+            }
             let keeps_countdown = previous.is_some_and(|(_, before)| same_timing(before, entry));
             if !keeps_countdown {
                 slot.set_due(None, now.timestamp());
@@ -833,9 +842,13 @@ impl Engine {
         slot.deferred = true;
     }
 
+    fn slot_index(&self, id: BreakId) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.id == id)
+    }
+
     fn running_index(&self) -> Option<usize> {
         let running = self.running.as_ref()?;
-        self.slots.iter().position(|slot| slot.id == running.id)
+        self.slot_index(running.id)
     }
 
     fn break_view(&self, now: &ZonedDateTime) -> Option<BreakView> {
@@ -906,6 +919,7 @@ impl Slot {
             rest: None,
             stood_in: None,
             rest_floor: now,
+            pause: None,
         }
     }
 
@@ -949,6 +963,11 @@ impl Slot {
     fn end_rest(&mut self, at: Timestamp) {
         self.rest = None;
         self.rest_floor = at;
+    }
+
+    /// The time it comes due, which a paused break does not.
+    fn coming_due(&self) -> Option<Timestamp> {
+        self.due.filter(|_| self.pause.is_none())
     }
 
     /// Whether the time to start has come.
