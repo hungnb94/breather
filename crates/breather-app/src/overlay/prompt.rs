@@ -6,8 +6,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSFont, NSLayoutAttribute, NSPanel, NSScreen, NSStackView,
-    NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSBackingStoreType, NSButton, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel, NSScreen,
+    NSStackView, NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -95,6 +95,7 @@ impl Prompt {
         };
         let name = NSTextField::labelWithString(&NSString::new(), mtm);
         name.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
+        name.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let prompt = Self {
             window: window(mtm),
             name,
@@ -121,6 +122,10 @@ impl Prompt {
         for row in rows {
             column.addArrangedSubview(row);
         }
+        self.name
+            .widthAnchor()
+            .constraintLessThanOrEqualToConstant(SIZE.width - 2.0 * MARGIN)
+            .setActive(true);
         let Some(content) = self.window.contentView() else {
             return;
         };
