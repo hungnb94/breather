@@ -1440,6 +1440,7 @@ fn hear_of_event(harness: &mut Harness, start: i64, end: i64) {
 #[test]
 fn a_calendar_break_follows_its_event_when_it_moves() {
     let mut harness = Harness::new(calendar_break(EventEdge::End));
+    harness.tick();
     assert_eq!(status(&harness), Status::NothingScheduled);
 
     hear_of_event(&mut harness, 60, 300);
