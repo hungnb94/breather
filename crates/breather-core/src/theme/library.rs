@@ -4,6 +4,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -495,6 +496,9 @@ fn import(
     let stamp = Timestamp::now().as_nanosecond();
     let temporary = folder.join(format!("{IMPORT_PREFIX}{stamp}"));
     let moved = copy(&temporary).and_then(|()| {
+        // Two copies must not both find the same name unused.
+        static NAMING: Mutex<()> = Mutex::new(());
+        let _naming = NAMING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut number = 1_u32;
         let mut name = format!("{prefix}{number}{suffix}");
         while folder.join(&name).symlink_metadata().is_ok() {

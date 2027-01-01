@@ -2,6 +2,7 @@ mod backdrop;
 mod breathing;
 mod clock_face;
 mod panel;
+mod picture;
 mod preview;
 mod prompt;
 mod stage;
@@ -21,6 +22,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use crate::runtime::Runtime;
 use crate::system::screens;
 use panel::Panel;
+use picture::Loads;
+pub use picture::PICTURE_DECODED;
 use preview::Preview;
 use prompt::Prompt;
 
@@ -120,6 +123,7 @@ pub struct Overlays {
     /// The question on screen.
     asked: RefCell<Option<PromptView>>,
     preview: RefCell<Option<Preview>>,
+    loads: Loads,
     /// Built for the first question.
     prompt: OnceCell<Prompt>,
 }
@@ -138,6 +142,7 @@ impl Overlays {
             panels: RefCell::default(),
             asked: RefCell::default(),
             preview: RefCell::default(),
+            loads: Loads::default(),
             prompt: OnceCell::new(),
         }
     }
@@ -174,8 +179,28 @@ impl Overlays {
         };
         let language = self.language.get();
         let note = preview::failure_note(theme, scene, language);
-        let preview = Preview::open(screen, scene, note.as_deref(), language, dismiss, self.mtm);
+        let preview = Preview::open(
+            screen,
+            scene,
+            note.as_deref(),
+            language,
+            dismiss,
+            &self.loads,
+            self.mtm,
+        );
         self.preview.replace(Some(preview));
+    }
+
+    /// Hands the pictures that were read to the screens that wait for them.
+    pub fn show_pictures(&self) {
+        for decoded in self.loads.finished() {
+            for panel in self.panels.borrow_mut().iter_mut() {
+                panel.take_picture(&decoded, self.mtm);
+            }
+            if let Some(preview) = self.preview.borrow_mut().as_mut() {
+                preview.take_picture(&decoded, self.mtm);
+            }
+        }
     }
 
     pub fn end_preview(&self) {
@@ -237,6 +262,7 @@ impl Overlays {
                         view.appearance,
                         &scene,
                         self.language.get(),
+                        &self.loads,
                         &self.target,
                         self.mtm,
                     );

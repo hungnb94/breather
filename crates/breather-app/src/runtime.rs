@@ -24,7 +24,7 @@ use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_str
 use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
-use crate::overlay::Overlays;
+use crate::overlay::{Overlays, PICTURE_DECODED};
 use crate::settings::Settings;
 use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
@@ -36,7 +36,7 @@ use crate::system::{self, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
 pub use saver::Stores;
-use themes::{THEME_REMOVED, Themes};
+use themes::{THEME_COPIED, THEME_REMOVED, Themes};
 
 // A smaller step is the wall clock being kept in sync.
 const CLOCK_JUMP: Duration = Duration::from_secs(2);
@@ -131,6 +131,14 @@ impl Runtime {
         self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
             runtime.actions.collect_reports();
             runtime.show_failures();
+        });
+        self.when_posted(mtm, ns_string!(PICTURE_DECODED), |runtime| {
+            if let Some(overlays) = runtime.overlays.borrow().as_ref() {
+                overlays.show_pictures();
+            }
+        });
+        self.when_posted(mtm, ns_string!(THEME_COPIED), |runtime| {
+            runtime.take_copies();
         });
         self.when_posted(mtm, ns_string!(THEME_REMOVED), |runtime| {
             runtime.take_removals();

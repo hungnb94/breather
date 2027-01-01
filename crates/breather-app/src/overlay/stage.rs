@@ -10,6 +10,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 
+use super::picture::{Arrival, Decoded, Loads, Picture};
 use super::{breathing, clock_face};
 
 /// The part of the screen, from the top, in whose middle a theme draws, so
@@ -35,6 +36,8 @@ define_class!(
 
 pub struct Stage {
     view: Retained<StageView>,
+    /// The picture that is not there yet.
+    awaited: Option<Picture>,
 }
 
 impl Stage {
@@ -43,12 +46,11 @@ impl Stage {
         scene: &Scene,
         language: Language,
         frame: NSRect,
+        scale: f64,
+        loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Option<Self> {
-        if matches!(
-            scene,
-            Scene::Simple | Scene::Picture { .. } | Scene::Page { .. } | Scene::Site(_)
-        ) {
+        if matches!(scene, Scene::Simple | Scene::Page { .. } | Scene::Site(_)) {
             return None;
         }
         let this = StageView::alloc(mtm).set_ivars(());
@@ -58,8 +60,14 @@ impl Stage {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
+        let mut awaited = None;
         match scene {
-            Scene::Simple | Scene::Picture { .. } | Scene::Page { .. } | Scene::Site(_) => {}
+            Scene::Simple | Scene::Page { .. } | Scene::Site(_) => {}
+            Scene::Picture { path, fit } => {
+                let (shown, picture) = Picture::new(path, *fit, frame, scale, loads, mtm);
+                view.addSubview(&shown);
+                awaited = Some(picture);
+            }
             Scene::Sentence(sentence) => {
                 let label = sentence_label(sentence, frame.size.width, mtm);
                 center_in_band(&view, &label);
@@ -74,7 +82,24 @@ impl Stage {
             Scene::Clock => center_in_band(&view, &clock_face::view(mtm)),
             Scene::Breathing => center_in_band(&view, &breathing::view(language, mtm)),
         }
-        Some(Self { view })
+        Some(Self { view, awaited })
+    }
+
+    /// Whether the theme is there to be seen.
+    pub fn ready(&self) -> bool {
+        self.awaited.is_none()
+    }
+
+    /// Shows the picture it waits for.
+    pub fn take(&mut self, decoded: &Decoded) -> Arrival {
+        let Some(picture) = &self.awaited else {
+            return Arrival::Other;
+        };
+        let arrival = picture.take(decoded);
+        if matches!(arrival, Arrival::Shown) {
+            self.awaited = None;
+        }
+        arrival
     }
 
     pub fn view(&self) -> &NSView {

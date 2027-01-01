@@ -1,12 +1,13 @@
 //! The user's themes while the app runs.
 
 use std::cell::{Ref, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::Duration;
 
-use breather_core::theme::library::{Library, Theme, ThemeKind, ThemeStore};
+use breather_core::theme::library::{ImportError, Library, Theme, ThemeKind, ThemeStore};
 use breather_core::theme::{Look, ThemeId};
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
@@ -18,6 +19,20 @@ use crate::system::timer::{self, Repeat};
 
 pub(super) const THEME_REMOVED: &str = "io.github.hungnb94.breather.themeRemoved";
 
+pub(super) const THEME_COPIED: &str = "io.github.hungnb94.breather.themeCopied";
+
+/// What a copy of files, made on its own thread, came to.
+enum Copied {
+    /// The names the pictures got in the theme's folder, and why the first of
+    /// the others was not copied.
+    Pictures {
+        id: ThemeId,
+        files: Vec<String>,
+        failure: Option<ImportError>,
+    },
+    Theme(Result<Theme, ImportError>),
+}
+
 /// The theme and why it could not be moved to the Trash, if it could not.
 type Removed = (ThemeId, Option<String>);
 
@@ -26,16 +41,21 @@ pub(super) struct Themes {
     store: ThemeStore,
     removed: Sender<Removed>,
     removals: Receiver<Removed>,
+    copied: Sender<Copied>,
+    copies: Receiver<Copied>,
 }
 
 impl Themes {
     pub(super) fn new(store: ThemeStore, library: Library) -> Self {
         let (removed, removals) = mpsc::channel();
+        let (copied, copies) = mpsc::channel();
         Self {
             library: RefCell::new(library),
             store,
             removed,
             removals,
+            copied,
+            copies,
         }
     }
 }
@@ -97,13 +117,66 @@ impl Runtime {
         }
     }
 
+    /// Copies files off the main thread, as a slow disk must not hold up
+    /// anything else.
+    fn copy(&self, work: impl FnOnce(&ThemeStore) -> Copied + Send + 'static) {
+        let store = self.themes.store.clone();
+        let copied = self.themes.copied.clone();
+        thread::spawn(move || {
+            if copied.send(work(&store)).is_ok() {
+                system::post_on_main(THEME_COPIED);
+            }
+        });
+    }
+
     pub fn duplicate_theme(&self, id: &ThemeId, name: &str) {
         let Some(theme) = self.library().get(id).cloned() else {
             return;
         };
-        match self.themes.store.duplicate(&theme, name) {
-            Ok(copy) => self.themes.library.borrow_mut().put(copy),
-            Err(error) => self.show_not_saved(&error.to_string()),
+        let name = name.to_owned();
+        self.copy(move |store| Copied::Theme(store.duplicate(&theme, name)));
+    }
+
+    pub fn add_pictures(&self, id: &ThemeId, sources: Vec<PathBuf>) {
+        let id = id.clone();
+        self.copy(move |store| {
+            let mut files = Vec::new();
+            let mut failure = None;
+            for source in sources {
+                match store.import_picture(&id, &source) {
+                    Ok(file) => files.push(file),
+                    Err(error) => failure = failure.or(Some(error)),
+                }
+            }
+            Copied::Pictures { id, files, failure }
+        });
+    }
+
+    pub(super) fn take_copies(self: &Rc<Self>) {
+        let copies: Vec<_> = self.themes.copies.try_iter().collect();
+        for copied in copies {
+            let failure = match copied {
+                Copied::Pictures { id, files, failure } => {
+                    self.change_theme(&id, |theme| {
+                        if let ThemeKind::Pictures { files: kept, .. } = &mut theme.kind {
+                            kept.extend(files);
+                        }
+                    });
+                    failure
+                }
+                Copied::Theme(Ok(theme)) => {
+                    self.themes.library.borrow_mut().put(theme);
+                    None
+                }
+                Copied::Theme(Err(error)) => Some(error),
+            };
+            let settings = self.settings.borrow().clone();
+            if let Some(settings) = settings {
+                settings.themes_changed();
+            }
+            if let Some(error) = failure {
+                self.show_notice(&Notice::not_copied(&error.to_string(), self.language.get()));
+            }
         }
     }
 

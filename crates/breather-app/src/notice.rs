@@ -47,6 +47,10 @@ impl Notice {
         Self::new(Key::SettingsNotSavedTitle, detail, language)
     }
 
+    pub fn not_copied(error: &str, language: Language) -> Self {
+        Self::new(Key::ThemeNotCopiedTitle, error.to_owned(), language)
+    }
+
     pub fn not_trashed(error: &str, language: Language) -> Self {
         Self::new(Key::ThemeNotTrashedTitle, error.to_owned(), language)
     }

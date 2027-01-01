@@ -3,12 +3,13 @@
 use std::rc::{Rc, Weak};
 
 use breather_core::i18n::{Key, Language};
-use breather_core::theme::library::{Theme, ThemeKind};
+use breather_core::theme::library::{PictureFit, Theme, ThemeKind};
 use breather_core::theme::{REMINDERS, ThemeId, reminder_sentences};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSButton;
 
+use super::file_picker::pick_pictures;
 use super::form::Form;
 use super::theme_choice::{BUILT_IN, name_of};
 use crate::notice::Notice;
@@ -50,11 +51,16 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
     }
     let title = form.text_of(Key::NewTextTheme);
     let name = form.text_of(Key::NewThemeName);
-    let add = action(form, title, title, runtime, move |runtime| {
+    let add_text = action(form, title, title, runtime, move |runtime| {
         let sentences = vec![String::new()];
         runtime.create_theme(name, ThemeKind::Text { sentences });
     });
-    form.row("", &[&add]);
+    let title = form.text_of(Key::NewPictureTheme);
+    let add_pictures = action(form, title, title, runtime, move |runtime| {
+        let (files, fit) = (Vec::new(), PictureFit::Whole);
+        runtime.create_theme(name, ThemeKind::Pictures { files, fit });
+    });
+    form.row("", &[&add_text, &add_pictures]);
 }
 
 fn preview_button(
@@ -96,8 +102,10 @@ fn own(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
     let shown = name_of(theme, language);
     form.subheading(&shown);
     name_field(form, theme, runtime);
-    if let ThemeKind::Text { sentences } = &theme.kind {
-        sentence_rows(form, theme, sentences, runtime);
+    match &theme.kind {
+        ThemeKind::Text { sentences } => sentence_rows(form, theme, sentences, runtime),
+        ThemeKind::Pictures { files, fit } => picture_rows(form, theme, files, *fit, runtime),
+        ThemeKind::Html { .. } | ThemeKind::Web { .. } => {}
     }
     buttons(form, theme, &shown, runtime);
 }
@@ -204,6 +212,79 @@ fn sentence_rows(
     form.row("", &[&add]);
 }
 
+const FITS: [PictureFit; 2] = [PictureFit::Whole, PictureFit::Fill];
+
+fn set_fit(theme: &mut Theme, chosen: PictureFit) {
+    if let ThemeKind::Pictures { fit, .. } = &mut theme.kind {
+        *fit = chosen;
+    }
+}
+
+fn remove_picture(theme: &mut Theme, file: &str) {
+    if let ThemeKind::Pictures { files, .. } = &mut theme.kind {
+        files.retain(|kept| kept != file);
+    }
+}
+
+fn picture_rows(
+    form: &mut Form<'_>,
+    theme: &Theme,
+    files: &[String],
+    fit: PictureFit,
+    runtime: &Weak<Runtime>,
+) {
+    let language = form.language;
+    let name = name_of(theme, language);
+    for (index, file) in files.iter().enumerate() {
+        let number = (index + 1).to_string();
+        let label = language.format(Key::PictureNumber, &[("number", &number)]);
+        let title = form.text_of(Key::Remove);
+        let (id, removed) = (theme.id.clone(), file.clone());
+        let remove = action(
+            form,
+            title,
+            &format!("{name}: {label}: {title}"),
+            runtime,
+            move |runtime| runtime.change_theme(&id, |theme| remove_picture(theme, &removed)),
+        );
+        form.row(&label, &[&remove]);
+    }
+    let title = form.text_of(Key::AddPictures);
+    let (id, mtm) = (theme.id.clone(), form.mtm);
+    let add = action(
+        form,
+        title,
+        &format!("{name}: {title}"),
+        runtime,
+        move |runtime| {
+            let sources = pick_pictures(mtm);
+            if !sources.is_empty() {
+                runtime.add_pictures(&id, sources);
+            }
+        },
+    );
+    form.row("", &[&add]);
+
+    let titles = [
+        form.text_of(Key::PictureWhole),
+        form.text_of(Key::PictureFill),
+    ];
+    let label = form.text_of(Key::PictureSize);
+    let (id, changed) = (theme.id.clone(), runtime.clone());
+    let selected = usize::from(fit == PictureFit::Fill);
+    let popup = form.inline_popup(
+        &format!("{name}: {label}"),
+        &titles,
+        selected,
+        move |chosen, _| {
+            if let (Some(runtime), Some(&fit)) = (changed.upgrade(), FITS.get(chosen)) {
+                runtime.change_theme(&id, |theme| set_fit(theme, fit));
+            }
+        },
+    );
+    form.row(label, &[&popup]);
+}
+
 fn buttons(form: &mut Form<'_>, theme: &Theme, name: &str, runtime: &Weak<Runtime>) {
     let language = form.language;
     let title = form.text_of(Key::Duplicate);
@@ -273,6 +354,24 @@ mod tests {
                 sentences: sentences.iter().map(|&s| s.to_owned()).collect(),
             },
         }
+    }
+
+    #[test]
+    fn a_picture_is_removed_by_its_name_and_the_fit_changed() {
+        let mut theme = with(&[]);
+        theme.kind = ThemeKind::Pictures {
+            files: vec!["image-1.png".to_owned(), "image-2.png".to_owned()],
+            fit: PictureFit::Whole,
+        };
+
+        remove_picture(&mut theme, "image-1.png");
+        set_fit(&mut theme, PictureFit::Fill);
+
+        let expected = ThemeKind::Pictures {
+            files: vec!["image-2.png".to_owned()],
+            fit: PictureFit::Fill,
+        };
+        assert_eq!(theme.kind, expected);
     }
 
     #[test]

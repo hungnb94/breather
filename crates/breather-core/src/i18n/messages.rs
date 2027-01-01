@@ -288,6 +288,13 @@ messages! {
     Preview: "Preview", "Xem trước", "预览";
     PreviewCloseHint: "Click or press Esc to close", "Bấm chuột hoặc Esc để đóng", "点按或按 Esc 关闭";
     PreviewNothingToShow: "This theme has nothing to show, so Simple is used.", "Theme này không có gì để hiện, nên dùng Đơn giản.", "此主题没有可显示的内容，因此使用“简洁”。";
+    NewPictureTheme: "New Picture Theme", "Theme ảnh mới", "新建图片主题";
+    PictureNumber: "Picture {number}", "Ảnh {number}", "图片 {number}";
+    AddPictures: "Add Pictures…", "Thêm ảnh…", "添加图片…";
+    PictureSize: "Picture size", "Cỡ ảnh", "图片大小";
+    PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
+    PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";
+    ThemeNotCopiedTitle: "Not every file was copied into the theme", "Chưa chép được hết tệp vào theme", "部分文件未能复制到主题中";
     ThemeOrderLabel: "Order", "Thứ tự", "顺序";
     ThemeInTurn: "In turn", "Lần lượt", "依次";
     ThemeAtRandom: "At random", "Ngẫu nhiên", "随机";

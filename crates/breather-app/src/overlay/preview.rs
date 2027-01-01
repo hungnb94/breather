@@ -14,6 +14,7 @@ use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
 use super::panel::{BreakPanel, break_window, frame_controls};
+use super::picture::{Arrival, Decoded, Loads};
 use super::stage::Stage;
 
 const ESCAPE_KEY: u16 = 53;
@@ -73,6 +74,9 @@ impl DismissView {
 
 pub struct Preview {
     window: Retained<BreakPanel>,
+    stage: Option<Stage>,
+    hint: Retained<NSStackView>,
+    language: Language,
 }
 
 impl Preview {
@@ -84,22 +88,32 @@ impl Preview {
         note: Option<&str>,
         language: Language,
         dismiss: Box<dyn Fn()>,
+        loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Self {
         let appearance = BreakConfig::normal(BreakId(0)).appearance;
         let window = break_window(screen, mtm);
         window.setAppearance(text_appearance(appearance.background).as_deref());
         let bounds = NSRect::new(NSPoint::ZERO, screen.size);
+        let stage = Stage::new(
+            scene,
+            language,
+            bounds,
+            window.backingScaleFactor(),
+            loads,
+            mtm,
+        );
+        let hint = NSStackView::new(mtm);
         if let Some(content) = window.contentView() {
             let sizable = NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable;
             let behind = backdrop(&appearance, bounds, mtm);
             behind.setAutoresizingMask(sizable);
             content.addSubview(&behind);
-            if let Some(stage) = Stage::new(scene, language, bounds, mtm) {
+            if let Some(stage) = &stage {
                 content.addSubview(stage.view());
             }
-            add_hint(&content, note, language, mtm);
+            add_hint(&content, &hint, note, language, mtm);
             let cover = DismissView::new(bounds, dismiss, mtm);
             cover.setAutoresizingMask(sizable);
             content.addSubview(&cover);
@@ -107,7 +121,26 @@ impl Preview {
         }
         window.orderFrontRegardless();
         window.makeKeyWindow();
-        Self { window }
+        Self {
+            window,
+            stage,
+            hint,
+            language,
+        }
+    }
+
+    /// Brings in the picture the theme waits for, or says that there is none.
+    pub fn take_picture(&mut self, decoded: &Decoded, mtm: MainThreadMarker) {
+        let Some(stage) = &mut self.stage else {
+            return;
+        };
+        if matches!(stage.take(decoded), Arrival::Failed) {
+            stage.view().removeFromSuperview();
+            self.stage = None;
+            let note = self.language.text(Key::PreviewNothingToShow);
+            let label = NSTextField::labelWithString(&NSString::from_str(note), mtm);
+            self.hint.insertArrangedSubview_atIndex(&label, 0);
+        }
     }
 }
 
@@ -118,8 +151,13 @@ impl Drop for Preview {
 }
 
 /// The reason, if any, and how to close, where the controls of a break are.
-fn add_hint(content: &NSView, note: Option<&str>, language: Language, mtm: MainThreadMarker) {
-    let column = NSStackView::new(mtm);
+fn add_hint(
+    content: &NSView,
+    column: &NSStackView,
+    note: Option<&str>,
+    language: Language,
+    mtm: MainThreadMarker,
+) {
     column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     column.setAlignment(NSLayoutAttribute::CenterX);
     column.setSpacing(8.0);
@@ -131,12 +169,12 @@ fn add_hint(content: &NSView, note: Option<&str>, language: Language, mtm: MainT
         column.addArrangedSubview(&label);
     }
     column.setTranslatesAutoresizingMaskIntoConstraints(false);
-    content.addSubview(&column);
+    content.addSubview(column);
     column
         .centerXAnchor()
         .constraintEqualToAnchor(&content.centerXAnchor())
         .setActive(true);
-    frame_controls(content, &column, mtm);
+    frame_controls(content, column, mtm);
 }
 
 #[cfg(test)]

@@ -14,13 +14,14 @@ use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
     NSBoxType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontWeightRegular,
-    NSLayoutAttribute, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField, NSTitlePosition,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
+    NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField,
+    NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
+use super::picture::{Arrival, Decoded, Loads};
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -172,8 +173,11 @@ pub struct Panel {
     appearance: Appearance,
     window: Retained<BreakPanel>,
     backdrop: Option<Retained<NSView>>,
-    /// `None` for the Simple theme.
+    /// `None` for the Simple theme, and once a theme has failed.
     stage: Option<Stage>,
+    column: Retained<NSStackView>,
+    /// Holds the controls in the middle; `None` once they are on the plate.
+    centered: Option<Retained<NSLayoutConstraint>>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
@@ -189,6 +193,7 @@ impl Panel {
         appearance: Appearance,
         scene: &Scene,
         language: Language,
+        loads: &Loads,
         target: &OverlayTarget,
         mtm: MainThreadMarker,
     ) -> Self {
@@ -212,7 +217,16 @@ impl Panel {
             overlay,
             appearance,
             backdrop: None,
-            stage: Stage::new(scene, language, bounds, mtm),
+            stage: Stage::new(
+                scene,
+                language,
+                bounds,
+                window.backingScaleFactor(),
+                loads,
+                mtm,
+            ),
+            column: NSStackView::new(mtm),
+            centered: None,
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
@@ -227,13 +241,13 @@ impl Panel {
         panel
     }
 
-    fn lay_out(&self, mtm: MainThreadMarker) {
+    fn lay_out(&mut self, mtm: MainThreadMarker) {
         let buttons = NSStackView::new(mtm);
         buttons.setSpacing(16.0);
         for button in [&self.postpone, &self.skip, &self.end_early] {
             buttons.addArrangedSubview(button);
         }
-        let column = NSStackView::new(mtm);
+        let column = self.column.clone();
         column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         column.setAlignment(NSLayoutAttribute::CenterX);
         column.setSpacing(24.0);
@@ -259,13 +273,39 @@ impl Panel {
             .centerXAnchor()
             .constraintEqualToAnchor(&content.centerXAnchor())
             .setActive(true);
-        if self.stage.is_some() {
-            frame_controls(&content, &column, mtm);
-        } else {
-            column
-                .centerYAnchor()
-                .constraintEqualToAnchor(&content.centerYAnchor())
-                .setActive(true);
+        let centered = column
+            .centerYAnchor()
+            .constraintEqualToAnchor(&content.centerYAnchor());
+        centered.setActive(true);
+        self.centered = Some(centered);
+        if self.stage.as_ref().is_some_and(Stage::ready) {
+            self.frame(mtm);
+        }
+    }
+
+    /// Moves the controls to the plate at the bottom.
+    fn frame(&mut self, mtm: MainThreadMarker) {
+        if let Some(centered) = self.centered.take()
+            && let Some(content) = self.window.contentView()
+        {
+            centered.setActive(false);
+            frame_controls(&content, &self.column, mtm);
+        }
+    }
+
+    /// Brings in the picture the theme waits for, or leaves the screen Simple
+    /// when there is none to bring.
+    pub fn take_picture(&mut self, decoded: &Decoded, mtm: MainThreadMarker) {
+        let Some(stage) = &mut self.stage else {
+            return;
+        };
+        match stage.take(decoded) {
+            Arrival::Other => {}
+            Arrival::Shown => self.frame(mtm),
+            Arrival::Failed => {
+                stage.view().removeFromSuperview();
+                self.stage = None;
+            }
         }
     }
 

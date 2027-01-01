@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use breather_core::config::AppRef;
 use objc2::MainThreadMarker;
@@ -8,6 +8,22 @@ use objc2_foundation::{NSBundle, NSString, NSURL, ns_string};
 /// Asks the user for a file. `None` when they cancel.
 pub fn pick_file(mtm: MainThreadMarker) -> Option<String> {
     chosen(&NSOpenPanel::openPanel(mtm))
+}
+
+/// Asks the user for one or more pictures. Empty when they cancel.
+pub fn pick_pictures(mtm: MainThreadMarker) -> Vec<PathBuf> {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(true);
+    if panel.runModal() != NSModalResponseOK {
+        return Vec::new();
+    }
+    panel
+        .URLs()
+        .iter()
+        .filter_map(|url| Some(PathBuf::from(url.path()?.to_string())))
+        .collect()
 }
 
 /// Asks the user for an app. `None` when they cancel or choose a file that is
