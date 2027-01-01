@@ -2,7 +2,7 @@
 
 use std::rc::Weak;
 
-use breather_core::config::{CalendarFilter, Condition, Config, RuleId};
+use breather_core::config::{BreakId, CalendarFilter, Condition, Config, RuleId, Schedule};
 use breather_core::i18n::Key;
 use objc2_app_kit::{NSAccessibility, NSWorkspace};
 use objc2_foundation::{NSString, NSURL, ns_string};
@@ -15,12 +15,18 @@ use crate::system::calendar::{self, Access};
 #[derive(Debug, Clone, Copy)]
 pub enum Owner {
     Rule(RuleId),
+    /// The calendar schedule of a break.
+    Break(BreakId),
 }
 
 fn filter_of(config: &Config, owner: Owner) -> Option<&CalendarFilter> {
     match owner {
         Owner::Rule(id) => match &config.rules.iter().find(|rule| rule.id == id)?.condition {
             Condition::CalendarEvent { filter } => Some(filter),
+            _ => None,
+        },
+        Owner::Break(id) => match &config.break_by_id(id)?.schedule {
+            Schedule::Calendar { filter, .. } => Some(filter),
             _ => None,
         },
     }
@@ -31,6 +37,13 @@ fn edit(config: &mut Config, owner: Owner, change: impl FnOnce(&mut CalendarFilt
         Owner::Rule(id) => {
             if let Some(rule) = config.rule_mut(id)
                 && let Condition::CalendarEvent { filter } = &mut rule.condition
+            {
+                change(filter);
+            }
+        }
+        Owner::Break(id) => {
+            if let Some(entry) = config.break_mut(id)
+                && let Schedule::Calendar { filter, .. } = &mut entry.schedule
             {
                 change(filter);
             }

@@ -246,4 +246,8 @@ messages! {
     CalendarNotInBundle: "Calendars can be read only when Breather runs from its app bundle.", "Chỉ đọc được lịch khi Breather chạy từ gói ứng dụng.", "仅当 Breather 从应用包运行时才能读取日历。";
     AllowCalendarAccess: "Allow Access…", "Cho phép truy cập…", "允许访问…";
     OpenSystemSettings: "Open System Settings", "Mở Cài đặt hệ thống", "打开系统设置";
+    ScheduleCalendar: "By calendar events", "Theo sự kiện lịch", "按日历事件";
+    BreakComesDue: "Break is due", "Đến giờ nghỉ khi", "休息时间";
+    WhenEventStarts: "When the event starts", "Sự kiện bắt đầu", "事件开始时";
+    WhenEventEnds: "When the event ends", "Sự kiện kết thúc", "事件结束时";
 }

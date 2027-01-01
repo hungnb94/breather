@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use jiff::{SignedDuration, civil};
 use serde::{Deserialize, Serialize};
 
-use super::{Action, ConfigError, Field};
+use super::{Action, CalendarFilter, ConfigError, Field};
 use crate::schedule::ActiveHours;
 
 const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
@@ -76,11 +76,34 @@ pub enum Anchor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Schedule {
-    Every { interval: Span, from: Anchor },
-    Random { min: Span, max: Span, from: Anchor },
-    Once { at: civil::DateTime },
+    Every {
+        interval: Span,
+        from: Anchor,
+    },
+    Random {
+        min: Span,
+        max: Span,
+        from: Anchor,
+    },
+    Once {
+        at: civil::DateTime,
+    },
     Manual,
-    Hourly { minutes: Vec<Minute> },
+    Hourly {
+        minutes: Vec<Minute>,
+    },
+    /// When an event that the filter matches starts or ends.
+    Calendar {
+        filter: CalendarFilter,
+        at: EventEdge,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventEdge {
+    Start,
+    End,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,7 +243,7 @@ impl BreakConfig {
             Schedule::Every { interval, .. } => interval_ok(interval),
             Schedule::Random { min, max, .. } => interval_ok(min) && interval_ok(max) && min <= max,
             Schedule::Hourly { minutes } => !minutes.is_empty(),
-            Schedule::Once { .. } | Schedule::Manual => true,
+            Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => true,
         };
         let natural_break_ok = match self.natural_break {
             NaturalBreak::ResetAfter { minutes } => DELAY_MINUTES.contains(&minutes),

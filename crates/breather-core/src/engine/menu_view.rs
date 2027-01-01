@@ -83,8 +83,10 @@ impl Engine {
             });
         }
         let entry = &self.config.breaks[index];
-        let rest_counts = !matches!(entry.schedule, Schedule::Once { .. } | Schedule::Manual)
-            && super::rules::can_rest(entry);
+        let rest_counts = !matches!(
+            entry.schedule,
+            Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. }
+        ) && super::rules::can_rest(entry);
         (slot.rest.is_some() && rest_counts).then_some(Hold::Resting)
     }
 

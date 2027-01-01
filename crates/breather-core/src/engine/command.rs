@@ -223,6 +223,7 @@ impl Engine {
             &entry.active_hours,
             &skipped,
             &mut self.rng,
+            &self.conditions.events,
         );
         if matches!(entry.schedule, Schedule::Once { .. }) {
             entry.enabled = false;

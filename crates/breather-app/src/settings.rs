@@ -807,7 +807,7 @@ fn break_page(
             config.set_break_enabled(id, on);
         },
     );
-    schedule::section(form, config, entry);
+    schedule::section(form, config, entry, runtime);
     hours::section(form, entry);
     appearance::section(form, config, entry);
     controls::section(form, config, entry);

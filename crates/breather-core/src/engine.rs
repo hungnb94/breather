@@ -196,7 +196,7 @@ impl Engine {
             Event::Away => self.go_away(now),
             Event::Woke { slept } => self.wake(now, slept, &mut effects),
             Event::ClockChanged { shift } => self.clock_changed(now, shift),
-            Event::Conditions(conditions) => self.conditions = conditions,
+            Event::Conditions(conditions) => self.follow_conditions(conditions, now),
             Event::ScriptAnswered {
                 rule,
                 check,
@@ -213,6 +213,32 @@ impl Engine {
             effects.push(Effect::MenuChanged(menu));
         }
         effects
+    }
+
+    /// A calendar break follows its events while its time is still ahead. One
+    /// that is due or was put off stays as it is.
+    fn follow_conditions(&mut self, conditions: Snapshot, now: &ZonedDateTime) {
+        let events_changed = conditions.events != self.conditions.events;
+        self.conditions = conditions;
+        if !events_changed {
+            return;
+        }
+        let running = self.running_index();
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            let ahead = slot.due.is_none_or(|due| due > now.timestamp());
+            let follows = ahead
+                && !slot.deferred
+                && slot.postponed.is_none()
+                && running != Some(index)
+                && matches!(
+                    self.config.breaks[index].schedule,
+                    Schedule::Calendar { .. }
+                );
+            if follows {
+                self.set_next_due(index, now);
+            }
+        }
     }
 
     /// How long the caller may sleep before the next `Tick`. `None` when only
@@ -306,7 +332,7 @@ impl Engine {
             }
             Schedule::Random { max, .. } => self.credit_countdown(index, max, rested, now),
             Schedule::Hourly { .. } => self.drop_close_mark(index, rested.1, now),
-            Schedule::Once { .. } | Schedule::Manual => {}
+            Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => {}
         }
     }
 
@@ -429,7 +455,13 @@ impl Engine {
             | Schedule::Random {
                 from: Anchor::BreakStart,
                 ..
-            } => next_due_within(&entry.schedule, &entry.active_hours, now, &mut self.rng),
+            } => next_due_within(
+                &entry.schedule,
+                &entry.active_hours,
+                now,
+                &mut self.rng,
+                &self.conditions.events,
+            ),
             _ => None,
         };
         self.slots[index].set_due(due, started);
@@ -543,10 +575,16 @@ impl Engine {
         let mut due = None;
         let mut passed = false;
         if entry.enabled {
-            due = next_due_within(&entry.schedule, &entry.active_hours, &from, &mut self.rng);
+            due = next_due_within(
+                &entry.schedule,
+                &entry.active_hours,
+                &from,
+                &mut self.rng,
+                &self.conditions.events,
+            );
             passed = due.is_none()
                 && matches!(entry.schedule, Schedule::Once { .. })
-                && next_due(&entry.schedule, now, &mut self.rng).is_none();
+                && next_due(&entry.schedule, now, &mut self.rng, &[]).is_none();
         }
         self.slots[index].set_due(due, now.timestamp());
         passed
@@ -647,9 +685,12 @@ impl Slot {
         self.rest_floor = at;
     }
 
-    /// A skipped mark of the hour must not be looked up again.
+    /// A skipped mark of the hour or of an event must not be looked up again.
     fn remember_skipped(&mut self, schedule: &Schedule, mark: Option<Timestamp>) {
-        if matches!(schedule, Schedule::Hourly { .. }) {
+        if matches!(
+            schedule,
+            Schedule::Hourly { .. } | Schedule::Calendar { .. }
+        ) {
             self.skipped = mark;
         }
     }

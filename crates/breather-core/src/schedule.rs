@@ -2,7 +2,8 @@ mod active_hours;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use crate::config::{Minute, Schedule, Span};
+use crate::conditions::CalendarEvent;
+use crate::config::{CalendarFilter, EventEdge, Minute, Schedule, Span};
 
 pub use active_hours::{ActiveHours, TimeRange};
 
@@ -31,8 +32,14 @@ impl Rng {
 }
 
 /// The first time the schedule is due when it counts from `from`. The caller
-/// passes the break's start or end as the schedule's anchor asks.
-pub fn next_due(schedule: &Schedule, from: &ZonedDateTime, rng: &mut Rng) -> Option<Timestamp> {
+/// passes the break's start or end as the schedule's anchor asks. `events`
+/// are those known of the calendars.
+pub fn next_due(
+    schedule: &Schedule,
+    from: &ZonedDateTime,
+    rng: &mut Rng,
+    events: &[CalendarEvent],
+) -> Option<Timestamp> {
     match schedule {
         Schedule::Every { interval, .. } => from.timestamp().checked_add(interval.duration()).ok(),
         Schedule::Random { min, max, .. } => from
@@ -46,7 +53,27 @@ pub fn next_due(schedule: &Schedule, from: &ZonedDateTime, rng: &mut Rng) -> Opt
             .filter(|at| *at > from.timestamp()),
         Schedule::Manual => None,
         Schedule::Hourly { minutes } => next_minute_mark(minutes, from),
+        Schedule::Calendar { filter, at } => {
+            event_marks(events, filter, *at, from.timestamp()).min()
+        }
     }
+}
+
+/// The starts or ends after `from` of the events that match.
+fn event_marks<'a>(
+    events: &'a [CalendarEvent],
+    filter: &'a CalendarFilter,
+    edge: EventEdge,
+    from: Timestamp,
+) -> impl Iterator<Item = Timestamp> + 'a {
+    events
+        .iter()
+        .filter(move |event| filter.matches(event))
+        .map(move |event| match edge {
+            EventEdge::Start => event.start,
+            EventEdge::End => event.end,
+        })
+        .filter(move |&mark| mark > from)
 }
 
 /// Like `next_due`, but never outside `hours`. A repeating break that would
@@ -56,16 +83,23 @@ pub fn next_due_within(
     hours: &ActiveHours,
     from: &ZonedDateTime,
     rng: &mut Rng,
+    events: &[CalendarEvent],
 ) -> Option<Timestamp> {
     let local = |at: Timestamp| at.to_zoned_datetime(from.time_zone().clone());
-    let mut due = next_due(schedule, from, rng)?;
+    if let Schedule::Calendar { filter, at } = schedule {
+        // A mark outside the hours is passed over for the next one.
+        return event_marks(events, filter, *at, from.timestamp())
+            .filter(|&mark| hours.contains(&local(mark)))
+            .min();
+    }
+    let mut due = next_due(schedule, from, rng, events)?;
     if hours.contains(&local(due)) {
         return Some(due);
     }
     match schedule {
         Schedule::Every { .. } | Schedule::Random { .. } => {
             let open = hours.next_open(&local(due))?;
-            let counted = next_due(schedule, &local(open), rng)?;
+            let counted = next_due(schedule, &local(open), rng, events)?;
             Some(if hours.contains(&local(counted)) {
                 counted
             } else {
@@ -78,14 +112,14 @@ pub fn next_due_within(
             for _ in 0..32 {
                 let open = hours.next_open(&local(due))?;
                 let just_before = open.checked_sub(SignedDuration::from_secs(1)).ok()?;
-                due = next_due(schedule, &local(just_before), rng)?;
+                due = next_due(schedule, &local(just_before), rng, events)?;
                 if hours.contains(&local(due)) {
                     return Some(due);
                 }
             }
             None
         }
-        Schedule::Once { .. } | Schedule::Manual => None,
+        Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => None,
     }
 }
 
@@ -123,7 +157,7 @@ mod tests {
 
     fn due(schedule: &Schedule, from: &str) -> Option<String> {
         let from = at(from);
-        next_due(schedule, &from, &mut Rng::new(1)).map(|due| {
+        next_due(schedule, &from, &mut Rng::new(1), &[]).map(|due| {
             due.to_zoned_datetime(from.time_zone().clone())
                 .datetime()
                 .to_string()
@@ -164,7 +198,7 @@ mod tests {
             let mut rng = Rng::new(seed);
             (0..200)
                 .map(|_| {
-                    let due = next_due(&schedule, &from, &mut rng).unwrap();
+                    let due = next_due(&schedule, &from, &mut rng, &[]).unwrap();
                     due.duration_since(from.timestamp()).as_secs()
                 })
                 .collect::<Vec<_>>()
@@ -287,11 +321,70 @@ mod tests {
 
     fn due_within(schedule: &Schedule, hours: ActiveHours, from: &str) -> Option<String> {
         let from = at(from);
-        next_due_within(schedule, &hours, &from, &mut Rng::new(1)).map(|due| {
+        next_due_within(schedule, &hours, &from, &mut Rng::new(1), &[]).map(|due| {
             due.to_zoned_datetime(from.time_zone().clone())
                 .datetime()
                 .to_string()
         })
+    }
+
+    fn event(title: &str, start: &str, end: &str) -> CalendarEvent {
+        CalendarEvent {
+            calendar: "work".to_owned(),
+            title: title.to_owned(),
+            location: String::new(),
+            notes: String::new(),
+            url: String::new(),
+            start: at(start).timestamp(),
+            end: at(end).timestamp(),
+        }
+    }
+
+    #[test]
+    fn a_calendar_schedule_takes_the_next_matching_start_or_end() {
+        let events = [
+            event(
+                "call",
+                "2027-01-04T11:00:00[UTC]",
+                "2027-01-04T12:00:00[UTC]",
+            ),
+            event(
+                "lunch",
+                "2027-01-04T09:30:00[UTC]",
+                "2027-01-04T10:00:00[UTC]",
+            ),
+            event(
+                "call",
+                "2027-01-04T08:00:00[UTC]",
+                "2027-01-04T09:45:00[UTC]",
+            ),
+        ];
+        let mark = |edge, hours: ActiveHours| {
+            let schedule = Schedule::Calendar {
+                filter: CalendarFilter {
+                    calendars: Vec::new(),
+                    keywords: "call".to_owned(),
+                },
+                at: edge,
+            };
+            let from = at(NOW);
+            next_due_within(&schedule, &hours, &from, &mut Rng::new(1), &events)
+        };
+        let time = |text| Some(at(text).timestamp());
+
+        assert_eq!(
+            mark(EventEdge::Start, ActiveHours::default()),
+            time("2027-01-04T11:00:00[UTC]")
+        );
+        assert_eq!(
+            mark(EventEdge::End, ActiveHours::default()),
+            time("2027-01-04T09:45:00[UTC]")
+        );
+        // The end outside the hours is passed over.
+        assert_eq!(
+            mark(EventEdge::End, hours([true; 7], Some((10, 17)))),
+            time("2027-01-04T12:00:00[UTC]")
+        );
     }
 
     #[test]

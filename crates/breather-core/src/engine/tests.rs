@@ -1,9 +1,10 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::conditions::Snapshot;
+use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
-    Action, ActionKind, AppliesTo, Condition, HotkeyAction, Limit, Minute, NaturalBreak, RuleId,
+    Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
+    Minute, NaturalBreak, RuleId,
 };
 use crate::url::Request;
 
@@ -1406,4 +1407,76 @@ fn the_menu_says_that_the_user_is_resting() {
 
         assert_eq!(hold(&harness), expected, "{mode:?}");
     }
+}
+
+fn calendar_break(at: EventEdge) -> Config {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Calendar {
+        filter: CalendarFilter::default(),
+        at,
+    };
+    config
+}
+
+/// Tells the engine of one event, given in seconds from now.
+fn hear_of_event(harness: &mut Harness, start: i64, end: i64) {
+    let now = harness.now.timestamp();
+    let at = |secs| now + SignedDuration::from_secs(secs);
+    let event = CalendarEvent {
+        calendar: "work".to_owned(),
+        title: "call".to_owned(),
+        location: String::new(),
+        notes: String::new(),
+        url: String::new(),
+        start: at(start),
+        end: at(end),
+    };
+    harness.send(Event::Conditions(Snapshot {
+        events: vec![event],
+        ..Snapshot::default()
+    }));
+}
+
+#[test]
+fn a_calendar_break_follows_its_event_when_it_moves() {
+    let mut harness = Harness::new(calendar_break(EventEdge::End));
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    hear_of_event(&mut harness, 60, 300);
+    assert_eq!(status(&harness), next("a", 300));
+    hear_of_event(&mut harness, 60, 120);
+
+    assert_eq!(harness.run(400), log(&[(120, "show a"), (150, "end 1")]));
+}
+
+#[test]
+fn a_skipped_event_does_not_come_due_again() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+
+    command(&mut harness, Command::SkipNext);
+    hear_of_event(&mut harness, 60, 400);
+
+    assert_eq!(harness.run(100), log(&[]));
+}
+
+#[test]
+fn a_postponed_calendar_break_keeps_its_time_when_the_event_changes() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+    command(&mut harness, Command::PostponeNext);
+
+    hear_of_event(&mut harness, 30, 300);
+
+    assert_eq!(status(&harness), next("a", 360));
+}
+
+#[test]
+fn an_event_that_starts_during_sleep_does_not_fire_late() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+
+    sleep(&mut harness, 600);
+
+    assert_eq!(harness.run(100), log(&[]));
 }

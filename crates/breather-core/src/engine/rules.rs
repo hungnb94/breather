@@ -258,6 +258,6 @@ pub(super) fn can_rest(entry: &BreakConfig) -> bool {
         Schedule::Hourly { .. } => {
             matches!(entry.natural_break, NaturalBreak::ResetAfter { .. })
         }
-        Schedule::Once { .. } | Schedule::Manual => true,
+        Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => true,
     }
 }

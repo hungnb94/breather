@@ -15,8 +15,8 @@ impl Engine {
         self.forget_scripts();
     }
 
-    /// The whole absence is a rest. An hourly mark that passed during it is
-    /// missed, while a one-time break stays due for the user who is back.
+    /// The whole absence is a rest. An hourly or event mark that passed during
+    /// it is missed, while a one-time break stays due for the user who is back.
     pub(super) fn wake(&mut self, now: &ZonedDateTime, slept: Duration, effects: &mut Vec<Effect>) {
         let now_at = now.timestamp();
         let absent = self
@@ -83,7 +83,10 @@ impl Engine {
     ) {
         for index in 0..self.slots.len() {
             let schedule = &self.config.breaks[index].schedule;
-            let fixed = matches!(schedule, Schedule::Once { .. } | Schedule::Hourly { .. });
+            let fixed = matches!(
+                schedule,
+                Schedule::Once { .. } | Schedule::Hourly { .. } | Schedule::Calendar { .. }
+            );
             let slot = &self.slots[index];
             if fixed && slot.due.is_some_and(|due| stale(slot, schedule, due)) {
                 self.schedule(index, now);

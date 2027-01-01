@@ -4,7 +4,7 @@ use std::fmt;
 
 use jiff::Timestamp;
 
-use crate::config::{CalendarFilter, Condition, Config};
+use crate::config::{CalendarFilter, Condition, Config, Schedule};
 
 /// The facts the conditions are tested against.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl fmt::Debug for CalendarEvent {
     }
 }
 
-/// What has to be watched for the enabled rules.
+/// What has to be watched for the enabled rules and breaks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Needs {
     pub front_app: bool,
@@ -114,6 +114,10 @@ impl Config {
                 Condition::AppRunning { .. } | Condition::Script { .. } => {}
             }
         }
+        needs.calendar |= self
+            .breaks
+            .iter()
+            .any(|entry| entry.enabled && matches!(entry.schedule, Schedule::Calendar { .. }));
         needs.apps.sort_unstable();
         needs.apps.dedup();
         needs
@@ -123,7 +127,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AppRef;
+    use crate::config::{AppRef, EventEdge};
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()
@@ -216,6 +220,19 @@ mod tests {
                 ..Needs::default()
             }
         );
+    }
+
+    #[test]
+    fn an_enabled_calendar_break_watches_the_calendar() {
+        let mut config = Config::default();
+        config.breaks[0].schedule = Schedule::Calendar {
+            filter: CalendarFilter::default(),
+            at: EventEdge::End,
+        };
+        assert!(config.needs().calendar);
+
+        config.breaks[0].enabled = false;
+        assert!(!config.needs().calendar);
     }
 
     #[test]
