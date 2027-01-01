@@ -4,6 +4,7 @@ mod command;
 mod menu_view;
 mod pause;
 mod record;
+mod respond;
 mod rules;
 #[cfg(test)]
 mod tests;

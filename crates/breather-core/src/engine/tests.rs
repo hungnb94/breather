@@ -2,6 +2,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::activity::{Outcome, Record};
+use crate::ask::{Answer, Ask, BreakStatus, Refusal};
 use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
     Action, ActionKind, AppliesTo, Background, CalendarFilter, Condition, EventEdge, HotkeyAction,
@@ -736,6 +737,186 @@ fn postponing_by_minutes_is_held_to_the_limit() {
 
     command(&mut harness, later);
     assert_eq!(status(&harness), next("a", 120));
+}
+
+fn respond(harness: &mut Harness, ask: Ask) -> Result<Answer, Refusal> {
+    harness.engine.respond(&harness.now, ask).0
+}
+
+/// One of every request that names a break, naming `id`.
+fn about(id: u64) -> [Ask; 5] {
+    let id = BreakId(id);
+    [
+        Ask::Start { id: Some(id) },
+        Ask::Pause {
+            id: Some(id),
+            minutes: None,
+        },
+        Ask::Resume { id: Some(id) },
+        Ask::Reset { id: Some(id) },
+        Ask::DueIn { id, minutes: 1 },
+    ]
+}
+
+#[test]
+fn minutes_outside_a_week_are_refused() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    let id = BreakId(1);
+    for minutes in [0, 10_081] {
+        for ask in [
+            Ask::Postpone { minutes },
+            Ask::Pause {
+                id: None,
+                minutes: Some(minutes),
+            },
+            Ask::DueIn { id, minutes },
+        ] {
+            let answer = respond(&mut harness, ask);
+            assert_eq!(answer, Err(Refusal::MinutesOutOfRange), "{ask:?}");
+        }
+    }
+    let ask = Ask::DueIn {
+        id,
+        minutes: 10_080,
+    };
+    assert_eq!(respond(&mut harness, ask), Ok(Answer::Done));
+}
+
+#[test]
+fn a_removed_or_disabled_break_is_refused() {
+    let mut config = config_of(&[(10, 30), (10, 30)]);
+    config.breaks[1].enabled = false;
+    let mut harness = Harness::new(config);
+
+    for (id, refusal) in [(9, Refusal::BreakGone), (2, Refusal::BreakOff)] {
+        for ask in about(id) {
+            assert_eq!(respond(&mut harness, ask), Err(refusal), "{ask:?}");
+        }
+    }
+    let gone = Ask::Status { id: BreakId(9) };
+    assert_eq!(respond(&mut harness, gone), Err(Refusal::BreakGone));
+    let off = Ask::Status { id: BreakId(2) };
+    assert!(matches!(
+        respond(&mut harness, off),
+        Ok(Answer::Status(BreakStatus { enabled: false, .. }))
+    ));
+}
+
+#[test]
+fn a_start_is_refused_while_a_break_is_shown_or_nobody_can_see_it() {
+    let start = Ask::Start { id: None };
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    let (answer, effects) = harness.engine.respond(&harness.now, start);
+    assert_eq!(answer, Ok(Answer::Done));
+    assert_eq!(running_view(&effects).name, "a");
+    assert_eq!(respond(&mut harness, start), Err(Refusal::BreakOnScreen));
+
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.send(Event::Away);
+    assert_eq!(respond(&mut harness, start), Err(Refusal::UserAway));
+
+    let mut harness = Harness::new(config_of(&[]));
+    assert_eq!(respond(&mut harness, start), Err(Refusal::NothingScheduled));
+}
+
+#[test]
+fn a_break_on_screen_is_postponed_and_skipped_only_with_its_buttons() {
+    type Change = fn(&mut BreakConfig);
+    let cases: [(Change, Refusal); 3] = [
+        (
+            |b| {
+                b.controls.show_postpone = false;
+                b.controls.show_skip = false;
+            },
+            Refusal::NotOffered,
+        ),
+        (|b| b.controls.lock_seconds = 60, Refusal::Locked),
+        (
+            |b| {
+                b.controls.postpone_limit.per_day = Some(0);
+                b.controls.skip_limit.per_day = Some(0);
+            },
+            Refusal::NoneLeft,
+        ),
+    ];
+    for (change, refusal) in cases {
+        let (mut harness, _) = on_break(change);
+        for ask in [Ask::Postpone { minutes: 1 }, Ask::Skip] {
+            assert_eq!(respond(&mut harness, ask), Err(refusal), "{ask:?}");
+        }
+    }
+    let (mut harness, _) = on_break(|_| {});
+    assert_eq!(respond(&mut harness, Ask::Skip), Ok(Answer::Done));
+    assert_eq!(respond(&mut harness, Ask::Skip), Err(Refusal::NoBreakShown));
+}
+
+#[test]
+fn the_next_break_is_postponed_only_while_there_is_one_with_a_postpone_left() {
+    let ask = Ask::Postpone { minutes: 3 };
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.postpone_limit.per_day = Some(1);
+    let mut harness = Harness::new(config);
+
+    assert_eq!(respond(&mut harness, ask), Ok(Answer::Done));
+    assert_eq!(respond(&mut harness, ask), Err(Refusal::NoneLeft));
+
+    let mut harness = Harness::new(config_of(&[]));
+    assert_eq!(respond(&mut harness, ask), Err(Refusal::NothingScheduled));
+}
+
+#[test]
+fn pauses_and_resets_wait_for_the_break_on_screen_and_a_due_time_for_the_pause() {
+    let id = BreakId(1);
+    let due = Ask::DueIn { id, minutes: 1 };
+    let (mut harness, _) = on_break(|_| {});
+    for ask in [
+        Ask::Pause {
+            id: None,
+            minutes: None,
+        },
+        Ask::Resume { id: None },
+        Ask::Reset { id: None },
+        due,
+    ] {
+        let answer = respond(&mut harness, ask);
+        assert_eq!(answer, Err(Refusal::BreakOnScreen), "{ask:?}");
+    }
+
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    command(&mut harness, Command::Pause(None));
+    assert_eq!(respond(&mut harness, due), Err(Refusal::Paused));
+}
+
+#[test]
+fn the_status_says_when_a_break_comes_due_unless_it_is_paused() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    let id = BreakId(1);
+    let status = BreakStatus {
+        name: "a".to_owned(),
+        enabled: true,
+        paused: false,
+        shown: false,
+        due: Some("2027-01-04T09:10:00Z".parse().unwrap()),
+    };
+    let ask = Ask::Status { id };
+    assert_eq!(
+        respond(&mut harness, ask),
+        Ok(Answer::Status(status.clone()))
+    );
+    let listed = Answer::Breaks(vec![(id, "a".to_owned())]);
+    assert_eq!(respond(&mut harness, Ask::Breaks), Ok(listed));
+
+    let pause = Ask::Pause {
+        id: Some(id),
+        minutes: Some(5),
+    };
+    assert_eq!(respond(&mut harness, pause), Ok(Answer::Done));
+    let paused = BreakStatus {
+        paused: true,
+        due: None,
+        ..status
+    };
+    assert_eq!(respond(&mut harness, ask), Ok(Answer::Status(paused)));
 }
 
 /// Ticks every 5 s for `secs` while the input stays untouched, then once with
