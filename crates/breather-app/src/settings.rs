@@ -29,7 +29,7 @@ use objc2_foundation::{
 
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, Edit, Form, Typing, set_checked};
+use form::{Binding, Form, Typing, set_checked};
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
@@ -175,8 +175,8 @@ define_class!(
         #[unsafe(method(changed:))]
         fn changed(&self, sender: &NSControl) {
             self.flush();
-            if let Some(edit) = self.edit_of(sender) {
-                self.apply(&edit);
+            if let Some(binding) = self.binding(sender) {
+                self.apply(&binding);
             }
         }
 
@@ -327,29 +327,20 @@ impl Controller {
         self.ivars().bindings.borrow().get(tag).cloned()
     }
 
-    fn edit_of(&self, control: &NSControl) -> Option<Edit> {
-        Some(Edit {
-            control: control.retain(),
-            binding: self.binding(control)?,
-        })
-    }
-
     /// A key was typed into a text field.
     fn typed(&self, control: &NSControl) {
-        let Some(edit) = self.edit_of(control) else {
+        let Some(binding) = self.binding(control) else {
             return;
         };
-        if !edit.binding.waits() {
-            self.apply(&edit);
+        if !binding.waits() {
+            self.apply(&binding);
             return;
         }
         let controller = self.retain();
         let other = self
             .ivars()
             .typing
-            .wait(control, edit.binding, self.mtm(), move || {
-                controller.flush()
-            });
+            .wait(binding, self.mtm(), move || controller.flush());
         if let Some(other) = other {
             self.apply(&other);
         }
@@ -357,19 +348,18 @@ impl Controller {
 
     /// Applies the number that still waits for the typing to stop.
     fn flush(&self) {
-        if let Some(edit) = self.ivars().typing.take() {
-            self.apply(&edit);
+        if let Some(binding) = self.ivars().typing.take() {
+            self.apply(&binding);
         }
     }
 
-    fn apply(&self, edit: &Edit) {
+    fn apply(&self, binding: &Binding) {
         let Some(runtime) = self.ivars().runtime.upgrade() else {
             return;
         };
         let before = runtime.config();
         let mut config = before.clone();
-        edit.binding.apply(&edit.control, &mut config);
-        let binding = &edit.binding;
+        binding.apply(&mut config);
         let (changed, rebuild) = outcome(&before, config, binding.is_text(), binding.rebuilds());
         if let Some(config) = changed {
             runtime.apply_config(config);

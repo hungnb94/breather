@@ -55,13 +55,8 @@ impl<T: PartialEq> Debounce<T> {
     }
 }
 
-/// A control and what its value does.
-pub struct Edit {
-    pub control: Retained<NSControl>,
-    pub binding: Rc<Binding>,
-}
-
-impl PartialEq for Edit {
+/// Bindings are the same when their control is.
+impl PartialEq for Binding {
     fn eq(&self, other: &Self) -> bool {
         Retained::as_ptr(&self.control) == Retained::as_ptr(&other.control)
     }
@@ -70,33 +65,28 @@ impl PartialEq for Edit {
 /// The number field that waits for the typing to stop.
 #[derive(Default)]
 pub struct Typing {
-    waiting: RefCell<Debounce<Edit>>,
+    waiting: RefCell<Debounce<Rc<Binding>>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
 impl Typing {
-    /// Makes `control` wait and calls `pause_over` once the typing stops.
-    /// Returns another field's edit, which has to be applied now.
+    /// Makes the field wait and calls `pause_over` once the typing stops.
+    /// Returns another field, which has to be applied now.
     pub fn wait(
         &self,
-        control: &NSControl,
         binding: Rc<Binding>,
         mtm: MainThreadMarker,
         pause_over: impl Fn() + 'static,
-    ) -> Option<Edit> {
-        let edit = Edit {
-            control: control.retain(),
-            binding,
-        };
-        let other = self.waiting.borrow_mut().typed(edit);
+    ) -> Option<Rc<Binding>> {
+        let other = self.waiting.borrow_mut().typed(binding);
         self.stop_timer();
         let timer = timer::schedule(mtm, TYPING_PAUSE, Repeat::Once, move |_| pause_over());
         self.timer.replace(Some(timer));
         other
     }
 
-    /// The edit to apply without waiting any longer.
-    pub fn take(&self) -> Option<Edit> {
+    /// The field to apply without waiting any longer.
+    pub fn take(&self) -> Option<Rc<Binding>> {
         self.stop_timer();
         self.waiting.borrow_mut().take()
     }
@@ -114,8 +104,9 @@ type Show = Box<dyn Fn(&Config) -> Option<String>>;
 /// Writes a control's value into the configuration.
 type Apply = Box<dyn Fn(&NSControl, &mut Config)>;
 
-/// What one control does to the configuration.
+/// A control and what it does to the configuration.
 pub struct Binding {
+    control: Retained<NSControl>,
     apply: Apply,
     show: Option<Show>,
     takes: Takes,
@@ -123,8 +114,9 @@ pub struct Binding {
 }
 
 impl Binding {
-    pub fn apply(&self, control: &NSControl, config: &mut Config) {
-        (self.apply)(control, config);
+    /// Writes the control's value into `config`.
+    pub fn apply(&self, config: &mut Config) {
+        (self.apply)(&self.control, config);
     }
 
     /// The stored text, for a text field.
@@ -472,6 +464,7 @@ impl<'a> Form<'a> {
         }
         control.setAccessibilityLabel(Some(&NSString::from_str(label)));
         self.bindings.push(Binding {
+            control: control.retain(),
             apply,
             show,
             takes: Takes::AsTyped,
