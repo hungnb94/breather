@@ -1,12 +1,14 @@
+pub(crate) mod atomic;
 mod migration;
 mod recovery;
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError};
+use atomic::write_atomically;
 
 pub use recovery::LoadNotice;
 
@@ -62,26 +64,9 @@ impl ConfigStore {
         config.validate().map_err(StoreError::Invalid)?;
         let bytes = serde_json::to_vec_pretty(config).map_err(StoreError::Encode)?;
         fs::create_dir_all(&self.dir).map_err(|source| io_error(&self.dir, source))?;
-        self.write_atomically(&self.dir.join(PRIMARY), &bytes)?;
-        self.write_atomically(&self.dir.join(BACKUP), &bytes)
+        write_atomically(&self.dir.join(PRIMARY), &bytes)?;
+        write_atomically(&self.dir.join(BACKUP), &bytes)
     }
-
-    fn write_atomically(&self, target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-        let mut temporary = target.as_os_str().to_owned();
-        temporary.push(".tmp");
-        let write = || -> io::Result<()> {
-            let mut file = File::create(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            fs::rename(&temporary, target)?;
-            sync_dir(&self.dir)
-        };
-        write().map_err(|source| io_error(target, source))
-    }
-}
-
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
 }
 
 fn io_error(path: &Path, source: io::Error) -> StoreError {
