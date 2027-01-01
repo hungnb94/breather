@@ -92,13 +92,31 @@ impl Engine {
             .map(|rule| rule.id)
             .filter(|&rule| self.answer(rule).is_none())
             .collect();
-        for &rule in &unanswered {
-            let asked = self.checks.iter().any(|check| check.rule == rule);
-            if !asked {
-                self.ask(rule, now.timestamp(), effects);
+        if unanswered.is_empty() {
+            return false;
+        }
+        let since = self.wait_for_scripts(index, now.timestamp());
+        for rule in unanswered {
+            match self.checks.iter_mut().find(|check| check.rule == rule) {
+                // A run shared with another break keeps the earlier deadline.
+                Some(check) => check.asked = check.asked.min(since),
+                None => self.ask(rule, since, effects),
             }
         }
-        !unanswered.is_empty()
+        true
+    }
+
+    /// The start of the break's wait for scripts, from which all of them have
+    /// `SCRIPT_LIMIT`. A wait that ran out while a rule held the break is
+    /// followed by a new one.
+    fn wait_for_scripts(&mut self, index: usize, now: Timestamp) -> Timestamp {
+        let slot = &mut self.slots[index];
+        let current = slot
+            .asking_since
+            .filter(|&since| now < after(since, SCRIPT_LIMIT));
+        let since = current.unwrap_or(now);
+        slot.asking_since = Some(since);
+        since
     }
 
     fn ask(&mut self, rule: RuleId, now: Timestamp, effects: &mut Vec<Effect>) {
@@ -163,6 +181,7 @@ impl Engine {
         self.checks.clear();
         for slot in &mut self.slots {
             slot.resting_on = None;
+            slot.asking_since = None;
         }
     }
 

@@ -51,6 +51,7 @@ impl Engine {
                 rest.shift(shift);
             }
             slot.rest_floor = moved(slot.rest_floor);
+            slot.asking_since = slot.asking_since.map(moved);
         }
         for check in &mut self.checks {
             check.shift(shift);

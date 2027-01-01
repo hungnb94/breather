@@ -1798,3 +1798,22 @@ fn the_menu_keeps_naming_the_rule_while_its_script_is_asked_again() {
     assert!(harness.engine.script_deadline().is_some());
     assert!(matches!(hold(&harness), Some(Hold::Rule { .. })));
 }
+
+#[test]
+fn a_script_asked_later_does_not_make_the_break_wait_longer() {
+    let mut config = config_of(&[(10, 30)]);
+    let above = script_rule(&mut config, "/tmp/above.sh", RuleOutcome::Skip);
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let below = script_rule(&mut config, "/tmp/below.sh", RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(599);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(1);
+    assert_eq!(asked(&harness.tick()), [(above, 1)]);
+    answer(&mut harness, (above, 1), false);
+    harness.skip_ahead(4);
+    full_screen(&mut harness, false);
+    assert_eq!(asked(&harness.tick()), [(below, 2)]);
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}

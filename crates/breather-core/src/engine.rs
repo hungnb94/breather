@@ -132,6 +132,8 @@ struct Slot {
     deferred: bool,
     /// Came due but is kept off screen for now.
     held: bool,
+    /// Since when it has been waiting for scripts to answer.
+    asking_since: Option<Timestamp>,
     /// The script rule this break rests by.
     resting_on: Option<RuleId>,
     postponed: Option<Postponed>,
@@ -760,6 +762,7 @@ impl Slot {
             counted_at: now,
             deferred: false,
             held: false,
+            asking_since: None,
             resting_on: None,
             postponed: None,
             skipped: None,
@@ -831,6 +834,7 @@ impl Slot {
         self.counted_at = now;
         self.deferred = false;
         self.held = false;
+        self.asking_since = None;
         self.postponed = None;
     }
 
