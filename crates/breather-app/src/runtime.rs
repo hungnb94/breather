@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use breather_core::activity::Record;
+use breather_core::activity::{Record, write_csv};
 use breather_core::config::{
     Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
     HotkeyAction, RuleId,
@@ -53,6 +53,12 @@ const LOG_READ: &str = "io.github.hungnb94.breather.logRead";
 /// The records, or why they cannot be read.
 pub type ReadLog = Result<Vec<Record>, String>;
 
+enum FromLog {
+    Read(ReadLog),
+    /// Why the log could not be exported.
+    NotExported(String),
+}
+
 /// Posting from the writer would wait for the main thread, which waits for the
 /// writer when the app quits.
 fn announce_save_failure() {
@@ -68,8 +74,8 @@ pub struct Runtime {
     themes: Themes,
     web_rules: PathBuf,
     save_failures: Receiver<String>,
-    /// The log as the writer read it.
-    logs: (Sender<ReadLog>, Receiver<ReadLog>),
+    /// What the writer says about the log.
+    logs: (Sender<FromLog>, Receiver<FromLog>),
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
     overlays: RefCell<Option<Overlays>>,
@@ -145,12 +151,7 @@ impl Runtime {
             runtime.report_save_failures();
         });
         self.when_posted(mtm, ns_string!(LOG_READ), |runtime| {
-            let settings = runtime.settings.borrow().clone();
-            for log in runtime.logs.1.try_iter() {
-                if let Some(settings) = &settings {
-                    settings.log_read(log);
-                }
-            }
+            runtime.take_log_answers();
         });
         self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
             runtime.actions.collect_reports();
@@ -318,12 +319,50 @@ impl Runtime {
     }
 
     /// Shows the menu bar item; it fills on the next dispatch.
+    fn take_log_answers(&self) {
+        let answers: Vec<_> = self.logs.1.try_iter().collect();
+        for answer in answers {
+            match answer {
+                FromLog::Read(log) => {
+                    let settings = self.settings.borrow().clone();
+                    if let Some(settings) = settings {
+                        settings.log_read(log);
+                    }
+                }
+                FromLog::NotExported(error) => {
+                    self.show_notice(&Notice {
+                        title: self.language.get().text(Key::NotExportedTitle).to_owned(),
+                        detail: error,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Writes the log as a CSV file at `path`, on the writer thread.
+    pub fn export_log(&self, path: PathBuf) {
+        let sender = self.logs.0.clone();
+        let language = self.language.get();
+        if let Some(saver) = self.saver.borrow().as_ref() {
+            saver.read_log(move |log| {
+                let written = log.and_then(|records| {
+                    write_csv(&path, &records, language).map_err(|error| error.to_string())
+                });
+                if let Err(error) = written
+                    && sender.send(FromLog::NotExported(error)).is_ok()
+                {
+                    system::post_on_main(LOG_READ);
+                }
+            });
+        }
+    }
+
     /// Has the log read, which Settings hears of once it is.
     pub fn read_log(&self) {
         let sender = self.logs.0.clone();
         if let Some(saver) = self.saver.borrow().as_ref() {
             saver.read_log(move |log| {
-                if sender.send(log).is_ok() {
+                if sender.send(FromLog::Read(log)).is_ok() {
                     system::post_on_main(LOG_READ);
                 }
             });

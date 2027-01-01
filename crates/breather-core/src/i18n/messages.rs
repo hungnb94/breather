@@ -324,6 +324,10 @@ messages! {
     LastThirtyDays: "Last 30 days", "30 ngày qua", "最近 30 天";
     CompletionRate: "Completion rate: {rate}", "Tỉ lệ hoàn thành: {rate}", "完成率：{rate}";
     DayCounts: "{day}: {completed} completed, {postponed} postponed, {skipped} skipped", "{day}: {completed} hoàn thành, {postponed} hoãn, {skipped} bỏ qua", "{day}：完成 {completed}，推迟 {postponed}，跳过 {skipped}";
+    ExportActivity: "Export CSV…", "Xuất CSV…", "导出 CSV…";
+    ColumnUtcOffset: "UTC offset", "Lệch giờ UTC", "UTC 偏移";
+    ColumnSeconds: "Seconds", "Số giây", "秒数";
+    NotExportedTitle: "The log was not exported", "Không xuất được nhật ký", "日志未能导出";
     PictureSize: "Picture size", "Cỡ ảnh", "图片大小";
     PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
     PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";

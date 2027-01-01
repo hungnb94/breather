@@ -3,11 +3,15 @@
 pub mod stats;
 pub mod store;
 
+use std::path::Path;
+
 use jiff::SignedDuration;
 use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::Key;
+use crate::i18n::{Key, Language};
+use crate::store::StoreError;
+use crate::store::atomic::write_atomically;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -65,9 +69,86 @@ pub fn on_day(records: &[Record], day: Option<Date>) -> Vec<usize> {
         .collect()
 }
 
+/// The records as a table that spreadsheets open: UTF-8 with a byte order
+/// mark, quoted as RFC 4180 says.
+pub fn to_csv(records: &[Record], language: Language) -> String {
+    let header = [
+        Key::ColumnStarted,
+        Key::ColumnUtcOffset,
+        Key::ColumnBreak,
+        Key::ColumnSeconds,
+        Key::ColumnResult,
+    ];
+    let mut csv = String::from('\u{feff}');
+    push_row(&mut csv, header.map(|key| language.text(key).to_owned()));
+    for record in records {
+        push_row(
+            &mut csv,
+            [
+                record.start.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                utc_offset(record.offset_secs),
+                record.name.clone(),
+                record.secs.to_string(),
+                language.text(record.outcome.key()).to_owned(),
+            ],
+        );
+    }
+    csv
+}
+
+/// Writes the table of `records` to `path`, which holds all of it or what it
+/// held before.
+pub fn write_csv(path: &Path, records: &[Record], language: Language) -> Result<(), StoreError> {
+    write_atomically(path, to_csv(records, language).as_bytes())
+}
+
+/// `+07:00`, to the minute.
+fn utc_offset(seconds: i32) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn push_row<const N: usize>(csv: &mut String, fields: [String; N]) {
+    for (place, field) in fields.iter().enumerate() {
+        if place > 0 {
+            csv.push(',');
+        }
+        if field.contains([',', '"', '\r', '\n']) {
+            csv.push('"');
+            csv.push_str(&field.replace('"', "\"\""));
+            csv.push('"');
+        } else {
+            csv.push_str(field);
+        }
+    }
+    csv.push_str("\r\n");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_is_marked_quoted_and_written() {
+        let record = Record {
+            name: "Mắt, \"20-20\"\n眼睛".to_owned(),
+            start: "2027-01-04T09:05:07".parse().unwrap(),
+            offset_secs: -(3 * 3600 + 30 * 60),
+            secs: 20,
+            outcome: Outcome::Completed,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.csv");
+
+        write_csv(&path, &[record], Language::English).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "\u{feff}Started,UTC offset,Break,Seconds,Result\r\n\
+             2027-01-04 09:05:07,-03:30,\"Mắt, \"\"20-20\"\"\n眼睛\",20,Completed\r\n"
+        );
+    }
 
     #[test]
     fn one_day_or_all_of_them_are_chosen() {

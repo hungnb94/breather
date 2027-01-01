@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use breather_core::config::AppRef;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
 use objc2_foundation::{NSBundle, NSString, NSURL, ns_string};
 
 /// Asks the user for a file. `None` when they cancel.
@@ -33,6 +33,17 @@ pub fn pick_page(mtm: MainThreadMarker) -> Option<PathBuf> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(true);
     panel.setAllowsMultipleSelection(false);
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    Some(PathBuf::from(panel.URL()?.path()?.to_string()))
+}
+
+/// Asks the user where to save a file, which `name` is suggested for. `None`
+/// when they cancel.
+pub fn pick_destination(name: &str, mtm: MainThreadMarker) -> Option<PathBuf> {
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(&NSString::from_str(name));
     if panel.runModal() != NSModalResponseOK {
         return None;
     }
