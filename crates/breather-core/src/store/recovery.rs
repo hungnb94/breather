@@ -18,7 +18,7 @@ pub enum LoadNotice {
 
 enum Found {
     Missing,
-    Good(Config),
+    Good(Box<Config>),
     Damaged,
 }
 
@@ -30,7 +30,7 @@ impl ConfigStore {
         let primary = self.inspect(PRIMARY)?;
         if let Found::Good(config) = primary {
             return Ok(Loaded {
-                config,
+                config: *config,
                 notice: None,
                 first_run: false,
             });
@@ -52,7 +52,7 @@ impl ConfigStore {
         }
         Ok(match backup {
             Found::Good(config) => Loaded {
-                config,
+                config: *config,
                 notice: Some(LoadNotice::Restored { kept }),
                 first_run: false,
             },
@@ -77,7 +77,7 @@ impl ConfigStore {
         if version < CONFIG_VERSION {
             self.keep_original(version, &bytes)?;
         }
-        Ok(Found::Good(config))
+        Ok(Found::Good(Box::new(config)))
     }
 
     fn keep_original(&self, version: u32, bytes: &[u8]) -> Result<(), StoreError> {

@@ -15,9 +15,12 @@ pub(super) struct Pause {
 
 impl Pause {
     pub(super) fn shift(&mut self, by: SignedDuration) {
-        let moved = |at: Timestamp| at.checked_add(by).unwrap_or(at);
-        self.since = moved(self.since);
-        self.until = self.until.map(moved);
+        for at in [Some(&mut self.since), self.until.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            *at = at.checked_add(by).unwrap_or(*at);
+        }
     }
 }
 
