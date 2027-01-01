@@ -13,8 +13,8 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use crate::conditions::Snapshot;
 use crate::config::{
-    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, RuleId, RuleOutcome,
-    Schedule, Span, Timing,
+    ActionId, Anchor, Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, Minute,
+    Rgb, RuleId, RuleOutcome, Schedule, Span, Timing,
 };
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
@@ -155,6 +155,8 @@ struct Running {
     id: BreakId,
     started: Timestamp,
     ends: Timestamp,
+    /// The color drawn for a random background.
+    color: Option<Rgb>,
 }
 
 /// The break rules. It never reads a clock: every call brings the time.
@@ -554,8 +556,15 @@ impl Engine {
             ),
             _ => None,
         };
+        let color = (entry.appearance.background == Background::RandomColor)
+            .then(|| random_color(&mut self.rng));
         self.slots[index].set_due(due, started);
-        self.running = Some(Running { id, started, ends });
+        self.running = Some(Running {
+            id,
+            started,
+            ends,
+            color,
+        });
         self.forget_warnings(id);
         if let Some(view) = self.break_view(now) {
             effects.push(Effect::ShowBreak(view));
@@ -734,7 +743,7 @@ impl Engine {
             name: entry.name.clone(),
             duration: entry.duration,
             remaining: until(now.timestamp(), running.ends),
-            appearance: entry.appearance,
+            appearance: shown_appearance(entry.appearance, running.color),
             postpone: button(
                 controls.show_postpone && !stays_over,
                 !locked && slot.postpones.allows(&controls.postpone_limit, now),
@@ -848,6 +857,21 @@ impl Slot {
     fn looks_up(&self, now: Timestamp) -> bool {
         self.postponed != Some(Postponed::Time) || self.due.is_none_or(|due| due <= now)
     }
+}
+
+fn random_color(rng: &mut Rng) -> Rgb {
+    Rgb::of_hue(u16::try_from(rng.below(360)).unwrap_or(0))
+}
+
+/// The appearance to draw: a random background is the color drawn for the
+/// break. One chosen while the break is on screen has none drawn yet.
+fn shown_appearance(mut appearance: Appearance, drawn: Option<Rgb>) -> Appearance {
+    if appearance.background == Background::RandomColor {
+        appearance.background = Background::Color {
+            color: drawn.unwrap_or(DEFAULT_COLOR),
+        };
+    }
+    appearance
 }
 
 fn button(shown: bool, usable: bool) -> Button {

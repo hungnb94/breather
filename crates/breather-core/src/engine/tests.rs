@@ -3,8 +3,8 @@ use jiff::SignedDuration;
 use super::*;
 use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
-    Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
-    Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
+    Action, ActionKind, AppliesTo, Background, CalendarFilter, Condition, EventEdge, HotkeyAction,
+    Limit, Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
 };
 use crate::url::Request;
 
@@ -284,6 +284,23 @@ fn on_break(change: impl FnOnce(&mut BreakConfig)) -> (Harness, BreakView) {
 
 fn command(harness: &mut Harness, command: Command) -> Vec<Effect> {
     harness.send(Event::Command(command))
+}
+
+#[test]
+fn a_random_background_is_one_color_for_a_break_and_another_for_the_next() {
+    let (mut harness, first) = on_break(|b| b.appearance.background = Background::RandomColor);
+    harness.skip_ahead(1);
+    let later = running_view(&harness.tick());
+    harness.run(29);
+    harness.skip_ahead(60);
+    let next = running_view(&harness.tick());
+
+    let color = |view: &BreakView| match view.appearance.background {
+        Background::Color { color } => color,
+        other => panic!("a color is drawn, not {other:?}"),
+    };
+    assert_eq!(color(&later), color(&first));
+    assert_ne!(color(&next), color(&first));
 }
 
 #[test]

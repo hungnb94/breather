@@ -24,9 +24,14 @@ impl Rng {
         mixed ^ (mixed >> 31)
     }
 
+    /// A number below `count`, and 0 when there is none to choose from.
+    pub(crate) fn below(&mut self, count: u64) -> u64 {
+        self.next_u64().checked_rem(count).unwrap_or(0)
+    }
+
     fn between(&mut self, min: Span, max: Span) -> Span {
         let choices = u64::from(max.as_secs().saturating_sub(min.as_secs())) + 1;
-        let offset = u32::try_from(self.next_u64() % choices).unwrap_or(0);
+        let offset = u32::try_from(self.below(choices)).unwrap_or(0);
         Span::from_secs(min.as_secs().saturating_add(offset))
     }
 }

@@ -123,6 +123,7 @@ messages! {
     BackgroundKind: "Background", "Nền", "背景";
     BackgroundColor: "Solid color", "Màu đơn sắc", "纯色";
     BackgroundBlur: "Blur", "Làm mờ", "模糊";
+    BackgroundRandom: "Random color", "Màu ngẫu nhiên", "随机颜色";
     Color: "Color", "Màu", "颜色";
     Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
     FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";

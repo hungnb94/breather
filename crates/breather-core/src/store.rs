@@ -291,6 +291,27 @@ mod tests {
         );
     }
 
+    const VERSION_3: &[u8] = include_bytes!("../tests/fixtures/config-v3.json");
+
+    #[test]
+    fn a_version_3_file_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_3).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.config.rules.len(), 2);
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_3).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v3.json")).unwrap(),
+            VERSION_3
+        );
+    }
+
     #[test]
     fn rules_survive_a_reload() {
         let dir = tempfile::tempdir().unwrap();
