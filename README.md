@@ -59,7 +59,9 @@ it until it runs without one.
 | Run a script | A `.sh`, `.scpt`, `.applescript` or executable file. |
 | Run a shortcut | A shortcut of the Shortcuts app, by name. |
 
-Scripts and shortcuts run beside Breather and are stopped after 60 seconds.
+Scripts and shortcuts run beside Breather and are stopped after 60 seconds,
+or when Breather quits. What a script leaves running in the background after
+it ended is left alone.
 They get the break's name in `BREATHER_BREAK` and the moment in
 `BREATHER_EVENT` (`before_start`, `start`, `end`, `postponed` or
 `skipped`). An action that fails never delays or stops a break.

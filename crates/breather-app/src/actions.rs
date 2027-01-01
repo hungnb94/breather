@@ -24,6 +24,7 @@ pub use failure::Failure;
 use flash::Flash;
 use notifications::Notifications;
 use report::Reports;
+use script::Processes;
 use sound::Sounds;
 use speech::Speech;
 use volume::Volume;
@@ -42,6 +43,7 @@ pub struct Actions {
     notifications: Notifications,
     reports: Reports,
     flash: Flash,
+    processes: Processes,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
 }
@@ -83,7 +85,8 @@ impl Actions {
     ) -> Result<(), Failure> {
         let reporter = self.reports.reporter(key);
         let (name, timing) = (&run.break_name, run.action.timing);
-        script::start(command?, name, timing, script::LIMIT, reporter)
+        self.processes
+            .start(command?, name, timing, script::LIMIT, reporter)
     }
 
     fn record(&self, key: ActionKey, result: Result<(), Failure>) {
@@ -131,6 +134,10 @@ impl Actions {
         self.failures
             .borrow_mut()
             .retain(|&key, _| find(key).is_some());
+    }
+
+    pub fn stop_scripts(&self) {
+        self.processes.stop_all();
     }
 
     pub fn stop_sounds(&self, mtm: MainThreadMarker) {

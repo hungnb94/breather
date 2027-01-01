@@ -1,11 +1,11 @@
 //! Scripts and shortcuts, which run as processes of their own beside the app.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,35 +73,69 @@ fn event(timing: Timing) -> &'static str {
     }
 }
 
-/// Starts `command` and returns at once. The break's name and the event reach
-/// it as variables, never as part of a command line. It is stopped after
-/// `limit`.
-pub fn start(
-    mut command: Command,
-    break_name: &str,
-    timing: Timing,
-    limit: Duration,
-    reporter: Reporter,
-) -> Result<(), Failure> {
-    let child = command
-        .env("BREATHER_BREAK", break_name)
-        .env("BREATHER_EVENT", event(timing))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        // A group of its own, so that what it starts can be stopped with it.
-        .process_group(0)
-        .spawn()
-        .map_err(|error| Failure::NotStarted(error.to_string()))?;
-    thread::spawn(move || {
-        if let Err(failure) = wait(child, limit) {
-            reporter.fail(failure);
+/// The process groups that still run.
+#[derive(Clone, Default)]
+pub struct Processes(Arc<Mutex<Vec<i32>>>);
+
+impl Processes {
+    /// Starts `command` and returns at once. The break's name and the event
+    /// reach it as variables, never as part of a command line. It is stopped
+    /// after `limit`.
+    pub fn start(
+        &self,
+        mut command: Command,
+        break_name: &str,
+        timing: Timing,
+        limit: Duration,
+        reporter: Reporter,
+    ) -> Result<(), Failure> {
+        let child = command
+            .env("BREATHER_BREAK", break_name)
+            .env("BREATHER_EVENT", event(timing))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            // A group of its own, so that what it starts can be stopped with it.
+            .process_group(0)
+            .spawn()
+            .map_err(|error| Failure::NotStarted(error.to_string()))?;
+        self.lock().push(group_of(&child));
+        let processes = self.clone();
+        thread::spawn(move || {
+            if let Err(failure) = wait(child, limit, &processes) {
+                reporter.fail(failure);
+            }
+        });
+        Ok(())
+    }
+
+    pub fn stop_all(&self) {
+        for group in self.lock().drain(..) {
+            killpg(group, SIGKILL);
         }
-    });
-    Ok(())
+    }
+
+    /// The exit status once `child` has ended. Its group is forgotten under
+    /// the same lock, as the number of a reaped process can be given anew.
+    fn reap(&self, child: &mut Child) -> io::Result<Option<ExitStatus>> {
+        let mut running = self.lock();
+        let status = child.try_wait()?;
+        if status.is_some() {
+            running.retain(|&group| group != group_of(child));
+        }
+        Ok(status)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<i32>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
-fn wait(mut child: Child, limit: Duration) -> Result<(), Failure> {
+fn group_of(child: &Child) -> i32 {
+    child.id().cast_signed()
+}
+
+fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), Failure> {
     let (said, last_words) = mpsc::channel();
     if let Some(mut errors) = child.stderr.take() {
         thread::spawn(move || {
@@ -118,13 +152,14 @@ fn wait(mut child: Child, limit: Duration) -> Result<(), Failure> {
     }
     let started = Instant::now();
     let status = loop {
-        match child.try_wait() {
+        match processes.reap(&mut child) {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => thread::sleep(POLL),
             Ok(None) => {
-                killpg(child.id().cast_signed(), SIGKILL);
+                killpg(group_of(&child), SIGKILL);
                 // Reaps the process; it was told to die.
                 let _ = child.wait();
+                processes.lock().retain(|&group| group != group_of(&child));
                 return Err(Failure::TimedOut);
             }
             Err(error) => return Err(Failure::NotStarted(error.to_string())),
@@ -161,7 +196,37 @@ mod tests {
     fn ran(path: &Path, limit: Duration) -> Result<(), Failure> {
         let mut command = script(path.to_str().unwrap())?;
         let child = command.stderr(Stdio::piped()).process_group(0).spawn();
-        wait(child.unwrap(), limit)
+        wait(child.unwrap(), limit, &Processes::default())
+    }
+
+    fn first_report(reports: &Reports) -> Failure {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some((_, failure)) = reports.take().next() {
+                return failure;
+            }
+            assert!(Instant::now() < deadline, "the script did not report");
+            thread::sleep(POLL);
+        }
+    }
+
+    #[test]
+    fn stopping_all_ends_what_still_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = written(dir.path(), "slow.sh", "sleep 30 & sleep 30", 0o644);
+        let reports = Reports::default();
+        let reporter = reports.reporter((BreakId(1), ActionId(1)));
+        let processes = Processes::default();
+        let command = script(path.to_str().unwrap()).unwrap();
+        processes
+            .start(command, "a", Timing::Start, LIMIT, reporter)
+            .unwrap();
+
+        processes.stop_all();
+
+        // The report comes only once the shell is gone.
+        assert!(matches!(first_report(&reports), Failure::Exit { .. }));
+        assert!(processes.lock().is_empty());
     }
 
     #[test]
@@ -177,16 +242,11 @@ mod tests {
         let reporter = reports.reporter((BreakId(1), ActionId(1)));
 
         let command = script(path.to_str().unwrap()).unwrap();
-        start(command, "$(rm) \"x\"", Timing::Skipped, LIMIT, reporter).unwrap();
+        Processes::default()
+            .start(command, "$(rm) \"x\"", Timing::Skipped, LIMIT, reporter)
+            .unwrap();
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let failure = loop {
-            if let Some((_, failure)) = reports.take().next() {
-                break failure;
-            }
-            assert!(Instant::now() < deadline, "the script did not report");
-            thread::sleep(POLL);
-        };
+        let failure = first_report(&reports);
         assert_eq!(fs::read_to_string(out).unwrap(), "$(rm) \"x\"|skipped");
         assert!(matches!(failure, Failure::Exit { status, .. } if status.ends_with('3')));
     }

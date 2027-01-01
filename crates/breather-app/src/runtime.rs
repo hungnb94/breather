@@ -389,6 +389,7 @@ impl Runtime {
         if let Some(mtm) = MainThreadMarker::new() {
             self.actions.stop_sounds(mtm);
         }
+        self.actions.stop_scripts();
         drop(self.saver.take());
         self.report_save_failures();
     }
