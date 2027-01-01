@@ -1,3 +1,4 @@
+mod migration;
 mod recovery;
 
 use std::fmt;
@@ -61,21 +62,21 @@ impl ConfigStore {
         config.validate().map_err(StoreError::Invalid)?;
         let bytes = serde_json::to_vec_pretty(config).map_err(StoreError::Encode)?;
         fs::create_dir_all(&self.dir).map_err(|source| io_error(&self.dir, source))?;
-        self.write_atomically(PRIMARY, &bytes)?;
-        self.write_atomically(BACKUP, &bytes)
+        self.write_atomically(&self.dir.join(PRIMARY), &bytes)?;
+        self.write_atomically(&self.dir.join(BACKUP), &bytes)
     }
 
-    fn write_atomically(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
-        let target = self.dir.join(name);
-        let temporary = self.dir.join(format!("{name}.tmp"));
+    fn write_atomically(&self, target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+        let mut temporary = target.as_os_str().to_owned();
+        temporary.push(".tmp");
         let write = || -> io::Result<()> {
             let mut file = File::create(&temporary)?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            fs::rename(&temporary, &target)?;
+            fs::rename(&temporary, target)?;
             sync_dir(&self.dir)
         };
-        write().map_err(|source| io_error(&target, source))
+        write().map_err(|source| io_error(target, source))
     }
 }
 
@@ -221,5 +222,40 @@ mod tests {
 
         assert!(matches!(store.load(), Err(StoreError::Io { .. })));
         assert_eq!(fs::read(dir.path().join(PRIMARY)).unwrap(), b"not json");
+    }
+
+    const VERSION_0: &[u8] = include_bytes!("../tests/fixtures/config-v0.json");
+
+    #[test]
+    fn an_old_version_is_upgraded_without_losing_a_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_0).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_0).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(loaded.notice, None);
+        assert_eq!(
+            fs::read(dir.path().join("config.v0.json")).unwrap(),
+            VERSION_0
+        );
+    }
+
+    #[test]
+    fn a_file_from_a_newer_version_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut newer = serde_json::to_value(Config::default()).unwrap();
+        newer["version"] = 99.into();
+        let bytes = serde_json::to_vec(&newer).unwrap();
+        fs::write(dir.path().join(PRIMARY), &bytes).unwrap();
+
+        let Some(LoadNotice::Reset { kept }) = store.load().unwrap().notice else {
+            panic!("expected a reset notice");
+        };
+        assert_eq!(fs::read(&kept[0]).unwrap(), bytes);
     }
 }

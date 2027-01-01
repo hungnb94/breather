@@ -1,0 +1,53 @@
+{
+  "breaks": [
+    {
+      "id": 7,
+      "name": "Đi bộ",
+      "enabled": false,
+      "duration": 420,
+      "schedule": { "type": "random", "min": 1200, "max": 2400, "from": "break_start" },
+      "appearance": {
+        "screens": "active",
+        "background": { "type": "color", "color": { "red": 1, "green": 2, "blue": 3 } },
+        "opacity": 55,
+        "fade_in_ms": 250,
+        "fade_out_ms": 0
+      },
+      "controls": {
+        "show_postpone": false,
+        "show_skip": false,
+        "allow_end_early": true,
+        "postpone_minutes": 9,
+        "postpone_limit": { "per_break": 1, "per_hour": 2, "per_day": 3 },
+        "skip_limit": { "per_break": 4, "per_hour": null, "per_day": 6 },
+        "lock_seconds": 12
+      },
+      "natural_break": { "type": "count_back" }
+    },
+    {
+      "id": 3,
+      "name": "眼睛休息",
+      "enabled": true,
+      "duration": 30,
+      "schedule": { "type": "hourly", "minutes": [5, 35] },
+      "appearance": {
+        "screens": "all",
+        "background": { "type": "blur" },
+        "opacity": 81,
+        "fade_in_ms": 100,
+        "fade_out_ms": 200
+      },
+      "controls": {
+        "show_postpone": true,
+        "show_skip": false,
+        "allow_end_early": false,
+        "postpone_minutes": 2,
+        "postpone_limit": { "per_break": null, "per_hour": 8, "per_day": null },
+        "skip_limit": { "per_break": null, "per_hour": null, "per_day": null },
+        "lock_seconds": 3
+      },
+      "natural_break": { "type": "pause" }
+    }
+  ],
+  "general": { "launch_at_login": true, "hide_dock_icon": false }
+}

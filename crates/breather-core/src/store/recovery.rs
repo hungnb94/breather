@@ -3,9 +3,10 @@ use std::io;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
+use serde_json::Value;
 
-use super::{BACKUP, ConfigStore, Loaded, PRIMARY, StoreError, io_error};
-use crate::config::Config;
+use super::{BACKUP, ConfigStore, Loaded, PRIMARY, StoreError, io_error, migration};
+use crate::config::{CONFIG_VERSION, Config};
 
 /// What the user has to be told after a load. `kept` lists the damaged files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +66,18 @@ impl ConfigStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Missing),
             Err(source) => return Err(io_error(&path, source)),
         };
-        Ok(match serde_json::from_slice::<Config>(&bytes) {
-            Ok(config) if config.validate().is_ok() => Found::Good(config),
-            _ => Found::Damaged,
-        })
+        let Some((config, version)) = decode(&bytes) else {
+            return Ok(Found::Damaged);
+        };
+        if version < CONFIG_VERSION {
+            self.keep_original(version, &bytes)?;
+        }
+        Ok(Found::Good(config))
+    }
+
+    fn keep_original(&self, version: u32, bytes: &[u8]) -> Result<(), StoreError> {
+        let path = self.unused_path(&format!("config.v{version}"));
+        self.write_atomically(&path, bytes)
     }
 
     fn set_aside(&self, name: &str) -> Result<PathBuf, StoreError> {
@@ -88,4 +97,13 @@ impl ConfigStore {
         }
         path
     }
+}
+
+/// The configuration and the version the bytes were written in.
+fn decode(bytes: &[u8]) -> Option<(Config, u32)> {
+    let mut document: Value = serde_json::from_slice(bytes).ok()?;
+    let version = migration::upgrade(&mut document)?;
+    let config: Config = serde_json::from_value(document).ok()?;
+    config.validate().ok()?;
+    Some((config, version))
 }
