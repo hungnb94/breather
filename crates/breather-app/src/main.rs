@@ -15,9 +15,7 @@ use breather_core::store::{ConfigStore, Loaded};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem,
-};
+use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem};
 use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSString};
 
 use crate::notice::Notice;
@@ -150,7 +148,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // Alerts may be needed before the configuration says otherwise.
+    system::show_dock_icon(false, mtm);
     let store = ConfigStore::new(dir);
     let Some(loaded) = load(&store, mtm) else {
         return Ok(());
@@ -158,12 +157,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let general = &loaded.config.general;
     let language = Language::resolve(general.language, &system::preferred_languages());
-    let policy = if general.hide_dock_icon {
-        NSApplicationActivationPolicy::Accessory
-    } else {
-        NSApplicationActivationPolicy::Regular
-    };
-    app.setActivationPolicy(policy);
+    system::show_dock_icon(!general.hide_dock_icon, mtm);
     install_main_menu(&app, language, mtm);
 
     let seed = jiff::Timestamp::now().as_nanosecond() as u64;

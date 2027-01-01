@@ -7,7 +7,9 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use objc2::MainThreadMarker;
 use objc2::runtime::{AnyObject, Sel};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSLocale, NSNotificationSuspensionBehavior, NSString,
 };
@@ -69,6 +71,15 @@ pub unsafe fn observe_show_requests(observer: &AnyObject, selector: Sel) {
                 NSNotificationSuspensionBehavior::DeliverImmediately,
             );
     }
+}
+
+pub fn show_dock_icon(shown: bool, mtm: MainThreadMarker) {
+    let policy = if shown {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
 }
 
 /// The system's languages as BCP 47 tags, most preferred first.
