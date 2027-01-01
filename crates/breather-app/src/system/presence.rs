@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
@@ -158,11 +158,22 @@ pub fn observe(mtm: MainThreadMarker, on_signal: impl Fn(Signal) + Clone + 'stat
 /// The observer is never removed. `action` need not be `Send`: the marker
 /// keeps it on the thread that made it.
 pub fn on_main_queue(
-    _mtm: MainThreadMarker,
+    mtm: MainThreadMarker,
     center: &NSNotificationCenter,
     name: &NSNotificationName,
     action: impl Fn() + 'static,
 ) {
+    // The center keeps the observer alive once the token is dropped.
+    add_observer(mtm, center, name, action);
+}
+
+/// The token is what removes the observer again.
+fn add_observer(
+    _mtm: MainThreadMarker,
+    center: &NSNotificationCenter,
+    name: &NSNotificationName,
+    action: impl Fn() + 'static,
+) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
     let block = RcBlock::new(move |_: NonNull<NSNotification>| action());
     // SAFETY: the block is made on the main thread, which the marker proves,
     // and the main queue runs it there only, so it need not be sendable.
@@ -172,7 +183,7 @@ pub fn on_main_queue(
             None,
             Some(&NSOperationQueue::mainQueue()),
             &block,
-        );
+        )
     }
 }
 
