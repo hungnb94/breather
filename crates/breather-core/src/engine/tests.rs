@@ -696,6 +696,48 @@ fn the_menu_lists_the_paused_breaks_with_their_time_left() {
     assert_eq!(shown, [(1, "a", None), (2, "b", left)]);
 }
 
+#[test]
+fn a_break_can_be_made_due_after_any_minutes() {
+    let mut config = config_of(&[(10, 30), (20, 30)]);
+    config.breaks[1].schedule = Schedule::Manual;
+    config.breaks[1].controls.postpone_limit.per_day = Some(0);
+    let mut harness = Harness::new(config);
+    let due = |id, minutes| Command::DueIn {
+        id: BreakId(id),
+        minutes,
+    };
+
+    command(&mut harness, due(2, 2));
+    assert_eq!(status(&harness), next("b", 120));
+    pause_break(&mut harness, 2, None);
+    command(&mut harness, due(2, 3));
+    assert_eq!(harness.run(180), log(&[(180, "show b")]));
+
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    command(&mut harness, Command::Pause(None));
+    command(&mut harness, due(1, 1));
+    command(&mut harness, Command::Resume);
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn postponing_by_minutes_is_held_to_the_limit() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.postpone_limit.per_day = Some(2);
+    let mut harness = Harness::new(config);
+    let later = Command::PostponeFor { minutes: 2 };
+
+    command(&mut harness, later);
+    assert_eq!(status(&harness), next("a", 720));
+
+    command(&mut harness, Command::Start(BreakId(1)));
+    command(&mut harness, later);
+    assert_eq!(status(&harness), next("a", 120));
+
+    command(&mut harness, later);
+    assert_eq!(status(&harness), next("a", 120));
+}
+
 /// Ticks every 5 s for `secs` while the input stays untouched, then once with
 /// the user back.
 fn stay_away(harness: &mut Harness, secs: u64) -> Vec<Effect> {
