@@ -11,6 +11,7 @@ use crate::config::BreakId;
 use crate::limits::Usage;
 use crate::store::StoreError;
 use crate::store::atomic::{unused_path, write_atomically};
+use crate::theme::ThemeId;
 
 const FILE: &str = "usage.json";
 
@@ -19,7 +20,7 @@ pub struct UsageFile {
     pub breaks: Vec<BreakUsage>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BreakUsage {
     pub id: BreakId,
     #[serde(default)]
@@ -28,6 +29,11 @@ pub struct BreakUsage {
     pub skips: Usage,
     #[serde(default)]
     pub completions: Usage,
+    /// How often the break has started, which tells whose turn it is.
+    #[serde(default)]
+    pub turns: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<ThemeId>,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +94,8 @@ mod tests {
                 postpones: Usage::default(),
                 skips,
                 completions: Usage::default(),
+                turns: 3,
+                shown: Some(ThemeId::new("clock")),
             }],
         }
     }

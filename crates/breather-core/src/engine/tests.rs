@@ -6,6 +6,7 @@ use crate::config::{
     Action, ActionKind, AppliesTo, Background, CalendarFilter, Condition, EventEdge, HotkeyAction,
     Limit, Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
 };
+use crate::theme::{ThemeChoice, ThemeId, ThemeOrder};
 use crate::url::Request;
 use crate::usage_store::UsageFile;
 
@@ -360,6 +361,32 @@ fn removing_a_break_saves_the_counts_without_it() {
     let saved = harness.usage.expect("the counts were saved");
     let ids: Vec<_> = saved.breaks.iter().map(|kept| kept.id).collect();
     assert_eq!(ids, [BreakId(1)]);
+}
+
+#[test]
+fn themes_take_turns_and_go_on_after_a_restart() {
+    let themes = ThemeChoice {
+        themes: vec![ThemeId::new("clock"), ThemeId::new("reminders")],
+        order: ThemeOrder::InTurn,
+    };
+    let (mut harness, first) = on_break(|b| b.themes = themes);
+    harness.run(30);
+    harness.skip_ahead(60);
+    let second = running_view(&harness.tick());
+
+    let mut restarted = Harness::new(harness.engine.config().clone());
+    restarted
+        .engine
+        .restore_usage(&harness.usage.expect("the turn was saved"));
+    restarted.skip_ahead(60);
+    let third = running_view(&restarted.tick());
+
+    let shown = [first, second, third].map(|view| (view.look.theme, view.look.round));
+    let turn = |id, round| (ThemeId::new(id), round);
+    assert_eq!(
+        shown,
+        [turn("clock", 0), turn("reminders", 0), turn("clock", 1)]
+    );
 }
 
 #[test]

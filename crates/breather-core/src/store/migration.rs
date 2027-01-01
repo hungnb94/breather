@@ -14,7 +14,7 @@ const STEPS: [Step; CONFIG_VERSION as usize] = [
     |_| {},
     // Version 3 adds rules, which an older file has none of.
     |_| {},
-    // Version 4 adds the random background, which no older file has.
+    // Version 4 adds the random background and themes, which no older file has.
     |_| {},
 ];
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Action, CalendarFilter, ConfigError, Field};
 use crate::schedule::ActiveHours;
+use crate::theme::ThemeChoice;
 
 const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
 const INTERVAL_SECS: RangeInclusive<u32> = 1..=7 * 24 * 3600;
@@ -256,6 +257,8 @@ pub struct BreakConfig {
     /// Counts again once a break above it has ended.
     #[serde(default, skip_serializing_if = "is_false")]
     pub restart_after_upper: bool,
+    #[serde(default, skip_serializing_if = "ThemeChoice::is_default")]
+    pub themes: ThemeChoice,
 }
 
 impl BreakConfig {
@@ -295,6 +298,7 @@ impl BreakConfig {
             show_counts: false,
             skip_before_upper: None,
             restart_after_upper: false,
+            themes: ThemeChoice::default(),
         }
     }
 

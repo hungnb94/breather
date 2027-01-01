@@ -248,6 +248,8 @@ mod tests {
                 postpones: Default::default(),
                 skips: Default::default(),
                 completions: Default::default(),
+                turns: 1,
+                shown: None,
             }],
         };
 

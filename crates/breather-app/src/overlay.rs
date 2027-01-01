@@ -223,6 +223,7 @@ mod tests {
 
     use breather_core::config::{BreakConfig, BreakId};
     use breather_core::engine::{Button, Counts};
+    use breather_core::theme::{Look, SIMPLE, ThemeId};
 
     fn view(remaining: u64, lock: u64) -> BreakView {
         let entry = BreakConfig::micro(BreakId(1));
@@ -237,6 +238,11 @@ mod tests {
             end_early: Button::Hidden,
             lock_remaining: Duration::from_secs(lock),
             counts: None,
+            look: Look {
+                theme: ThemeId::new(SIMPLE),
+                round: 0,
+                color: None,
+            },
         }
     }
 

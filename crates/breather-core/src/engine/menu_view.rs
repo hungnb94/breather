@@ -101,7 +101,7 @@ impl Engine {
         if self.config.breaks.is_empty() {
             return Status::NoBreaks;
         }
-        if let Some(running) = self.running
+        if let Some(running) = &self.running
             && let Some(entry) = self.config.break_by_id(running.id)
         {
             return Status::OnBreak {

@@ -1,0 +1,139 @@
+//! What a break screen shows behind its controls.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::Rgb;
+use crate::schedule::Rng;
+
+/// The ids of the built-in themes.
+pub const SIMPLE: &str = "simple";
+pub const CLOCK: &str = "clock";
+pub const BREATHING: &str = "breathing";
+pub const REMINDERS: &str = "reminders";
+
+/// Names a theme. Any text is taken, so that an unknown id does not spoil the
+/// configuration; it is only looked up, never made part of a path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ThemeId(String);
+
+impl ThemeId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeOrder {
+    #[default]
+    InTurn,
+    Random,
+}
+
+/// The themes of one break.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeChoice {
+    pub themes: Vec<ThemeId>,
+    pub order: ThemeOrder,
+}
+
+impl Default for ThemeChoice {
+    fn default() -> Self {
+        Self {
+            themes: vec![ThemeId::new(SIMPLE)],
+            order: ThemeOrder::InTurn,
+        }
+    }
+}
+
+impl ThemeChoice {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The theme of the turn that `turn` counts from 0, and the round that
+    /// picks its sentence or picture. In turn, a round ends once every theme
+    /// was shown, so that two themes do not keep to one sentence each. At
+    /// random, the theme `shown` last is not shown again right away.
+    pub(crate) fn pick(&self, turn: u32, shown: Option<&ThemeId>, rng: &mut Rng) -> (ThemeId, u32) {
+        let count = u32::try_from(self.themes.len()).unwrap_or(u32::MAX);
+        let (theme, round) = match self.order {
+            _ if count < 2 => (self.themes.first(), turn),
+            ThemeOrder::InTurn => (self.themes.get((turn % count) as usize), turn / count),
+            ThemeOrder::Random => {
+                let others = || self.themes.iter().filter(|&theme| Some(theme) != shown);
+                let chosen = rng.below(others().count() as u64);
+                (others().nth(chosen as usize), turn)
+            }
+        };
+        let theme = theme.or_else(|| self.themes.first()).cloned();
+        (theme.unwrap_or_else(|| ThemeId::new(SIMPLE)), round)
+    }
+}
+
+/// What one break shows, drawn when it starts and kept until it ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    pub theme: ThemeId,
+    /// Picks the sentence or the picture of the theme.
+    pub round: u32,
+    /// The color drawn for a random background.
+    pub color: Option<Rgb>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choice(ids: &[&str], order: ThemeOrder) -> ThemeChoice {
+        ThemeChoice {
+            themes: ids.iter().map(|&id| ThemeId::new(id)).collect(),
+            order,
+        }
+    }
+
+    fn picked(choice: &ThemeChoice, turn: u32) -> (String, u32) {
+        let (theme, round) = choice.pick(turn, None, &mut Rng::new(1));
+        (theme.as_str().to_owned(), round)
+    }
+
+    #[test]
+    fn in_turn_a_round_goes_by_once_every_theme_was_shown() {
+        let both = choice(&["a", "b"], ThemeOrder::InTurn);
+
+        let turns: Vec<_> = (0..4).map(|turn| picked(&both, turn)).collect();
+
+        let expected = [("a", 0), ("b", 0), ("a", 1), ("b", 1)];
+        assert_eq!(turns, expected.map(|(id, round)| (id.to_owned(), round)));
+    }
+
+    #[test]
+    fn one_theme_has_a_new_round_each_turn_and_none_means_simple() {
+        for order in [ThemeOrder::InTurn, ThemeOrder::Random] {
+            assert_eq!(picked(&choice(&["a"], order), 5), ("a".to_owned(), 5));
+            assert_eq!(picked(&choice(&[], order), 2), (SIMPLE.to_owned(), 2));
+        }
+    }
+
+    #[test]
+    fn at_random_the_theme_just_shown_is_passed_over() {
+        let three = choice(&["a", "b", "c"], ThemeOrder::Random);
+        let mut rng = Rng::new(7);
+        let mut shown = None;
+        let mut seen = std::collections::HashSet::new();
+
+        for turn in 0..60 {
+            let (theme, round) = three.pick(turn, shown.as_ref(), &mut rng);
+            assert_ne!(Some(&theme), shown.as_ref());
+            assert_eq!(round, turn);
+            seen.insert(theme.clone());
+            shown = Some(theme);
+        }
+
+        assert_eq!(seen.len(), 3);
+    }
+}

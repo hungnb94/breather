@@ -7,5 +7,6 @@ pub mod idle;
 pub mod limits;
 pub mod schedule;
 pub mod store;
+pub mod theme;
 pub mod url;
 pub mod usage_store;
