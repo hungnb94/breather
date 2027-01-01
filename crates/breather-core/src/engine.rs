@@ -5,6 +5,7 @@ mod menu_view;
 mod rules;
 #[cfg(test)]
 mod tests;
+mod waiting;
 
 use std::time::Duration;
 
@@ -152,6 +153,7 @@ pub struct Engine {
     warned: Vec<(BreakId, ActionId)>,
     conditions: Snapshot,
     checks: Vec<rules::Check>,
+    waiting: Option<waiting::Waiting>,
     /// Numbers the script runs, so that a late answer is not taken.
     runs: u64,
 }
@@ -175,6 +177,7 @@ impl Engine {
             warned: Vec::new(),
             conditions: Snapshot::default(),
             checks: Vec::new(),
+            waiting: None,
             runs: 0,
         };
         for index in 0..engine.slots.len() {
@@ -203,6 +206,7 @@ impl Engine {
                 matched,
             } => self.script_answered(rule, check, matched, now.timestamp()),
         }
+        self.settle_waiting(now);
         self.warn(now, &mut effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
@@ -252,6 +256,9 @@ impl Engine {
         if let Some(running) = self.running {
             return Some(until(now, running.ends).min(COUNTDOWN_STEP));
         }
+        if self.waiting.is_some() {
+            return Some(COUNTDOWN_STEP);
+        }
         if let Some(pause) = self.pause {
             return pause.until.map(|end| until(now, end).min(LONGEST_NAP));
         }
@@ -293,7 +300,7 @@ impl Engine {
             .map_or(Duration::ZERO, |since| until(since, now.timestamp()));
         self.follow_rest(now, idle.max(absent));
         if self.pause.is_none() && self.away_since.is_none() {
-            self.start_due(now, effects);
+            self.start_due(now, idle, effects);
         } else {
             self.forget_scripts();
         }
@@ -380,8 +387,9 @@ impl Engine {
 
     /// The upper break wins a clash. It also replaces a running break below it,
     /// so that a short break never costs a long one. A break a rule keeps off
-    /// screen takes no part in a clash.
-    fn start_due(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+    /// screen takes no part in a clash, and one that waits for a good moment
+    /// makes those below it wait as well.
+    fn start_due(&mut self, now: &ZonedDateTime, idle: Duration, effects: &mut Vec<Effect>) {
         let mut winner = None;
         // A break that waits for its scripts lets none below it start.
         let mut asking = false;
@@ -414,12 +422,23 @@ impl Engine {
                     self.hold(index, now, &mut wanted);
                 }
                 Some(RuleOutcome::Rest) | None if asking => self.hold(index, now, &mut wanted),
-                Some(RuleOutcome::Rest) | None if winner.is_none() => winner = Some(index),
-                Some(RuleOutcome::Rest) | None => self.defer(index),
+                Some(RuleOutcome::Rest) | None => match winner {
+                    None => winner = Some(index),
+                    // It keeps its turn while the one above may still give up.
+                    Some(upper) if self.may_wait(upper) => self.hold(index, now, &mut wanted),
+                    Some(_) => self.defer(index),
+                },
             }
         }
-        self.settle_scripts(&wanted, now.timestamp(), effects);
-        let Some(winner) = winner else {
+        // A break on screen is replaced at once, as the user rests already.
+        let waiting = winner
+            .filter(|&index| self.running.is_none() && self.waits(index, now.timestamp(), idle));
+        let mut kept = Vec::new();
+        if let Some(index) = waiting {
+            self.hold_waiting(index, now, &mut kept);
+        }
+        self.settle_scripts(&wanted, &kept, now.timestamp(), effects);
+        let Some(winner) = winner.filter(|_| waiting.is_none()) else {
             return;
         };
         if let Some(replaced) = self.running_index() {

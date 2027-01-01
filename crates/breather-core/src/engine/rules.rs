@@ -157,11 +157,12 @@ impl Engine {
         }
     }
 
-    /// Keeps the answers that a waiting or resting break still needs, and asks
-    /// for the old ones among them again.
+    /// Keeps the answers that a held or resting break still needs, and asks
+    /// for the old ones among them again. Those in `kept` are not asked anew.
     pub(super) fn settle_scripts(
         &mut self,
         wanted: &[RuleId],
+        kept: &[RuleId],
         now: Timestamp,
         effects: &mut Vec<Effect>,
     ) {
@@ -176,12 +177,14 @@ impl Engine {
         let slots = &self.slots;
         self.checks.retain(|check| {
             let resting = |slot: &Slot| slot.resting_on == Some(check.rule);
-            wanted.contains(&check.rule) || slots.iter().any(resting)
+            let needed = wanted.contains(&check.rule) || kept.contains(&check.rule);
+            needed || slots.iter().any(resting)
         });
         let old: Vec<RuleId> = self
             .checks
             .iter()
             .filter(|check| check.pending.is_none() && until(check.asked, now) >= SCRIPT_ASK_AGAIN)
+            .filter(|check| wanted.contains(&check.rule) || !kept.contains(&check.rule))
             .map(|check| check.rule)
             .collect();
         for rule in old {
@@ -193,6 +196,17 @@ impl Engine {
     pub(super) fn hold(&mut self, index: usize, now: &ZonedDateTime, wanted: &mut Vec<RuleId>) {
         wanted.extend(self.consulted_scripts(index, now).map(|rule| rule.id));
         self.slots[index].held = true;
+    }
+
+    /// Like `hold`, for a break that waits to start: it goes by what its
+    /// scripts said when it came due.
+    pub(super) fn hold_waiting(
+        &mut self,
+        index: usize,
+        now: &ZonedDateTime,
+        kept: &mut Vec<RuleId>,
+    ) {
+        self.hold(index, now, kept);
     }
 
     /// A rest that a script started goes on until the script says otherwise,

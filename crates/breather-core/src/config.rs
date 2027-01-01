@@ -13,7 +13,7 @@ use crate::i18n::Language;
 pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
 pub use break_config::{
     Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, EventEdge,
-    Limit, Minute, NaturalBreak, Rgb, Schedule, ScreenScope, Span,
+    Limit, Minute, NaturalBreak, Rgb, Schedule, ScreenScope, Span, StartMode,
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};

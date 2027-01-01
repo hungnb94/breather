@@ -4,7 +4,7 @@ use super::*;
 use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
     Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
-    Minute, NaturalBreak, RuleId,
+    Minute, NaturalBreak, RuleId, StartMode,
 };
 use crate::url::Request;
 
@@ -1479,4 +1479,79 @@ fn an_event_that_starts_during_sleep_does_not_fire_late() {
     sleep(&mut harness, 600);
 
     assert_eq!(harness.run(100), log(&[]));
+}
+
+fn waiting_config(breaks: &[(u32, u32)]) -> Config {
+    let mut config = config_of(breaks);
+    config.breaks[0].start = StartMode::WhenIdle;
+    config
+}
+
+fn idle(harness: &mut Harness, secs: u64) -> Vec<Effect> {
+    harness.skip_ahead(1);
+    harness.send(Event::Tick {
+        idle: Duration::from_secs(secs),
+    })
+}
+
+fn menu_hold(harness: &Harness) -> Option<Hold> {
+    harness.menu.as_ref().and_then(|menu| menu.hold.clone())
+}
+
+#[test]
+fn a_waiting_break_starts_once_the_user_pauses() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(60);
+
+    assert_eq!(
+        menu_hold(&harness),
+        Some(Hold::WaitingForIdle {
+            at_most: Duration::from_secs(60)
+        })
+    );
+    assert!(idle(&mut harness, 14).is_empty());
+    assert!(matches!(
+        idle(&mut harness, 15).first(),
+        Some(Effect::ShowBreak(_))
+    ));
+    assert_eq!(menu_hold(&harness), None);
+}
+
+#[test]
+fn a_waiting_break_starts_after_a_minute_at_the_latest() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+
+    assert_eq!(harness.run(130), log(&[(120, "show a")]));
+}
+
+#[test]
+fn a_break_below_a_waiting_one_keeps_its_turn_until_that_one_starts() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30), (1, 10)]));
+    harness.run(70);
+
+    command(&mut harness, Command::SkipNext);
+
+    assert_eq!(harness.run(1), log(&[(1, "show b")]));
+}
+
+#[test]
+fn skipping_a_waiting_break_ends_the_wait() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(70);
+
+    command(&mut harness, Command::SkipNext);
+
+    assert_eq!(menu_hold(&harness), None);
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_pause_ends_the_wait_and_a_new_one_counts_in_full() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(90);
+
+    command(&mut harness, Command::Pause(None));
+    command(&mut harness, Command::Resume);
+
+    assert_eq!(harness.run(70), log(&[(61, "show a")]));
 }

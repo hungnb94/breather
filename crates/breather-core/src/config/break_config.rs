@@ -170,6 +170,22 @@ pub struct Controls {
     pub lock_seconds: u32,
 }
 
+/// How a break that has come due starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StartMode {
+    #[default]
+    Now,
+    /// Once the user pauses, or after a minute at the latest.
+    WhenIdle,
+}
+
+impl StartMode {
+    fn is_now(&self) -> bool {
+        *self == Self::Now
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BreakConfig {
     pub id: BreakId,
@@ -184,6 +200,8 @@ pub struct BreakConfig {
     /// Run in this order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
+    #[serde(default, skip_serializing_if = "StartMode::is_now")]
+    pub start: StartMode,
 }
 
 impl BreakConfig {
@@ -218,6 +236,7 @@ impl BreakConfig {
             },
             natural_break: NaturalBreak::ResetAfter { minutes: 10 },
             actions: Vec::new(),
+            start: StartMode::Now,
         }
     }
 

@@ -250,4 +250,9 @@ messages! {
     BreakComesDue: "Break is due", "Đến giờ nghỉ khi", "休息时间";
     WhenEventStarts: "When the event starts", "Sự kiện bắt đầu", "事件开始时";
     WhenEventEnds: "When the event ends", "Sự kiện kết thúc", "事件结束时";
+    WhenDue: "When due", "Khi đến giờ", "到时间后";
+    StartRightAway: "Start right away", "Bắt đầu ngay", "立即开始";
+    StartWhenIdle: "Wait until you pause", "Chờ khi bạn ngừng tay", "等你停下手";
+    StartWhenIdleNote: "Starts after 15 seconds without input, and after 60 seconds at the latest.", "Bắt đầu sau 15 giây không thao tác, chậm nhất là sau 60 giây.", "无操作 15 秒后开始，最迟 60 秒后开始。";
+    WaitingForIdle: "Waiting for you to pause: at most {time}", "Đang chờ bạn ngừng tay: tối đa {time}", "等你停下手：最多 {time}";
 }

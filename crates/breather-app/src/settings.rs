@@ -11,6 +11,7 @@ mod recorder;
 mod rules;
 mod schedule;
 mod sidebar;
+mod start_mode;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -809,6 +810,7 @@ fn break_page(
     );
     schedule::section(form, config, entry, runtime);
     hours::section(form, entry);
+    start_mode::section(form, entry);
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);

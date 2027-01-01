@@ -55,6 +55,9 @@ impl Engine {
         for check in &mut self.checks {
             check.shift(shift);
         }
+        if let Some(waiting) = &mut self.waiting {
+            waiting.shift(shift);
+        }
         if let Some(running) = &mut self.running {
             running.started = moved(running.started);
             running.ends = moved(running.ends);

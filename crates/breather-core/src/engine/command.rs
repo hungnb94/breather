@@ -153,7 +153,11 @@ impl Engine {
         Span::from_minutes(self.config.breaks[index].controls.postpone_minutes).duration()
     }
 
+    /// The break that waits to start, or else the one due first.
     pub(super) fn next_index(&self) -> Option<usize> {
+        if let Some(waiting) = self.waiting_index() {
+            return Some(waiting);
+        }
         self.slots
             .iter()
             .enumerate()
