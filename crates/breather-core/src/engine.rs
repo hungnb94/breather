@@ -2,6 +2,7 @@ mod actions;
 mod away;
 mod command;
 mod menu_view;
+mod rules;
 #[cfg(test)]
 mod tests;
 
@@ -9,8 +10,10 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
+use crate::conditions::Snapshot;
 use crate::config::{
-    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, Schedule, Span, Timing,
+    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, RuleOutcome, Schedule,
+    Span, Timing,
 };
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
@@ -42,6 +45,8 @@ pub enum Event {
     ClockChanged {
         shift: SignedDuration,
     },
+    /// What the rules watch changed.
+    Conditions(Snapshot),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +131,7 @@ pub struct Engine {
     unsaved: bool,
     /// The actions before a start that ran for the time now ahead.
     warned: Vec<(BreakId, ActionId)>,
+    conditions: Snapshot,
 }
 
 impl Engine {
@@ -147,6 +153,7 @@ impl Engine {
             rng: Rng::new(seed),
             unsaved: false,
             warned: Vec::new(),
+            conditions: Snapshot::default(),
         };
         for index in 0..engine.slots.len() {
             engine.schedule(index, now);
@@ -167,8 +174,9 @@ impl Engine {
             Event::Away => self.go_away(now),
             Event::Woke { slept } => self.wake(now, slept, &mut effects),
             Event::ClockChanged { shift } => self.clock_changed(now, shift),
+            Event::Conditions(conditions) => self.conditions = conditions,
         }
-        self.warn(now.timestamp(), &mut effects);
+        self.warn(now, &mut effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
         }
@@ -187,6 +195,7 @@ impl Engine {
         if self.away_since.is_some() && self.running.is_none() {
             return None;
         }
+        let zoned = now;
         let now = now.timestamp();
         if let Some(running) = self.running {
             return Some(until(now, running.ends).min(COUNTDOWN_STEP));
@@ -197,7 +206,8 @@ impl Engine {
         let due = self.slots.iter().filter_map(|slot| slot.due).min()?;
         let left = until(
             now,
-            self.next_warning().map_or(due, |warning| due.min(warning)),
+            self.next_warning(zoned)
+                .map_or(due, |warning| due.min(warning)),
         );
         Some(if left <= FINE_GRAINED_WINDOW {
             left.min(COUNTDOWN_STEP)
@@ -301,7 +311,8 @@ impl Engine {
     }
 
     /// The upper break wins a clash. It also replaces a running break below it,
-    /// so that a short break never costs a long one.
+    /// so that a short break never costs a long one. A break a rule keeps off
+    /// screen takes no part in a clash.
     fn start_due(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let mut winner = None;
         for index in 0..self.slots.len() {
@@ -315,11 +326,17 @@ impl Engine {
                 self.schedule(index, now);
                 continue;
             }
-            let outranks_running = self.running_index().is_none_or(|running| index < running);
-            if winner.is_none() && outranks_running {
-                winner = Some(index);
-            } else {
+            if self.running_index().is_some_and(|running| index >= running) {
                 self.defer(index);
+                continue;
+            }
+            match self.rule_outcome(index, now) {
+                Some(RuleOutcome::Skip) => self.skip_by_rule(index, now),
+                Some(RuleOutcome::Postpone { minutes }) => {
+                    self.postpone_by_rule(index, minutes, now);
+                }
+                Some(RuleOutcome::Rest) | None if winner.is_none() => winner = Some(index),
+                Some(RuleOutcome::Rest) | None => self.defer(index),
             }
         }
         let Some(winner) = winner else {

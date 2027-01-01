@@ -1,7 +1,10 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::config::{HotkeyAction, Minute, NaturalBreak};
+use crate::conditions::Snapshot;
+use crate::config::{
+    Action, ActionKind, AppliesTo, Condition, HotkeyAction, Limit, Minute, NaturalBreak, RuleId,
+};
 use crate::url::Request;
 
 pub(super) struct Harness {
@@ -980,4 +983,134 @@ fn a_url_skip_is_held_to_the_limit() {
     assert_eq!(asked, Command::Skip);
     assert_eq!(command(&mut harness, asked), []);
     assert!(matches!(status(&harness), Status::OnBreak { .. }));
+}
+
+/// Adds a rule that holds while an app runs full screen.
+fn on_full_screen(config: &mut Config, outcome: RuleOutcome) -> RuleId {
+    let id = config.add_rule(Condition::FullScreen);
+    config.rule_mut(id).unwrap().outcome = outcome;
+    id
+}
+
+fn full_screen(harness: &mut Harness, full_screen: bool) {
+    harness.send(Event::Conditions(Snapshot {
+        full_screen,
+        ..Snapshot::default()
+    }));
+}
+
+#[test]
+fn a_skip_rule_passes_the_break_without_using_a_skip() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.skip_limit = Limit {
+        per_day: Some(1),
+        ..Limit::default()
+    };
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::Skipped,
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    assert_eq!(harness.tick(), []);
+    assert_eq!(status(&harness), next("a", 600));
+    assert!(harness.menu.as_ref().unwrap().can_skip_next);
+}
+
+#[test]
+fn a_postpone_rule_moves_the_break_for_as_long_as_it_holds() {
+    let mut config = config_of(&[(10, 30)]);
+    on_full_screen(&mut config, RuleOutcome::Postpone { minutes: 3 });
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(780), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(180), log(&[(180, "show a")]));
+}
+
+#[test]
+fn the_upper_rule_wins_and_a_rule_covers_only_its_breaks() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let postpone = on_full_screen(&mut config, RuleOutcome::Postpone { minutes: 1 });
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    config.rule_mut(postpone).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    assert_eq!(harness.tick(), []);
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_ruled_out_break_does_not_cost_the_one_below_its_turn() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let skip = on_full_screen(&mut config, RuleOutcome::Skip);
+    config.rule_mut(skip).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(600), log(&[(600, "show b")]));
+}
+
+#[test]
+fn a_disabled_rule_and_a_start_of_the_users_are_not_held_back() {
+    let mut config = config_of(&[(10, 30)]);
+    let skip = on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config.clone());
+    full_screen(&mut harness, true);
+
+    let effects = command(&mut harness, Command::StartNext);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+
+    config.rule_mut(skip).unwrap().enabled = false;
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_skip_rule_switches_a_one_time_break_off() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Once {
+        at: "2027-01-04T09:10:00".parse().unwrap(),
+    };
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    harness.tick();
+
+    assert!(!harness.engine.config().breaks[0].enabled);
+}
+
+#[test]
+fn a_ruled_out_break_is_not_announced() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::BeforeStart { secs: 60 },
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(500);
+
+    assert_eq!(
+        harness.engine.next_wakeup(&harness.now).unwrap().as_secs(),
+        15
+    );
+    harness.skip_ahead(50);
+    assert_eq!(harness.tick(), []);
 }
