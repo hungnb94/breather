@@ -13,7 +13,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSControl, NSControlStateValueOn,
     NSControlTextEditingDelegate, NSDatePicker, NSDatePickerElementFlags, NSDatePickerStyle,
-    NSScrollView, NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSLineBreakMode, NSScrollView, NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource,
     NSTableViewDelegate, NSTextField, NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString, ns_string};
@@ -263,6 +263,7 @@ impl LogList {
     fn new_label(&self) -> Retained<NSTextField> {
         let label = NSTextField::labelWithString(ns_string!(""), self.mtm());
         label.setIdentifier(Some(ns_string!("cell")));
+        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         label
     }
 
@@ -284,6 +285,8 @@ impl LogList {
             .and_then(|view| view.downcast::<NSTextField>().ok())
             .unwrap_or_else(|| self.new_label());
         label.setStringValue(&text);
+        // What the column cuts off can still be read.
+        label.setToolTip(Some(&text));
         Some(Retained::into_super(Retained::into_super(label)))
     }
 }
