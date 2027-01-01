@@ -35,12 +35,16 @@ pub fn section(form: &mut Form<'_>, config: &Config) {
     form.checkbox(label, general.hide_dock_icon, |on, config| {
         config.general.hide_dock_icon = on;
     });
+    language_popup(form, general.language);
+}
+
+fn language_popup(form: &mut Form<'_>, choice: Option<Language>) {
     let mut titles = vec![form.text_of(Key::SystemLanguage)];
     titles.extend(LANGUAGES.map(|(_, name)| name));
     form.popup(
         Key::LanguageChoice,
         &titles,
-        index_of(general.language),
+        index_of(choice),
         |index, config| config.general.language = choice_at(index),
     );
 }
