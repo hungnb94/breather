@@ -909,6 +909,23 @@ fn pauses_and_resets_wait_for_the_break_on_screen_and_a_due_time_for_the_pause()
 }
 
 #[test]
+fn one_break_is_not_resumed_while_all_are_paused() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    pause_break(&mut harness, 1, None);
+    command(&mut harness, Command::Pause(Some(Duration::from_secs(60))));
+    let one = Ask::Resume {
+        id: Some(BreakId(1)),
+    };
+
+    assert_eq!(respond(&mut harness, one), Err(Refusal::Paused));
+    harness.run(100);
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    assert_eq!(respond(&mut harness, one), Ok(Answer::Done));
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
 fn the_status_says_when_a_break_comes_due_unless_it_is_paused() {
     let mut harness = Harness::new(config_of(&[(10, 30)]));
     let id = BreakId(1);
