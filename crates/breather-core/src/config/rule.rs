@@ -28,6 +28,8 @@ pub enum Condition {
     },
     FullScreen,
     ScreenSaver,
+    /// Holds while a Focus that has the filter of Breather is on.
+    Focus,
     CalendarEvent {
         filter: CalendarFilter,
     },

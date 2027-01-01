@@ -18,7 +18,7 @@ pub use break_config::{
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {

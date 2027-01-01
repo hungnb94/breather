@@ -15,6 +15,7 @@ pub fn condition(condition: &Condition, language: Language) -> String {
         }
         Condition::FullScreen => language.text(Key::AnAppIsFullScreen).to_owned(),
         Condition::ScreenSaver => language.text(Key::ScreenSaverIsOn).to_owned(),
+        Condition::Focus => language.text(Key::FocusIsOn).to_owned(),
         Condition::CalendarEvent { .. } => language.text(Key::DuringCalendarEvent).to_owned(),
         Condition::Script { path } => {
             let file = Path::new(path).file_name().and_then(|name| name.to_str());

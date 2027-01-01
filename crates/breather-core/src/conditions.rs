@@ -15,6 +15,8 @@ pub struct Snapshot {
     pub running_apps: Vec<String>,
     pub full_screen: bool,
     pub screen_saver: bool,
+    /// A Focus with the filter of Breather is on.
+    pub focus: bool,
     pub events: Vec<CalendarEvent>,
 }
 
@@ -65,6 +67,7 @@ impl Snapshot {
             }
             Condition::FullScreen => self.full_screen,
             Condition::ScreenSaver => self.screen_saver,
+            Condition::Focus => self.focus,
             Condition::CalendarEvent { filter } => self
                 .events
                 .iter()
@@ -111,7 +114,8 @@ impl Config {
                 Condition::FullScreen => needs.full_screen = true,
                 Condition::ScreenSaver => needs.screen_saver = true,
                 Condition::CalendarEvent { .. } => needs.calendar = true,
-                Condition::AppRunning { .. } | Condition::Script { .. } => {}
+                // The filter reports by itself, so nothing is watched for it.
+                Condition::Focus | Condition::AppRunning { .. } | Condition::Script { .. } => {}
             }
         }
         needs.calendar |= self
@@ -197,6 +201,18 @@ mod tests {
         assert!(!snapshot.meets(&running(""), at(0)));
         assert!(snapshot.meets(&running("a"), at(0)));
         assert!(!snapshot.meets(&running("b"), at(0)));
+    }
+
+    #[test]
+    fn a_focus_rule_holds_while_the_filter_is_on_and_watches_nothing() {
+        let mut snapshot = Snapshot::default();
+        assert!(!snapshot.meets(&Condition::Focus, at(0)));
+        snapshot.focus = true;
+        assert!(snapshot.meets(&Condition::Focus, at(0)));
+
+        let mut config = Config::default();
+        config.add_rule(Condition::Focus);
+        assert_eq!(config.needs(), Needs::default());
     }
 
     #[test]

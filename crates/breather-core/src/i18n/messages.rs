@@ -213,6 +213,8 @@ messages! {
     AppIsRunning: "{app} is running", "{app} đang mở", "{app} 正在运行";
     AnAppIsFullScreen: "An app is full screen", "Có app đang toàn màn hình", "有应用处于全屏";
     ScreenSaverIsOn: "The screen saver is on", "Màn hình chờ đang chạy", "屏幕保护程序已启动";
+    FocusIsOn: "A Focus with Breather is on", "Một Focus có Breather đang bật", "含 Breather 的专注模式已开启";
+    FocusRuleNote: "Add the filter in System Settings, under Focus: pick a Focus, then Add Filter and choose Breather.", "Thêm bộ lọc trong Cài đặt hệ thống, mục Tập trung: chọn một chế độ, bấm Thêm bộ lọc rồi chọn Breather.", "在系统设置的“专注模式”中添加过滤条件：选择一个专注模式，点按“添加过滤条件”，然后选择 Breather。";
     DuringCalendarEvent: "A calendar event", "Đang trong sự kiện lịch", "正在进行日历事件";
     ScriptMatches: "Script {name} succeeds", "Script {name} chạy thành công", "脚本 {name} 成功";
     HeldToSkip: "{condition}: will be skipped", "{condition}: sẽ bỏ qua", "{condition}：将跳过";

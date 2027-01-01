@@ -297,6 +297,26 @@ mod tests {
         );
     }
 
+    const VERSION_4: &[u8] = include_bytes!("../tests/fixtures/config-v4.json");
+
+    #[test]
+    fn a_version_4_file_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_4).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_4).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v4.json")).unwrap(),
+            VERSION_4
+        );
+    }
+
     #[test]
     fn rules_survive_a_reload() {
         let dir = tempfile::tempdir().unwrap();
@@ -315,6 +335,7 @@ mod tests {
             Condition::AppRunning { app },
             Condition::FullScreen,
             Condition::ScreenSaver,
+            Condition::Focus,
             Condition::CalendarEvent { filter },
             Condition::Script {
                 path: "/tmp/check.sh".to_owned(),
