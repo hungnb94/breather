@@ -546,36 +546,13 @@ impl Controller {
     }
 
     fn build_sidebar(&self, content: &NSView) {
-        let mtm = self.mtm();
         let list = frame(
             12.0,
             BUTTON_BAR,
             SIDEBAR_WIDTH,
             WINDOW.height - BUTTON_BAR - 12.0,
         );
-        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), list);
-        scroll.setHasVerticalScroller(true);
-        scroll.setBorderType(NSBorderType::BezelBorder);
-        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), list);
-        let column =
-            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
-        column.setWidth(SIDEBAR_WIDTH - 24.0);
-        table.addTableColumn(&column);
-        table.setHeaderView(None);
-        table.setAllowsEmptySelection(false);
-        table.setAccessibilityLabel(Some(&NSString::from_str(
-            self.language().text(Key::BreakList),
-        )));
-        // SAFETY: the controller owns the window and with it the table.
-        unsafe {
-            table.setDataSource(Some(ProtocolObject::from_ref(self)));
-            table.setDelegate(Some(ProtocolObject::from_ref(self)));
-        }
-        scroll.setDocumentView(Some(&table));
-        content.addSubview(&scroll);
-
-        table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
-        table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
+        let table = self.build_table(content, list);
 
         let third = SIDEBAR_WIDTH / 3.0;
         let half = SIDEBAR_WIDTH / 2.0;
@@ -600,6 +577,35 @@ impl Controller {
         views
             .break_buttons
             .replace(vec![duplicate, delete, up, down]);
+    }
+
+    /// The list of breaks, which takes drags to reorder them.
+    fn build_table(&self, content: &NSView, place: NSRect) -> Retained<NSTableView> {
+        let mtm = self.mtm();
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), place);
+        scroll.setHasVerticalScroller(true);
+        scroll.setBorderType(NSBorderType::BezelBorder);
+        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), place);
+        let column =
+            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
+        column.setWidth(SIDEBAR_WIDTH - 24.0);
+        table.addTableColumn(&column);
+        table.setHeaderView(None);
+        table.setAllowsEmptySelection(false);
+        table.setAccessibilityLabel(Some(&NSString::from_str(
+            self.language().text(Key::BreakList),
+        )));
+        // SAFETY: the controller owns the window and with it the table.
+        unsafe {
+            table.setDataSource(Some(ProtocolObject::from_ref(self)));
+            table.setDelegate(Some(ProtocolObject::from_ref(self)));
+        }
+        scroll.setDocumentView(Some(&table));
+        content.addSubview(&scroll);
+
+        table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
+        table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
+        table
     }
 
     fn list_button(
