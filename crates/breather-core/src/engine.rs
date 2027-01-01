@@ -241,8 +241,7 @@ impl Engine {
             match credit(entry.natural_break, due, cycle, rested, now.timestamp()) {
                 Credit::Due(moved) => self.slots[index].due = Some(moved),
                 Credit::CountAgain => {
-                    self.slots[index].postpones.next_occurrence();
-                    self.slots[index].skips.next_occurrence();
+                    self.slots[index].next_occurrence();
                     self.schedule(index, now);
                 }
             }
@@ -322,8 +321,7 @@ impl Engine {
         effects.push(Effect::EndBreak(ended.id));
         self.rest_floor = now.timestamp();
         if let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == ended.id) {
-            slot.postpones.next_occurrence();
-            slot.skips.next_occurrence();
+            slot.next_occurrence();
         }
         self.count_again(ended.id, now);
     }
@@ -465,6 +463,12 @@ impl Slot {
             postpones: Usage::default(),
             skips: Usage::default(),
         }
+    }
+
+    /// The break was taken or skipped, so its per-break counts start over.
+    fn next_occurrence(&mut self) {
+        self.postpones.next_occurrence();
+        self.skips.next_occurrence();
     }
 
     fn set_due(&mut self, due: Option<Timestamp>, now: Timestamp) {

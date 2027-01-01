@@ -159,8 +159,7 @@ impl Engine {
         };
         let slot = &mut self.slots[index];
         slot.skips.record(now);
-        slot.skips.next_occurrence();
-        slot.postpones.next_occurrence();
+        slot.next_occurrence();
         slot.postponed = None;
         let entry = &mut self.config.breaks[index];
         if matches!(entry.schedule, Schedule::Hourly { .. }) {
