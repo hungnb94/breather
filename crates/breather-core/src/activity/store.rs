@@ -24,6 +24,8 @@ const KEPT_DAYS: i32 = 365;
 
 const APPS_PREFIX: &str = "apps-";
 const APPS_EXTENSION: &str = "json";
+/// Marks the name of a damaged app time file that was set aside.
+const SET_ASIDE: &str = ".corrupt-";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct AppTotal {
@@ -67,7 +69,7 @@ impl ActivityStore {
     /// All records, newest first. A line that cannot be read is passed over.
     pub fn load(&self) -> Result<Vec<Record>, StoreError> {
         let mut records = Vec::new();
-        for path in self.months()?.into_values() {
+        for (_, path) in self.months()? {
             read_into(&path, &mut records)?;
         }
         // Of two records of one moment the later written comes first.
@@ -105,6 +107,13 @@ impl ActivityStore {
                 }
             }
         }
+        // What it holds cannot be told apart by day, so all of it goes as
+        // soon as a part may be too old.
+        for (month, path) in self.set_aside_months()? {
+            if month <= boundary {
+                remove(&path)?;
+            }
+        }
         Ok(())
     }
 
@@ -133,7 +142,7 @@ impl ActivityStore {
     /// The time in each app on each day.
     pub fn load_app_time(&self) -> Result<Vec<Spent>, StoreError> {
         let mut spent = Vec::new();
-        for path in self.app_months()?.into_values() {
+        for (_, path) in self.app_months()? {
             for (day, apps) in self.read_apps(&path)? {
                 spent.extend(apps.into_iter().map(|(bundle_id, total)| Spent {
                     day,
@@ -163,7 +172,7 @@ impl ActivityStore {
         }
         let name = path.file_stem().and_then(|stem| stem.to_str());
         let stem = format!(
-            "{}.corrupt-{}",
+            "{}{SET_ASIDE}{}",
             name.unwrap_or_default(),
             Timestamp::now().as_second()
         );
@@ -189,27 +198,31 @@ impl ActivityStore {
         self.dir.join(name)
     }
 
-    fn months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
+    fn months(&self) -> Result<Vec<(Date, PathBuf)>, StoreError> {
         self.files(|name| month_named(name, EXTENSION))
     }
 
-    fn app_months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
+    fn app_months(&self) -> Result<Vec<(Date, PathBuf)>, StoreError> {
         self.files(|name| month_named(name.strip_prefix(APPS_PREFIX)?, APPS_EXTENSION))
     }
 
-    /// The files whose names say a month.
+    fn set_aside_months(&self) -> Result<Vec<(Date, PathBuf)>, StoreError> {
+        self.files(set_aside_month)
+    }
+
+    /// The files whose names say a month, oldest first.
     fn files(
         &self,
         month_of_name: impl Fn(&str) -> Option<Date>,
-    ) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
+    ) -> Result<Vec<(Date, PathBuf)>, StoreError> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
-                return Ok(BTreeMap::new());
+                return Ok(Vec::new());
             }
             Err(error) => return Err(failed(&self.dir)(error)),
         };
-        let mut months = BTreeMap::new();
+        let mut months = Vec::new();
         for entry in entries {
             let path = entry.map_err(failed(&self.dir))?.path();
             let month = path
@@ -217,9 +230,10 @@ impl ActivityStore {
                 .and_then(|name| name.to_str())
                 .and_then(&month_of_name);
             if let Some(month) = month {
-                months.insert(month, path);
+                months.push((month, path));
             }
         }
+        months.sort();
         Ok(months)
     }
 }
@@ -250,7 +264,18 @@ fn write_apps(path: &Path, month: &Month) -> Result<(), StoreError> {
 
 /// The month of a file named `2027-01` with `extension`.
 fn month_named(name: &str, extension: &str) -> Option<Date> {
-    let stem = name.strip_suffix(extension)?.strip_suffix('.')?;
+    month_of_stem(name.strip_suffix(extension)?.strip_suffix('.')?)
+}
+
+/// The month of an app time file that was set aside.
+fn set_aside_month(name: &str) -> Option<Date> {
+    let stem = name
+        .strip_prefix(APPS_PREFIX)?
+        .strip_suffix(APPS_EXTENSION)?;
+    month_of_stem(stem.split_once(SET_ASIDE)?.0)
+}
+
+fn month_of_stem(stem: &str) -> Option<Date> {
     let (year, month) = stem.split_once('-')?;
     let year = digits(year, 4)?.parse().ok()?;
     let month = digits(month, 2)?.parse().ok()?;
@@ -454,6 +479,26 @@ mod tests {
         let files = files(dir.path());
         assert_eq!(files.len(), 2);
         assert!(files[0].starts_with("apps-2027-01.corrupt-"), "{files:?}");
+    }
+
+    #[test]
+    fn old_set_aside_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActivityStore::new(dir.path());
+        let folder = dir.path().join(FOLDER);
+        fs::create_dir(&folder).unwrap();
+        for name in [
+            "apps-2025-12.corrupt-1.json",
+            "apps-2025-12.corrupt-1-1.json",
+            "apps-2026-01.corrupt-2.json",
+            "apps-2026-02.corrupt-3.json",
+        ] {
+            fs::write(folder.join(name), b"{").unwrap();
+        }
+
+        store.prune(date(2027, 1, 2)).unwrap();
+
+        assert_eq!(files(dir.path()), ["apps-2026-02.corrupt-3.json"]);
     }
 
     #[test]
