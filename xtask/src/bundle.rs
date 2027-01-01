@@ -65,16 +65,14 @@ pub fn bundle(
     fs::create_dir_all(&executables)?;
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
+    let resources = contents.join("Resources");
     for reasons in &REASONS {
-        let folder = contents.join(format!("Resources/{}.lproj", reasons.language));
+        let folder = resources.join(format!("{}.lproj", reasons.language));
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("InfoPlist.strings"), info_strings(reasons))?;
     }
     if let Some(metadata) = metadata {
-        copy_tree(
-            metadata,
-            &contents.join("Resources").join(shortcuts::METADATA),
-        )?;
+        copy_tree(metadata, &resources.join(shortcuts::METADATA))?;
     }
     run(Command::new("codesign")
         .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
