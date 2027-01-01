@@ -17,6 +17,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSNotificationCenter, NSOperationQueue, NSTimer, ns_string};
 
+use crate::actions::Actions;
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
@@ -66,6 +67,7 @@ pub struct Runtime {
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
+    actions: Actions,
 }
 
 impl Runtime {
@@ -91,6 +93,7 @@ impl Runtime {
             settings: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
+            actions: Actions::default(),
         })
     }
 
@@ -300,6 +303,9 @@ impl Runtime {
         if let Some(settings) = settings {
             settings.flush();
         }
+        if let Some(mtm) = MainThreadMarker::new() {
+            self.actions.stop_sounds(mtm);
+        }
         drop(self.saver.take());
         self.report_save_failures();
     }
@@ -320,6 +326,7 @@ impl Runtime {
     fn perform(&self, effect: Effect) {
         match effect {
             Effect::Save(config) => {
+                self.actions.follow(&config);
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save(config);
                 }
@@ -338,12 +345,18 @@ impl Runtime {
                     overlays.show(view);
                 }
             }
-            Effect::EndBreak(_) => {
+            Effect::EndBreak(id) => {
+                self.actions.silence_loops(id);
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
                     overlays.end();
                 }
             }
-            Effect::RunAction(_) | Effect::SilenceLoops(_) => {}
+            Effect::RunAction(run) => {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    self.actions.run(&run, mtm);
+                }
+            }
+            Effect::SilenceLoops(id) => self.actions.silence_loops(id),
         }
     }
 

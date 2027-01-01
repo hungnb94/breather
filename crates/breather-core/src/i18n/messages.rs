@@ -154,4 +154,6 @@ messages! {
     LanguageChoice: "Language", "Ngôn ngữ", "语言";
     SystemLanguage: "System language", "Theo hệ thống", "跟随系统";
     LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";
+    SoundMissing: "Sound not found: {name}", "Không tìm thấy âm thanh: {name}", "找不到声音：{name}";
+    SoundRefused: "The sound could not be played: {name}", "Không phát được âm thanh: {name}", "无法播放声音：{name}";
 }

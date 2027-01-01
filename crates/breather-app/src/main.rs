@@ -1,3 +1,4 @@
+mod actions;
 mod menu_bar;
 mod notice;
 mod overlay;
