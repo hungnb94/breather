@@ -31,7 +31,7 @@ pub enum Event {
     },
     ConfigChanged(Config),
     Command(Command),
-    /// The Mac is going to sleep or switched its screens off.
+    /// The Mac is going to sleep, switched its screens off or was locked.
     Away,
     /// `slept` is how long the Mac was not running.
     Woke {

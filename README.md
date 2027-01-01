@@ -6,7 +6,7 @@ written in Rust and uses the standard AppKit controls.
 - Any number of breaks with their own length, schedule, days and hours.
 - A break screen with a countdown on every display, with optional Postpone,
   Skip and End Break buttons and limits on them.
-- Time away from the keyboard, sleep and screen sleep count as rest.
+- Time away from the keyboard, sleep, screen sleep and a locked screen count\n  as rest.
 - Actions around a break: sounds, volume, speech, notifications, screen
   flash, scripts and shortcuts.
 - Global keyboard shortcuts and `breather://` URLs.
