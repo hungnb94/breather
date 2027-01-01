@@ -124,9 +124,10 @@ impl Engine {
         let still = self.running.is_none()
             && self.pause.is_none()
             && self.away_since.is_none()
-            && self
-                .waiting_index()
-                .is_some_and(|index| self.slots[index].is_due(now.timestamp()));
+            && self.waiting_index().is_some_and(|index| {
+                let slot = &self.slots[index];
+                slot.pause.is_none() && slot.is_due(now.timestamp())
+            });
         if !still {
             self.waiting = None;
         }

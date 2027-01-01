@@ -24,14 +24,26 @@ pub enum Command {
     Resume,
     /// Pauses until resumed, or resumes.
     TogglePause,
+    /// Holds one break; `None` until it is resumed.
+    PauseBreak {
+        id: BreakId,
+        length: Option<Duration>,
+    },
+    ResumeBreak(BreakId),
+    ResetBreak(BreakId),
     /// Counts every break again from now.
     Reset,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Pause {
-    pub(super) since: Timestamp,
-    pub(super) until: Option<Timestamp>,
+    /// The break comes due after this long, whatever its schedule says. It
+    /// uses no postpone.
+    DueIn {
+        id: BreakId,
+        minutes: u32,
+    },
+    /// Postpones the running break, or else the next one, by this long and
+    /// under the same limit.
+    PostponeFor {
+        minutes: u32,
+    },
 }
 
 impl Engine {
@@ -82,6 +94,7 @@ impl Engine {
             Command::Postpone | Command::Skip | Command::EndEarly => {
                 self.press(command, now, effects);
             }
+            Command::PostponeFor { .. } if running => self.press(command, now, effects),
             _ if running => {}
             Command::StartNext | Command::Start(_) if self.away_since.is_some() => {}
             Command::StartNext => {
@@ -96,20 +109,37 @@ impl Engine {
                     self.start(index, now, effects);
                 }
             }
-            Command::PostponeNext => self.postpone_next(now, effects),
+            Command::PostponeNext => self.postpone_next(None, now, effects),
+            Command::PostponeFor { minutes } => self.postpone_next(Some(minutes), now, effects),
+            Command::DueIn { id, minutes } => self.due_in(id, minutes, now),
             Command::SkipNext => self.skip_next(now, effects),
             Command::Pause(length) => self.pause_for(length, now, effects),
             Command::Resume => self.resume(now),
             Command::TogglePause if self.pause.is_some() => self.resume(now),
             Command::TogglePause => self.pause_for(None, now, effects),
+            Command::PauseBreak { id, length } => self.pause_break(id, length, now, effects),
+            Command::ResumeBreak(id) => {
+                if let Some(index) = self.slot_index(id) {
+                    self.resume_break(index, now);
+                }
+            }
             Command::Reset => {
                 for index in 0..self.slots.len() {
-                    self.slots[index].skipped = None;
-                    self.slots[index].next_occurrence();
-                    self.schedule(index, now);
+                    self.reset(index, now);
+                }
+            }
+            Command::ResetBreak(id) => {
+                if let Some(index) = self.slot_index(id) {
+                    self.reset(index, now);
                 }
             }
         }
+    }
+
+    fn reset(&mut self, index: usize, now: &ZonedDateTime) {
+        self.slots[index].skipped = None;
+        self.slots[index].next_occurrence();
+        self.schedule(index, now);
     }
 
     /// Applies to the running break, and only while its button is enabled.
@@ -118,7 +148,7 @@ impl Engine {
             return;
         };
         let button = match command {
-            Command::Postpone => view.postpone,
+            Command::Postpone | Command::PostponeFor { .. } => view.postpone,
             Command::Skip => view.skip,
             _ => view.end_early,
         };
@@ -126,7 +156,10 @@ impl Engine {
             return;
         }
         match command {
-            Command::Postpone => self.postpone_running(index, now, effects),
+            Command::Postpone => self.postpone_running(index, None, now, effects),
+            Command::PostponeFor { minutes } => {
+                self.postpone_running(index, Some(minutes), now, effects);
+            }
             Command::Skip => {
                 self.slots[index].skips.record(now);
                 self.usage_changed = true;
@@ -136,14 +169,19 @@ impl Engine {
         }
     }
 
-    fn postpone_running(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+    fn postpone_running(
+        &mut self,
+        index: usize,
+        minutes: Option<u32>,
+        now: &ZonedDateTime,
+        effects: &mut Vec<Effect>,
+    ) {
         if let Some(ended) = self.running.take() {
             self.log_ended(&ended, Outcome::Postponed, now, effects);
         }
-        let delay = self.postpone_delay(index);
+        let delay = self.postpone_delay(index, minutes);
+        self.record_postpone(index, now);
         let slot = &mut self.slots[index];
-        slot.postpones.record(now);
-        self.usage_changed = true;
         let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
         slot.postponed = Some(Postponed::Length);
@@ -154,8 +192,29 @@ impl Engine {
         self.count_again(id, now);
     }
 
-    fn postpone_delay(&self, index: usize) -> SignedDuration {
-        Span::from_minutes(self.config.breaks[index].controls.postpone_minutes).duration()
+    /// `None` takes the minutes of the break.
+    fn postpone_delay(&self, index: usize, minutes: Option<u32>) -> SignedDuration {
+        let own = self.config.breaks[index].controls.postpone_minutes;
+        Span::from_minutes(minutes.unwrap_or(own)).duration()
+    }
+
+    /// Ignored while all breaks are paused, which would freeze the new time.
+    fn due_in(&mut self, id: BreakId, minutes: u32, now: &ZonedDateTime) {
+        let enabled = self.config.break_by_id(id).is_some_and(|b| b.enabled);
+        let (true, None, Some(index)) = (enabled, self.pause, self.slot_index(id)) else {
+            return;
+        };
+        let at = now.timestamp();
+        let slot = &mut self.slots[index];
+        slot.pause = None;
+        let due = at.checked_add(Span::from_minutes(minutes).duration()).ok();
+        slot.set_due(due, at);
+        slot.postponed = Some(Postponed::Length);
+    }
+
+    fn record_postpone(&mut self, index: usize, now: &ZonedDateTime) {
+        self.slots[index].postpones.record(now);
+        self.usage_changed = true;
     }
 
     /// The break that waits to start, or else the one due first.
@@ -166,7 +225,7 @@ impl Engine {
         self.slots
             .iter()
             .enumerate()
-            .filter_map(|(index, slot)| slot.due.map(|due| (due, index)))
+            .filter_map(|(index, slot)| slot.coming_due().map(|due| (due, index)))
             .min()
             .map(|(_, index)| index)
     }
@@ -181,19 +240,23 @@ impl Engine {
         self.slots[index].skips.allows(limit, now)
     }
 
-    fn postpone_next(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+    fn postpone_next(
+        &mut self,
+        minutes: Option<u32>,
+        now: &ZonedDateTime,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(index) = self.next_index() else {
             return;
         };
         if !self.may_postpone(index, now) {
             return;
         }
-        let delay = self.postpone_delay(index);
+        let delay = self.postpone_delay(index, minutes);
         let from = self.counted_up_to(now);
+        self.record_postpone(index, now);
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
-        slot.postpones.record(now);
-        self.usage_changed = true;
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
@@ -243,50 +306,5 @@ impl Engine {
             self.unsaved = true;
         }
         self.run_actions(index, Timing::Skipped, effects);
-    }
-
-    fn pause_for(
-        &mut self,
-        length: Option<Duration>,
-        now: &ZonedDateTime,
-        effects: &mut Vec<Effect>,
-    ) {
-        self.close_natural_break(now, effects);
-        let now = now.timestamp();
-        let since = self.pause.map_or(now, |pause| pause.since);
-        let until = length.and_then(|length| now.checked_add(length).ok());
-        self.pause = Some(Pause { since, until });
-    }
-
-    /// Resumes as of the pause's end, which may be long before `now` after a
-    /// sleep: the time since then can count as a rest.
-    pub(super) fn end_expired_pause(&mut self, now: &ZonedDateTime) {
-        let ended = self
-            .pause
-            .and_then(|pause| pause.until)
-            .filter(|end| *end <= now.timestamp());
-        if let Some(end) = ended {
-            self.resume(&end.to_zoned_datetime(now.time_zone().clone()));
-        }
-    }
-
-    /// Countdowns continue where the pause froze them. Times of day are looked
-    /// up again, so that none that passed during the pause fires late.
-    fn resume(&mut self, now: &ZonedDateTime) {
-        let Some(pause) = self.pause.take() else {
-            return;
-        };
-        for index in 0..self.slots.len() {
-            let slot = &mut self.slots[index];
-            slot.end_rest(now.timestamp());
-            if slot.counts_down(&self.config.breaks[index].schedule) {
-                let frozen = now
-                    .timestamp()
-                    .duration_since(pause.since.max(slot.counted_at));
-                slot.due = slot.due.and_then(|due| due.checked_add(frozen).ok());
-            } else if slot.looks_up(now.timestamp()) {
-                self.schedule(index, now);
-            }
-        }
     }
 }

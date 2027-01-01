@@ -28,6 +28,8 @@ pub enum Condition {
     },
     FullScreen,
     ScreenSaver,
+    /// Holds while a Focus that has the filter of Breather is on.
+    Focus,
     CalendarEvent {
         filter: CalendarFilter,
     },
@@ -72,6 +74,12 @@ pub struct CalendarFilter {
     pub calendars: Vec<String>,
     /// Comma separated; empty means every event.
     pub keywords: String,
+}
+
+impl AppRef {
+    pub(crate) fn is_chosen(&self) -> bool {
+        !self.bundle_id.is_empty()
+    }
 }
 
 impl AppliesTo {

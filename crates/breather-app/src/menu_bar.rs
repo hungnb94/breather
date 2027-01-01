@@ -2,10 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 use std::time::Duration;
 
-use breather_core::config::BreakId;
-use breather_core::config::RuleOutcome;
-use breather_core::engine::{Command, Hold, MenuView, Status};
+use breather_core::config::{BreakId, MenuBarOptions, RuleOutcome};
+use breather_core::engine::{Command, Hold, MenuView, PausedBreak, Status};
 use breather_core::i18n::{Key, Language, clock};
+use breather_core::menu_title::MenuTitle;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -46,6 +46,7 @@ pub enum Entry {
 /// What the menu bar shows, independent of AppKit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
+    pub icon: bool,
     /// Next to the icon.
     pub title: String,
     pub paused: bool,
@@ -60,7 +61,7 @@ fn item(title: impl Into<String>, action: Action, enabled: bool) -> Entry {
     }
 }
 
-pub fn model(view: &MenuView, language: Language) -> Model {
+pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Model {
     let text = |key| language.text(key);
     let idle = !matches!(view.status, Status::OnBreak { .. });
     let mut entries = vec![Entry::Info(status_line(&view.status, language))];
@@ -95,26 +96,22 @@ pub fn model(view: &MenuView, language: Language) -> Model {
             view.can_skip_next,
         ));
     }
-    if matches!(view.status, Status::Paused { .. }) {
-        entries.push(item(
-            text(Key::Resume),
-            Action::Engine(Command::Resume),
-            true,
-        ));
-    } else {
-        entries.push(Entry::Submenu {
-            title: text(Key::Pause).to_owned(),
-            entries: pause_entries(language, idle),
-        });
-    }
+    entries.push(pause_or_resume(&view.status, language));
+    entries.extend(
+        view.paused
+            .iter()
+            .map(|paused| resume_item(paused, language, idle)),
+    );
     entries.extend([
         item(text(Key::Reset), Action::Engine(Command::Reset), idle),
         Entry::Separator,
         item(text(Key::Settings), Action::Settings, true),
         item(text(Key::QuitApp), Action::Quit, true),
     ]);
+    let MenuTitle { icon, text: title } = MenuTitle::new(view, options, language);
     Model {
-        title: short_title(&view.status, view.hold.as_ref(), language),
+        icon,
+        title,
         paused: matches!(view.status, Status::Paused { .. }),
         entries,
     }
@@ -122,6 +119,31 @@ pub fn model(view: &MenuView, language: Language) -> Model {
 
 fn start_item(id: BreakId, name: &str) -> Entry {
     item(name, Action::Engine(Command::Start(id)), true)
+}
+
+fn pause_or_resume(status: &Status, language: Language) -> Entry {
+    if matches!(status, Status::Paused { .. }) {
+        let title = language.text(Key::Resume);
+        return item(title, Action::Engine(Command::Resume), true);
+    }
+    let idle = !matches!(status, Status::OnBreak { .. });
+    Entry::Submenu {
+        title: language.text(Key::Pause).to_owned(),
+        entries: pause_entries(language, idle),
+    }
+}
+
+fn resume_item(paused: &PausedBreak, language: Language, enabled: bool) -> Entry {
+    let name = paused.name.as_str();
+    let title = match paused.remaining {
+        Some(left) => {
+            let values = [("name", name), ("time", &clock(left))];
+            language.format(Key::ResumeBreakLeft, &values)
+        }
+        None => language.format(Key::ResumeBreak, &[("name", name)]),
+    };
+    let resume = Action::Engine(Command::ResumeBreak(paused.id));
+    item(title, resume, enabled)
 }
 
 fn pause_entries(language: Language, enabled: bool) -> Vec<Entry> {
@@ -187,27 +209,6 @@ fn hold_line(hold: &Hold, language: Language) -> String {
     }
 }
 
-/// Whole minutes while the engine naps for several seconds, seconds once it
-/// steps every second. A break held past its time shows none, as `0:00` would
-/// stay there for as long as it is held.
-fn short_title(status: &Status, hold: Option<&Hold>, language: Language) -> String {
-    let remaining = match status {
-        Status::Next { remaining, .. } | Status::OnBreak { remaining, .. } => *remaining,
-        Status::NoBreaks | Status::Paused { .. } | Status::NothingScheduled => {
-            return String::new();
-        }
-    };
-    if hold.is_some() && remaining.is_zero() {
-        return String::new();
-    }
-    if remaining > Duration::from_secs(60) {
-        let minutes = remaining.as_secs().div_ceil(60).to_string();
-        language.format(Key::MinutesShort, &[("minutes", &minutes)])
-    } else {
-        clock(remaining)
-    }
-}
-
 /// Whether `new` differs from `old` in nothing but texts and enabled states, so
 /// that an open menu can be updated in place.
 fn same_shape(old: &[Entry], new: &[Entry]) -> bool {
@@ -267,13 +268,19 @@ pub struct MenuBar {
     status_item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     target: Retained<MenuTarget>,
+    options: Cell<MenuBarOptions>,
     language: Cell<Language>,
     view: RefCell<Option<MenuView>>,
     shown: RefCell<Option<Model>>,
 }
 
 impl MenuBar {
-    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+    pub fn new(
+        runtime: Weak<Runtime>,
+        options: MenuBarOptions,
+        language: Language,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = MenuTarget::alloc(mtm).set_ivars(TargetIvars {
             runtime,
             actions: RefCell::default(),
@@ -286,11 +293,13 @@ impl MenuBar {
         menu.setAutoenablesItems(false);
         menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
         status_item.setMenu(Some(&menu));
+        status_item.setVisible(options.shown);
         Self {
             mtm,
             status_item,
             menu,
             target,
+            options: Cell::new(options),
             language: Cell::new(language),
             view: RefCell::default(),
             shown: RefCell::default(),
@@ -299,6 +308,16 @@ impl MenuBar {
 
     pub fn set_language(&self, language: Language) {
         self.language.set(language);
+        self.redraw();
+    }
+
+    pub fn set_options(&self, options: MenuBarOptions) {
+        self.options.set(options);
+        self.status_item.setVisible(options.shown);
+        self.redraw();
+    }
+
+    fn redraw(&self) {
         let view = self.view.borrow().clone();
         if let Some(view) = view {
             self.show(view);
@@ -306,7 +325,7 @@ impl MenuBar {
     }
 
     pub fn show(&self, view: MenuView) {
-        let model = model(&view, self.language.get());
+        let model = model(&view, self.options.get(), self.language.get());
         self.view.replace(Some(view));
         self.render(model);
     }
@@ -317,19 +336,11 @@ impl MenuBar {
             return;
         }
         if let Some(button) = self.status_item.button(self.mtm) {
-            let icon_changed = previous
-                .as_ref()
-                .is_none_or(|previous| previous.paused != model.paused);
+            let icon_changed = previous.as_ref().is_none_or(|previous| {
+                (previous.icon, previous.paused) != (model.icon, model.paused)
+            });
             if icon_changed {
-                let symbol = if model.paused {
-                    "pause.circle"
-                } else {
-                    "cup.and.saucer"
-                };
-                let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    &NSString::from_str(symbol),
-                    Some(&NSString::from_str("Breather")),
-                );
+                let image = model.icon.then(|| icon(model.paused)).flatten();
                 button.setImage(image.as_deref());
                 button.setImagePosition(NSCellImagePosition::ImageLeading);
             }
@@ -395,6 +406,18 @@ impl MenuBar {
     }
 }
 
+fn icon(paused: bool) -> Option<Retained<NSImage>> {
+    let symbol = if paused {
+        "pause.circle"
+    } else {
+        "cup.and.saucer"
+    };
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(symbol),
+        Some(&NSString::from_str("Breather")),
+    )
+}
+
 /// `entries` has the shape of what `menu` already shows.
 fn update(menu: &NSMenu, entries: &[Entry]) {
     for (index, entry) in entries.iter().enumerate() {
@@ -429,6 +452,8 @@ mod tests {
             can_postpone_next: true,
             can_skip_next: false,
             hold: None,
+            paused: Vec::new(),
+            next_long: None,
         }
     }
 
@@ -454,7 +479,11 @@ mod tests {
 
     #[test]
     fn the_menu_shows_the_next_break_and_every_command() {
-        let shown = model(&view(next(754)), Language::English);
+        let shown = model(
+            &view(next(754)),
+            MenuBarOptions::default(),
+            Language::English,
+        );
 
         assert_eq!(shown.title, "13 min");
         assert_eq!(shown.entries[0], Entry::Info("Next: Micro in 12:34".into()));
@@ -485,7 +514,7 @@ mod tests {
             outcome: RuleOutcome::Rest,
         });
 
-        let shown = model(&held, Language::English);
+        let shown = model(&held, MenuBarOptions::default(), Language::English);
 
         assert_eq!(shown.title, "");
         assert_eq!(
@@ -496,12 +525,16 @@ mod tests {
 
     #[test]
     fn a_pause_offers_resume_and_an_empty_list_offers_a_new_break() {
-        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
+        let paused = model(
+            &view(Status::Paused { remaining: None }),
+            MenuBarOptions::default(),
+            Language::English,
+        );
         assert!(actions(&paused.entries).contains(&(Action::Engine(Command::Resume), true)));
 
         let mut empty = view(Status::NoBreaks);
         empty.startable.clear();
-        let shown = model(&empty, Language::English);
+        let shown = model(&empty, MenuBarOptions::default(), Language::English);
         assert_eq!(shown.entries[0], Entry::Info("No breaks".into()));
         assert!(actions(&shown.entries).contains(&(Action::NewBreak, true)));
         assert!(
@@ -512,10 +545,43 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_break_can_be_resumed_from_the_menu() {
+        let mut held = view(next(754));
+        let paused = |id, name: &str, secs: Option<u64>| PausedBreak {
+            id: BreakId(id),
+            name: name.to_owned(),
+            remaining: secs.map(Duration::from_secs),
+        };
+        held.paused = vec![paused(2, "Micro", Some(754)), paused(3, "Walk", None)];
+
+        let shown = model(&held, MenuBarOptions::default(), Language::English);
+
+        for (id, title) in [(2, "Resume Micro (12:34 left)"), (3, "Resume Walk")] {
+            let resume = Action::Engine(Command::ResumeBreak(BreakId(id)));
+            assert!(
+                shown.entries.contains(&item(title, resume, true)),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
     fn a_countdown_step_keeps_the_shape_of_the_menu() {
-        let before = model(&view(next(30)), Language::English);
-        let after = model(&view(next(29)), Language::English);
-        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
+        let before = model(
+            &view(next(30)),
+            MenuBarOptions::default(),
+            Language::English,
+        );
+        let after = model(
+            &view(next(29)),
+            MenuBarOptions::default(),
+            Language::English,
+        );
+        let paused = model(
+            &view(Status::Paused { remaining: None }),
+            MenuBarOptions::default(),
+            Language::English,
+        );
 
         assert_eq!(after.title, "0:29");
         assert!(same_shape(&before.entries, &after.entries));

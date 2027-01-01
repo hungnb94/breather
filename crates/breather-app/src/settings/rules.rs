@@ -17,13 +17,14 @@ use crate::runtime::Runtime;
 use crate::system::apps;
 
 /// The kinds of condition that can be added, in the order of the pop-up.
-const KINDS: [Key; 6] = [
+const KINDS: [Key; 7] = [
     Key::AnAppIsInFront,
     Key::AnAppIsRunning,
     Key::AnAppIsFullScreen,
     Key::ScreenSaverIsOn,
     Key::DuringCalendarEvent,
     Key::AScriptSucceeds,
+    Key::FocusIsOn,
 ];
 const OUTCOMES: [Key; 3] = [Key::OutcomeSkip, Key::OutcomePostpone, Key::OutcomeRest];
 const DEFAULT_POSTPONE_MINUTES: u32 = 5;
@@ -45,6 +46,7 @@ fn new_condition(position: usize) -> Option<Condition> {
         5 => Condition::Script {
             path: String::new(),
         },
+        6 => Condition::Focus,
         _ => return None,
     })
 }
@@ -140,6 +142,7 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
         Condition::CalendarEvent { .. } => {
             calendar_filter::rows(form, config, Owner::Rule(id), &name, runtime);
         }
+        Condition::Focus => form.wrapping_note(Key::FocusRuleNote),
         Condition::FullScreen | Condition::ScreenSaver => {}
     }
     outcome_rows(form, config, rule, &name);

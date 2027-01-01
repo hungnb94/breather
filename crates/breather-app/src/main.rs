@@ -1,4 +1,5 @@
 mod actions;
+mod assistant;
 mod menu_bar;
 mod notice;
 mod overlay;
@@ -6,8 +7,9 @@ mod rule_text;
 mod runtime;
 mod settings;
 mod system;
+mod window;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -17,11 +19,15 @@ use breather_core::store::{ConfigStore, Loaded};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSApplicationLaunchIsDefaultLaunchKey, NSMenu, NSMenuItem,
+};
 use objc2_foundation::{
-    NSActivityOptions, NSArray, NSNotification, NSProcessInfo, NSString, NSURL,
+    NSActivityOptions, NSArray, NSDictionary, NSNotification, NSNumber, NSProcessInfo, NSString,
+    NSURL,
 };
 
+use crate::assistant::Purpose;
 use crate::notice::Notice;
 use crate::runtime::{Runtime, Stores};
 
@@ -29,6 +35,9 @@ struct DelegateIvars {
     runtime: Rc<Runtime>,
     /// Shown once the app has finished launching.
     notice: RefCell<Option<Notice>>,
+    /// A first run whose assistant was not shown yet, as a shortcut may have
+    /// started the app, which must not open a window.
+    setup_pending: Cell<bool>,
 }
 
 define_class!(
@@ -45,11 +54,14 @@ define_class!(
     // SAFETY: the signature matches the protocol's.
     unsafe impl NSApplicationDelegate for AppDelegate {
         #[unsafe(method(applicationDidFinishLaunching:))]
-        fn did_finish_launching(&self, _notification: &NSNotification) {
+        fn did_finish_launching(&self, notification: &NSNotification) {
             let ivars = self.ivars();
             ivars.runtime.restore_login_item();
             if let Some(notice) = ivars.notice.take() {
                 ivars.runtime.show_notice(&notice);
+            }
+            if opened_by_user(notification.userInfo().as_deref()) {
+                self.show_pending_setup();
             }
         }
 
@@ -64,7 +76,7 @@ define_class!(
 
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
-            self.ivars().runtime.show_settings();
+            self.open_again();
             false
         }
 
@@ -77,7 +89,7 @@ define_class!(
     impl AppDelegate {
         #[unsafe(method(showRequested:))]
         fn show_requested(&self, _notification: &NSNotification) {
-            self.ivars().runtime.show_settings();
+            self.open_again();
         }
     }
 );
@@ -88,6 +100,31 @@ impl AppDelegate {
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         unsafe { msg_send![super(this), init] }
     }
+
+    fn open_again(&self) {
+        if !self.show_pending_setup() {
+            self.ivars().runtime.show_settings();
+        }
+    }
+
+    /// Returns whether there was a setup to show.
+    fn show_pending_setup(&self) -> bool {
+        let pending = self.ivars().setup_pending.take();
+        if pending {
+            self.ivars().runtime.show_assistant(Purpose::FirstRun);
+        }
+        pending
+    }
+}
+
+/// Whether the app was opened by itself, not to open a URL or to run a
+/// shortcut. `info` comes with the notification that the launch is over.
+fn opened_by_user(info: Option<&NSDictionary>) -> bool {
+    // SAFETY: a constant string of AppKit.
+    let key = unsafe { NSApplicationLaunchIsDefaultLaunchKey };
+    info.and_then(|info| info.objectForKey(key))
+        .and_then(|value| value.downcast::<NSNumber>().ok())
+        .is_none_or(|is_default| is_default.as_bool())
 }
 
 /// The menu of the app while one of its windows is in front. It carries the
@@ -206,6 +243,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         DelegateIvars {
             runtime: Rc::clone(&runtime),
             notice: RefCell::new(notice),
+            setup_pending: Cell::new(loaded.first_run),
         },
     );
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -231,5 +269,25 @@ fn main() -> ExitCode {
             eprintln!("Breather cannot start: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::runtime::AnyObject;
+
+    #[test]
+    fn a_launch_that_is_not_the_default_one_is_not_the_users() {
+        // SAFETY: a constant string of AppKit.
+        let key = unsafe { NSApplicationLaunchIsDefaultLaunchKey };
+        for is_default in [true, false] {
+            let value = NSNumber::new_bool(is_default);
+            let info = NSDictionary::from_slices(&[key], &[&*value]);
+            // SAFETY: every key and value is an object.
+            let info = unsafe { info.cast_unchecked::<AnyObject, AnyObject>() };
+            assert_eq!(opened_by_user(Some(info)), is_default);
+        }
+        assert!(opened_by_user(None));
     }
 }

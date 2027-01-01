@@ -3,6 +3,7 @@ mod break_config;
 mod break_list;
 mod hotkey;
 mod rule;
+mod setup;
 
 use std::fmt;
 
@@ -17,8 +18,13 @@ pub use break_config::{
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
+pub use setup::Samples;
 
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
+
+/// The ids of the two breaks of a first run.
+const NORMAL: BreakId = BreakId(1);
+const MICRO: BreakId = BreakId(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -28,6 +34,14 @@ pub struct Config {
     /// The upper rule wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
+    /// A shortcut made for a removed break must not reach a newer one, so no
+    /// id up to this one is given out again. Zero in a file that never said.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub highest_id: u64,
+}
+
+fn is_zero(id: &u64) -> bool {
+    *id == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +54,45 @@ pub struct General {
     pub hotkeys: Hotkeys,
     #[serde(default, skip_serializing_if = "ActivityOptions::is_default")]
     pub activity: ActivityOptions,
+    #[serde(default, skip_serializing_if = "MenuBarOptions::is_default")]
+    pub menu_bar: MenuBarOptions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MenuBarOptions {
+    pub shown: bool,
+    /// Drawn all the same while there is no text, so that the item does not
+    /// vanish from the menu bar.
+    pub icon: bool,
+    pub value: MenuBarValue,
+    /// Leaves breaks under a minute out of the value.
+    pub long_breaks_only: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBarValue {
+    Nothing,
+    Time,
+    NameAndTime,
+}
+
+impl MenuBarOptions {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for MenuBarOptions {
+    fn default() -> Self {
+        Self {
+            shown: true,
+            icon: true,
+            value: MenuBarValue::Time,
+            long_breaks_only: false,
+        }
+    }
 }
 
 /// What is written down about the use of the Mac, on this Mac only.
@@ -112,6 +165,7 @@ impl Default for General {
             language: None,
             hotkeys: Hotkeys::default(),
             activity: ActivityOptions::default(),
+            menu_bar: MenuBarOptions::default(),
         }
     }
 }
@@ -120,12 +174,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
-            breaks: vec![
-                BreakConfig::normal(BreakId(1)),
-                BreakConfig::micro(BreakId(2)),
-            ],
+            breaks: vec![BreakConfig::normal(NORMAL), BreakConfig::micro(MICRO)],
             general: General::default(),
             rules: Vec::new(),
+            highest_id: 0,
         }
     }
 }

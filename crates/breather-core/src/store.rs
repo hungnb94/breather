@@ -46,6 +46,8 @@ impl std::error::Error for StoreError {
 pub struct Loaded {
     pub config: Config,
     pub notice: Option<LoadNotice>,
+    /// Neither a configuration nor a backup was there, not even a damaged one.
+    pub first_run: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +83,8 @@ mod tests {
     use super::*;
     use crate::config::{
         Action, ActionId, ActionKind, AppRef, AppliesTo, BreakId, CalendarFilter, Condition,
-        Hotkey, HotkeyAction, Modifiers, RuleOutcome, SoundSource, Timing,
+        Hotkey, HotkeyAction, MenuBarOptions, MenuBarValue, Modifiers, RuleOutcome, SoundSource,
+        Timing,
     };
 
     fn changed_config() -> Config {
@@ -97,6 +100,22 @@ mod tests {
         let store = ConfigStore::new(dir.path().join("Breather"));
 
         assert_eq!(store.load().unwrap().config, Config::default());
+    }
+
+    #[test]
+    fn only_a_folder_without_any_configuration_is_a_first_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        assert!(store.load().unwrap().first_run);
+
+        store.save(&changed_config()).unwrap();
+        assert!(!store.load().unwrap().first_run);
+
+        fs::remove_file(dir.path().join(PRIMARY)).unwrap();
+        assert!(!store.load().unwrap().first_run);
+
+        fs::write(dir.path().join(BACKUP), b"not json").unwrap();
+        assert!(!store.load().unwrap().first_run);
     }
 
     #[test]
@@ -297,6 +316,56 @@ mod tests {
         );
     }
 
+    const VERSION_4: &[u8] = include_bytes!("../tests/fixtures/config-v4.json");
+
+    #[test]
+    fn a_version_4_file_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_4).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_4).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v4.json")).unwrap(),
+            VERSION_4
+        );
+    }
+
+    #[test]
+    fn the_id_of_a_removed_break_stays_taken_after_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = Config::default();
+        config.remove_break(BreakId(2));
+        store.save(&config).unwrap();
+
+        let mut reloaded = store.load().unwrap().config;
+
+        assert_eq!(reloaded.add_break("New"), BreakId(3));
+    }
+
+    #[test]
+    fn the_menu_bar_options_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = changed_config();
+        config.general.menu_bar = MenuBarOptions {
+            shown: false,
+            icon: false,
+            value: MenuBarValue::NameAndTime,
+            long_breaks_only: true,
+        };
+
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().config, config);
+    }
+
     #[test]
     fn rules_survive_a_reload() {
         let dir = tempfile::tempdir().unwrap();
@@ -315,6 +384,7 @@ mod tests {
             Condition::AppRunning { app },
             Condition::FullScreen,
             Condition::ScreenSaver,
+            Condition::Focus,
             Condition::CalendarEvent { filter },
             Condition::Script {
                 path: "/tmp/check.sh".to_owned(),

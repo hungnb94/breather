@@ -318,9 +318,15 @@ impl<'a> Form<'a> {
     }
 
     /// A checkbox that adds or removes the controls below it.
-    pub fn switch(&mut self, label: &str, on: bool, apply: impl Fn(bool, &mut Config) + 'static) {
+    pub fn switch(
+        &mut self,
+        label: &str,
+        on: bool,
+        apply: impl Fn(bool, &mut Config) + 'static,
+    ) -> Retained<NSButton> {
         let checkbox = self.make_checkbox(label, on, apply, true);
         self.row("", &[&checkbox]);
+        checkbox
     }
 
     /// A checkbox for the caller to place in a row.
@@ -569,6 +575,7 @@ impl<'a> Form<'a> {
     pub fn wrapping_note(&mut self, key: Key) {
         let text = NSString::from_str(self.text_of(key));
         let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
+        note.setPreferredMaxLayoutWidth(FAILURE_WIDTH);
         fix_width(&note, FAILURE_WIDTH);
         self.row("", &[&note]);
     }
