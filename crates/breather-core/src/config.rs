@@ -5,6 +5,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
+
 pub use break_config::{
     Anchor, Appearance, Background, BreakConfig, BreakId, Controls, Limit, Minute, NaturalBreak,
     Rgb, Schedule, ScreenScope, Span,
@@ -23,6 +25,8 @@ pub struct Config {
 pub struct General {
     pub launch_at_login: bool,
     pub hide_dock_icon: bool,
+    /// `None` follows the system language.
+    pub language: Option<Language>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +64,7 @@ impl Default for General {
         Self {
             launch_at_login: false,
             hide_dock_icon: true,
+            language: None,
         }
     }
 }
