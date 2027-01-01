@@ -220,6 +220,11 @@ messages! {
     Rules: "Rules", "Quy tắc", "规则";
     RulesIntro: "When a break is due, the first rule from the top that holds decides.", "Khi đến giờ nghỉ, quy tắc đúng đầu tiên tính từ trên xuống sẽ quyết định.", "休息时间到时，由从上往下第一条成立的规则决定。";
     AddRule: "Add a rule…", "Thêm quy tắc…", "添加规则…";
+    AnAppIsInFront: "An app is in front", "Một app đang ở trước", "某个应用位于最前";
+    AnAppIsRunning: "An app is running", "Một app đang mở", "某个应用正在运行";
+    RuleApp: "App", "App", "应用";
+    ChooseRunningApp: "Choose a running app…", "Chọn app đang mở…", "选择运行中的应用…";
+    ChooseAppFile: "Choose from a file…", "Chọn từ tệp…", "从文件选取…";
     AScriptSucceeds: "A script succeeds", "Script chạy thành công", "脚本运行成功";
     RuleThen: "Then", "Thì", "则";
     OutcomeSkip: "Skip the break", "Bỏ qua lượt nghỉ", "跳过本次休息";

@@ -2,18 +2,23 @@
 
 use std::rc::Weak;
 
-use breather_core::config::{AppliesTo, BreakId, Condition, Config, Rule, RuleId, RuleOutcome};
+use breather_core::config::{
+    AppRef, AppliesTo, BreakId, Condition, Config, Rule, RuleId, RuleOutcome,
+};
 use breather_core::i18n::Key;
 use objc2_app_kit::{NSAccessibility, NSView};
 use objc2_foundation::NSString;
 
-use super::file_picker::pick_file;
+use super::file_picker::{pick_app, pick_file};
 use super::form::Form;
 use crate::rule_text;
 use crate::runtime::Runtime;
+use crate::system::apps;
 
 /// The kinds of condition that can be added, in the order of the pop-up.
-const KINDS: [Key; 3] = [
+const KINDS: [Key; 5] = [
+    Key::AnAppIsInFront,
+    Key::AnAppIsRunning,
     Key::AnAppIsFullScreen,
     Key::ScreenSaverIsOn,
     Key::AScriptSucceeds,
@@ -24,9 +29,15 @@ const DEFAULT_POSTPONE_MINUTES: u32 = 5;
 /// A condition of the kind at `position` in `KINDS`.
 fn new_condition(position: usize) -> Option<Condition> {
     Some(match position {
-        0 => Condition::FullScreen,
-        1 => Condition::ScreenSaver,
-        2 => Condition::Script {
+        0 => Condition::AppInFront {
+            app: AppRef::default(),
+        },
+        1 => Condition::AppRunning {
+            app: AppRef::default(),
+        },
+        2 => Condition::FullScreen,
+        3 => Condition::ScreenSaver,
+        4 => Condition::Script {
             path: String::new(),
         },
         _ => return None,
@@ -116,8 +127,12 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     enabled.setAccessibilityLabel(Some(&NSString::from_str(&format!("{name}: {title}"))));
     form.row("", &[&enabled]);
 
-    if let Condition::Script { .. } = rule.condition {
-        script_rows(form, config, id, &name, runtime);
+    match &rule.condition {
+        Condition::AppInFront { app } | Condition::AppRunning { app } => {
+            app_rows(form, id, app, &name, runtime);
+        }
+        Condition::Script { .. } => script_rows(form, config, id, &name, runtime),
+        Condition::FullScreen | Condition::ScreenSaver | Condition::CalendarEvent { .. } => {}
     }
     outcome_rows(form, config, rule, &name);
     break_rows(form, config, rule, &name);
@@ -145,6 +160,56 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     );
     let buttons: [&NSView; 3] = [&up, &down, &remove];
     form.row("", &buttons);
+}
+
+fn set_app(config: &mut Config, id: RuleId, chosen: AppRef) {
+    edit(config, id, |rule| {
+        if let Condition::AppInFront { app } | Condition::AppRunning { app } = &mut rule.condition {
+            *app = chosen;
+        }
+    });
+}
+
+/// A pop-up of the running apps and a button for one from a file.
+fn app_rows(
+    form: &mut Form<'_>,
+    id: RuleId,
+    current: &AppRef,
+    name: &str,
+    runtime: &Weak<Runtime>,
+) {
+    let label = form.text_of(Key::RuleApp);
+    let running = apps::choosable();
+    let selected = running
+        .iter()
+        .position(|app| app.bundle_id == current.bundle_id)
+        .map_or(0, |at| at + 1);
+    let mut titles = vec![form.text_of(Key::ChooseRunningApp)];
+    titles.extend(running.iter().map(|app| app.name.as_str()));
+    let listed = running.clone();
+    let popup = form.inline_popup(
+        &format!("{name}: {label}"),
+        &titles,
+        selected,
+        move |position, config| {
+            if let Some(app) = position.checked_sub(1).and_then(|at| listed.get(at)) {
+                set_app(config, id, app.clone());
+            }
+        },
+    );
+    form.row(label, &[&popup]);
+
+    let (mtm, runtime) = (form.mtm, runtime.clone());
+    let title = form.text_of(Key::ChooseAppFile);
+    let choose = form.button(title, &format!("{name}: {title}"), true, move |_| {
+        // As for a script file, the app goes into a fresh copy.
+        if let Some(app) = pick_app(mtm)
+            && let Some(runtime) = runtime.upgrade()
+        {
+            runtime.edit_config(|config| set_app(config, id, app));
+        }
+    });
+    form.row("", &[&choose]);
 }
 
 fn script_path(config: &Config, id: RuleId) -> Option<&String> {
