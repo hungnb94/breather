@@ -1,4 +1,5 @@
 mod app_time;
+mod asked;
 mod log;
 mod queue;
 mod saver;
@@ -10,6 +11,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use breather_core::ask::Ask;
 use breather_core::config::{
     Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
     HotkeyAction, RuleId,
@@ -31,6 +33,7 @@ use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::{Overlays, STAGE_LOADED};
 use crate::settings::Settings;
+use crate::shortcuts::Reply;
 use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
 use crate::system::conditions::Conditions;
@@ -60,10 +63,16 @@ fn announce_save_failure() {
     system::post_on_main(SAVE_FAILED);
 }
 
+/// What the engine handles one at a time.
+enum Job {
+    Event(Event),
+    Asked(Ask, Reply),
+}
+
 /// Feeds the engine with events and carries out the effects it returns.
 pub struct Runtime {
     engine: RefCell<Engine>,
-    queue: EventQueue<Event>,
+    queue: EventQueue<Job>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
     themes: Themes,
@@ -513,12 +522,19 @@ impl Runtime {
     /// An event raised while effects run waits in the queue, so the engine is
     /// never entered twice.
     pub fn dispatch(self: &Rc<Self>, event: Event) {
-        let ran = self.queue.run(event, |event| {
+        self.run(Job::Event(event));
+    }
+
+    fn run(self: &Rc<Self>, job: Job) {
+        let ran = self.queue.run(job, |job| {
             // A timer can fire before macOS reports that the clock was set.
             if let Some(shift) = self.clock_jump() {
                 self.handle(Event::ClockChanged { shift });
             }
-            self.handle(event);
+            match job {
+                Job::Event(event) => self.handle(event),
+                Job::Asked(ask, reply) => self.answer(ask, reply),
+            }
         });
         if ran {
             self.arm_timer();
@@ -527,6 +543,10 @@ impl Runtime {
 
     fn handle(&self, event: Event) {
         let effects = self.engine.borrow_mut().handle(&clock::now(), event);
+        self.carry_out(effects);
+    }
+
+    fn carry_out(&self, effects: Vec<Effect>) {
         for effect in effects {
             self.perform(effect);
         }

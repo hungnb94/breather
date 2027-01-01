@@ -28,6 +28,8 @@ pub struct Conditions {
     /// The events of the last read; `seen` holds none of them.
     events: Vec<CalendarEvent>,
     events_changed: bool,
+    /// A Focus with the filter of Breather is on, as macOS said last.
+    focus: bool,
     seen: Snapshot,
 }
 
@@ -42,6 +44,7 @@ impl Conditions {
             calendar: None,
             events: Vec::new(),
             events_changed: false,
+            focus: false,
             seen: Snapshot::default(),
         }
     }
@@ -75,6 +78,10 @@ impl Conditions {
         self.needs = needs;
     }
 
+    pub fn set_focus(&mut self, active: bool) {
+        self.focus = active;
+    }
+
     /// Reads the calendars anew, as after a sleep or a clock change.
     pub fn refresh_calendar(&mut self) {
         if let Some(calendar) = &mut self.calendar {
@@ -101,6 +108,7 @@ impl Conditions {
         let mut now = read(&self.needs);
         now.full_screen = self.needs.full_screen && full_screen::any(self.mtm);
         now.screen_saver = self.screen_saver.as_ref().is_some_and(ScreenSaver::running);
+        now.focus = self.focus;
         if let Some(events) = self.calendar.as_mut().and_then(Calendar::take)
             && events != self.events
         {

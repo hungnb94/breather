@@ -6,6 +6,7 @@ mod overlay;
 mod rule_text;
 mod runtime;
 mod settings;
+mod shortcuts;
 mod system;
 mod window;
 
@@ -82,6 +83,8 @@ define_class!(
 
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
+            // What is asked from now on would not be saved.
+            shortcuts::close();
             self.ivars().runtime.shut_down();
         }
     }
@@ -212,6 +215,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     system::show_dock_icon(false, mtm);
     let stores = Stores::in_dir(&dir);
     let Some(loaded) = load(&stores.config, mtm) else {
+        shortcuts::close();
         return Ok(());
     };
     let general = &loaded.config.general;
@@ -257,6 +261,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     runtime.watch_system(mtm);
     runtime.register_hotkeys(mtm);
     runtime.tick();
+    let asked = Rc::downgrade(&runtime);
+    shortcuts::open(move |request, reply| {
+        if let Some(runtime) = asked.upgrade() {
+            runtime.asked(request, reply);
+        }
+    });
     app.run();
     runtime.shut_down();
     Ok(())
