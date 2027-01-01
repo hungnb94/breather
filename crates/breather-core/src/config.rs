@@ -48,6 +48,45 @@ pub struct General {
     pub hotkeys: Hotkeys,
     #[serde(default, skip_serializing_if = "ActivityOptions::is_default")]
     pub activity: ActivityOptions,
+    #[serde(default, skip_serializing_if = "MenuBarOptions::is_default")]
+    pub menu_bar: MenuBarOptions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MenuBarOptions {
+    pub shown: bool,
+    /// Drawn all the same while there is no text, so that the item does not
+    /// vanish from the menu bar.
+    pub icon: bool,
+    pub value: MenuBarValue,
+    /// Leaves breaks under a minute out of the value.
+    pub long_breaks_only: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBarValue {
+    Nothing,
+    Time,
+    NameAndTime,
+}
+
+impl MenuBarOptions {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for MenuBarOptions {
+    fn default() -> Self {
+        Self {
+            shown: true,
+            icon: true,
+            value: MenuBarValue::Time,
+            long_breaks_only: false,
+        }
+    }
 }
 
 /// What is written down about the use of the Mac, on this Mac only.
@@ -120,6 +159,7 @@ impl Default for General {
             language: None,
             hotkeys: Hotkeys::default(),
             activity: ActivityOptions::default(),
+            menu_bar: MenuBarOptions::default(),
         }
     }
 }

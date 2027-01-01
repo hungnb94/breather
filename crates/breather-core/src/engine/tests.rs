@@ -698,6 +698,25 @@ fn the_menu_lists_the_paused_breaks_with_their_time_left() {
 }
 
 #[test]
+fn the_menu_follows_the_breaks_of_a_minute_or_longer() {
+    let mut harness = Harness::new(config_of(&[(60, 60), (15, 59)]));
+    let long = |name: &str, secs| Some((name.to_owned(), Duration::from_secs(secs)));
+
+    harness.tick();
+    assert_eq!(status(&harness), next("b", 15 * 60));
+    assert_eq!(harness.menu.clone().unwrap().next_long, long("a", 60 * 60));
+
+    command(&mut harness, Command::Start(BreakId(2)));
+    assert_eq!(harness.menu.clone().unwrap().next_long, long("a", 60 * 60));
+    command(&mut harness, Command::Start(BreakId(1)));
+    assert_eq!(harness.menu.clone().unwrap().next_long, long("a", 60));
+    harness.run(60);
+
+    command(&mut harness, Command::Pause(None));
+    assert_eq!(harness.menu.unwrap().next_long, None);
+}
+
+#[test]
 fn a_break_can_be_made_due_after_any_minutes() {
     let mut config = config_of(&[(10, 30), (20, 30)]);
     config.breaks[1].schedule = Schedule::Manual;

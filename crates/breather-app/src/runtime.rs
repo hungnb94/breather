@@ -322,7 +322,8 @@ impl Runtime {
 
     /// Shows the menu bar item; it fills on the next dispatch.
     pub fn show_menu_bar(self: &Rc<Self>, mtm: MainThreadMarker) {
-        let menu_bar = MenuBar::new(Rc::downgrade(self), self.language.get(), mtm);
+        let options = self.engine.borrow().config().general.menu_bar;
+        let menu_bar = MenuBar::new(Rc::downgrade(self), options, self.language.get(), mtm);
         self.menu_bar.replace(Some(menu_bar));
     }
 
@@ -420,6 +421,11 @@ impl Runtime {
         }
         if before.hotkeys != now.hotkeys {
             self.take_hotkeys();
+        }
+        if before.menu_bar != now.menu_bar
+            && let Some(menu_bar) = self.menu_bar.borrow().as_ref()
+        {
+            menu_bar.set_options(now.menu_bar);
         }
         if before.language != now.language {
             self.relocalize(now.language, mtm);

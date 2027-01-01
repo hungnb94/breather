@@ -7,6 +7,7 @@ pub mod engine;
 pub mod i18n;
 pub mod idle;
 pub mod limits;
+pub mod menu_title;
 pub mod schedule;
 pub mod store;
 pub mod theme;

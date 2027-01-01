@@ -81,7 +81,8 @@ mod tests {
     use super::*;
     use crate::config::{
         Action, ActionId, ActionKind, AppRef, AppliesTo, BreakId, CalendarFilter, Condition,
-        Hotkey, HotkeyAction, Modifiers, RuleOutcome, SoundSource, Timing,
+        Hotkey, HotkeyAction, MenuBarOptions, MenuBarValue, Modifiers, RuleOutcome, SoundSource,
+        Timing,
     };
 
     fn changed_config() -> Config {
@@ -328,6 +329,23 @@ mod tests {
         let mut reloaded = store.load().unwrap().config;
 
         assert_eq!(reloaded.add_break("New"), BreakId(3));
+    }
+
+    #[test]
+    fn the_menu_bar_options_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = changed_config();
+        config.general.menu_bar = MenuBarOptions {
+            shown: false,
+            icon: false,
+            value: MenuBarValue::NameAndTime,
+            long_breaks_only: true,
+        };
+
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().config, config);
     }
 
     #[test]
