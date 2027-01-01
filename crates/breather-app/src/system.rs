@@ -1,10 +1,12 @@
 pub mod apps;
 pub mod clock;
 pub mod conditions;
+pub mod full_screen;
 pub mod hotkeys;
 pub mod idle;
 pub mod login_item;
 pub mod presence;
+pub mod screen_saver;
 pub mod screens;
 pub mod timer;
 

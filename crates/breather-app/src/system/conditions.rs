@@ -5,13 +5,15 @@ use std::rc::Rc;
 use breather_core::conditions::{Needs, Snapshot};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification,
 };
 use objc2_foundation::NSNotificationName;
 
-use super::apps;
 use super::presence::Observer;
+use super::screen_saver::ScreenSaver;
+use super::{apps, full_screen};
 
 /// The sources that are open for the current rules.
 pub struct Conditions {
@@ -20,6 +22,7 @@ pub struct Conditions {
     changed: Rc<dyn Fn()>,
     needs: Needs,
     observers: Vec<Observer>,
+    screen_saver: Option<ScreenSaver>,
     seen: Snapshot,
 }
 
@@ -30,6 +33,7 @@ impl Conditions {
             changed: Rc::new(changed),
             needs: Needs::default(),
             observers: Vec::new(),
+            screen_saver: None,
             seen: Snapshot::default(),
         }
     }
@@ -47,13 +51,20 @@ impl Conditions {
                 Observer::on_main_queue(self.mtm, &center, name, move || changed())
             })
             .collect();
+        // One that is open stays, as it knows whether the saver runs.
+        self.screen_saver = needs.screen_saver.then(|| {
+            let open = self.screen_saver.take();
+            open.unwrap_or_else(|| ScreenSaver::watch(self.mtm, Rc::clone(&self.changed)))
+        });
         self.needs = needs;
     }
 
     /// The facts as they are now, if they differ from those returned before.
     /// Reading them anew also catches what no notification tells.
     pub fn changes(&mut self) -> Option<Snapshot> {
-        let now = read(&self.needs);
+        let mut now = read(&self.needs);
+        now.full_screen = self.needs.full_screen && full_screen::any(self.mtm);
+        now.screen_saver = self.screen_saver.as_ref().is_some_and(ScreenSaver::running);
         (now != self.seen).then(|| {
             self.seen.clone_from(&now);
             now
@@ -67,8 +78,11 @@ fn notifications(needs: &Needs) -> Vec<&'static NSNotificationName> {
     // SAFETY: the names are constants that AppKit initialises before any code
     // of the process runs.
     unsafe {
-        if needs.front_app {
+        if needs.front_app || needs.full_screen {
             names.push(NSWorkspaceDidActivateApplicationNotification);
+        }
+        if needs.full_screen {
+            names.push(NSWorkspaceActiveSpaceDidChangeNotification);
         }
         if !needs.apps.is_empty() {
             names.push(NSWorkspaceDidLaunchApplicationNotification);
@@ -107,7 +121,13 @@ mod tests {
             ..Needs::default()
         };
 
+        let full_screen = Needs {
+            full_screen: true,
+            ..front.clone()
+        };
+
         assert_eq!(notifications(&front).len(), 1);
+        assert_eq!(notifications(&full_screen).len(), 2);
         assert_eq!(notifications(&running).len(), 2);
         assert!(read(&running).running_apps.is_empty());
     }
