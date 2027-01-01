@@ -14,8 +14,8 @@ impl Engine {
         self.away_since.get_or_insert(now.timestamp());
     }
 
-    /// The whole absence is a rest. A fixed time that passed during it is
-    /// missed rather than fired late.
+    /// The whole absence is a rest. An hourly mark that passed during it is
+    /// missed, while a one-time break stays due for the user who is back.
     pub(super) fn wake(&mut self, now: &ZonedDateTime, slept: Duration, effects: &mut Vec<Effect>) {
         let now_at = now.timestamp();
         let absent = self
@@ -28,7 +28,9 @@ impl Engine {
         self.follow_rest(now, absent);
         self.rest = None;
         self.rest_floor = now_at;
-        self.look_up_fixed_times(now, |_, _, due| due <= now_at);
+        self.look_up_fixed_times(now, |_, schedule, due| {
+            due <= now_at && !matches!(schedule, Schedule::Once { .. })
+        });
     }
 
     /// Countdowns keep their length when the clock is set to another time.
@@ -58,8 +60,12 @@ impl Engine {
         self.rest_floor = moved(self.rest_floor);
         self.away_since = self.away_since.map(moved);
         let now_at = now.timestamp();
-        self.look_up_fixed_times(now, |slot, schedule, _| {
-            !slot.counts_down(schedule) && slot.looks_up(now_at)
+        let away = self.away_since.is_some();
+        self.look_up_fixed_times(now, |slot, schedule, due| {
+            // macOS can report the clock before it reports the wake.
+            let waits_for_return =
+                away && due <= now_at && matches!(schedule, Schedule::Once { .. });
+            !waits_for_return && !slot.counts_down(schedule) && slot.looks_up(now_at)
         });
     }
 

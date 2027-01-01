@@ -868,3 +868,38 @@ fn a_long_rest_replaces_a_break_postponed_on_screen() {
 
     assert_eq!(status(&harness), next("a", 55 * 60));
 }
+
+#[test]
+fn a_one_time_break_due_during_sleep_shows_on_return() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+
+    assert_eq!(sleep(&mut harness, 3600), []);
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+    assert!(!harness.engine.config().breaks[0].enabled);
+}
+
+#[test]
+fn a_clock_report_ahead_of_the_wake_keeps_a_one_time_break() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    harness.send(Event::Away);
+    harness.skip_ahead(3600);
+
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::from_secs(2),
+    });
+    harness.send(Event::Woke {
+        slept: Duration::from_secs(3600),
+    });
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_start_command_shows_nothing_while_the_screens_are_off() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.send(Event::Away);
+
+    assert_eq!(command(&mut harness, Command::StartNext), []);
+    assert_eq!(command(&mut harness, Command::Start(BreakId(1))), []);
+}

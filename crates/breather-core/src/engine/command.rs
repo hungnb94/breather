@@ -32,7 +32,8 @@ pub(super) struct Pause {
 
 impl Engine {
     /// A running break takes only its own buttons; the other commands come
-    /// from the menu, which the overlay covers.
+    /// from the menu, which the overlay covers. No break is started for a
+    /// screen that is off.
     pub(super) fn command(
         &mut self,
         command: Command,
@@ -45,6 +46,7 @@ impl Engine {
                 self.press(command, now, effects);
             }
             _ if running => {}
+            Command::StartNext | Command::Start(_) if self.away_since.is_some() => {}
             Command::StartNext => {
                 let first_enabled = || self.config.breaks.iter().position(|b| b.enabled);
                 if let Some(index) = self.next_index().or_else(first_enabled) {
