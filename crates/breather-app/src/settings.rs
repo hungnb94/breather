@@ -5,6 +5,7 @@ mod form;
 mod general;
 mod hours;
 mod natural_break;
+mod recorder;
 mod schedule;
 mod sidebar;
 
@@ -32,6 +33,7 @@ use crate::actions::ActionKey;
 use crate::notice::Notice;
 use crate::runtime::Runtime;
 use form::{Binding, Form, Page, Typing, set_checked, set_failure};
+use recorder::Recorder;
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
@@ -110,6 +112,12 @@ define_class!(
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             self.flush();
+            self.stop_recording();
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            self.stop_recording();
         }
     }
 
@@ -351,6 +359,20 @@ impl Controller {
         }
     }
 
+    /// Takes the keyboard from a shortcut being recorded, which gives the
+    /// global shortcuts back.
+    fn stop_recording(&self) {
+        let Some(window) = self.ivars().views.window.get() else {
+            return;
+        };
+        let recording = window
+            .firstResponder()
+            .is_some_and(|responder| responder.downcast_ref::<Recorder>().is_some());
+        if recording {
+            window.makeFirstResponder(None);
+        }
+    }
+
     /// Applies the number that still waits for the typing to stop.
     fn flush(&self) {
         if let Some(binding) = self.ivars().typing.take() {
@@ -500,6 +522,7 @@ impl Controller {
                 .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
             Selection::General => {
                 general::section(&mut form, &config);
+                recorder::section(&mut form, &self.ivars().runtime);
                 None
             }
         };

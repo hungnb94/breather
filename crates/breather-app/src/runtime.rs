@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use breather_core::config::{
-    Action as BreakAction, ActionKind, BreakConfig, Config, General, HotkeyAction,
+    Action as BreakAction, ActionKind, BreakConfig, Config, General, Hotkey, HotkeyAction,
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
@@ -62,6 +62,8 @@ pub struct Runtime {
     away_mark: Cell<Option<Mark>>,
     actions: Actions,
     hotkeys: OnceCell<GlobalHotkeys>,
+    /// The configured shortcuts that could not be taken.
+    refused_hotkeys: RefCell<Vec<HotkeyAction>>,
 }
 
 impl Runtime {
@@ -89,6 +91,7 @@ impl Runtime {
             away_mark: Cell::new(None),
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
+            refused_hotkeys: RefCell::default(),
         })
     }
 
@@ -156,9 +159,29 @@ impl Runtime {
             return;
         };
         let wanted = self.engine.borrow().config().general.hotkeys.clone();
-        for action in hotkeys.set(&wanted) {
-            eprintln!("the shortcut for {action:?} is taken by another app");
+        self.refused_hotkeys.replace(hotkeys.set(&wanted));
+    }
+
+    /// Lets the keys through while a shortcut is being recorded.
+    pub fn suspend_hotkeys(&self) {
+        if let Some(hotkeys) = self.hotkeys.get() {
+            hotkeys.clear();
         }
+    }
+
+    pub fn resume_hotkeys(&self) {
+        self.take_hotkeys();
+    }
+
+    /// Call while the shortcuts are suspended.
+    pub fn hotkey_is_free(&self, hotkey: &Hotkey) -> bool {
+        self.hotkeys
+            .get()
+            .is_none_or(|hotkeys| hotkeys.is_free(hotkey))
+    }
+
+    pub fn hotkey_refused(&self, action: HotkeyAction) -> bool {
+        self.refused_hotkeys.borrow().contains(&action)
     }
 
     fn press(self: &Rc<Self>, action: HotkeyAction) {

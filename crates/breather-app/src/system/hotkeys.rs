@@ -8,6 +8,8 @@ use std::ptr;
 
 use breather_core::config::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSString};
 
 #[repr(C)]
 struct EventTypeSpec {
@@ -72,6 +74,7 @@ unsafe extern "C" {
         actual_size: *mut usize,
         data: *mut c_void,
     ) -> OsStatus;
+    fn CopySymbolicHotKeys(array: *mut *mut NSArray<NSDictionary<NSString, NSObject>>) -> OsStatus;
 }
 
 type Pressed = Box<dyn Fn(HotkeyAction)>;
@@ -143,6 +146,20 @@ impl GlobalHotkeys {
             unsafe { UnregisterEventHotKey(held) };
         }
     }
+
+    /// Whether `hotkey` can be had: neither macOS nor an app holds it. Call
+    /// with the own shortcuts cleared.
+    pub fn is_free(&self, hotkey: &Hotkey) -> bool {
+        if system_holds(hotkey) {
+            return false;
+        }
+        let Some(held) = register(hotkey, HotkeyAction::ALL.len() as u32) else {
+            return false;
+        };
+        // SAFETY: `held` was just registered and is not kept.
+        unsafe { UnregisterEventHotKey(held) };
+        true
+    }
 }
 
 fn carbon_modifiers(modifiers: Modifiers) -> u32 {
@@ -177,6 +194,43 @@ fn register(hotkey: &Hotkey, id: u32) -> Option<EventHotKeyRef> {
         )
     };
     (status == NO_ERROR && !held.is_null()).then_some(held)
+}
+
+/// The shortcuts of macOS itself that are switched on, as key code and
+/// modifiers. Registering one of them would succeed and never fire.
+fn system_shortcuts() -> Vec<(u32, u32)> {
+    let mut copied = ptr::null_mut();
+    // SAFETY: `copied` is a place for the result.
+    let status = unsafe { CopySymbolicHotKeys(&raw mut copied) };
+    if status != NO_ERROR {
+        return Vec::new();
+    }
+    // SAFETY: on success the function hands over one reference to an array of
+    // dictionaries, which `Retained` releases. A `CFArray` is an `NSArray`.
+    let Some(all) = (unsafe { Retained::from_raw(copied) }) else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter_map(|entry| {
+            let number = |key: &str| {
+                let value = entry.objectForKey(&NSString::from_str(key))?;
+                Some(value.downcast::<NSNumber>().ok()?.unsignedIntValue())
+            };
+            (number("kHISymbolicHotKeyEnabled")? == 1).then_some(())?;
+            Some((
+                number("kHISymbolicHotKeyCode")?,
+                number("kHISymbolicHotKeyModifiers")?,
+            ))
+        })
+        .collect()
+}
+
+fn system_holds(hotkey: &Hotkey) -> bool {
+    let wanted = (
+        u32::from(hotkey.key_code),
+        carbon_modifiers(hotkey.modifiers),
+    );
+    system_shortcuts().contains(&wanted)
 }
 
 extern "C" fn handle(
@@ -233,5 +287,18 @@ mod tests {
             shift: true,
         };
         assert_eq!(carbon_modifiers(all), 0x1b00);
+    }
+
+    #[test]
+    fn the_shortcuts_of_macos_are_seen() {
+        let unused = Hotkey {
+            // No keyboard has this code.
+            key_code: 0x7f7f,
+            modifiers: Modifiers::default(),
+            key: String::new(),
+        };
+
+        assert!(!system_shortcuts().is_empty());
+        assert!(!system_holds(&unused));
     }
 }

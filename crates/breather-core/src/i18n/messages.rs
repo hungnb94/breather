@@ -198,4 +198,11 @@ messages! {
     SystemSound: "System sound", "Âm hệ thống", "系统声音";
     SoundFile: "Sound file", "Tệp âm thanh", "声音文件";
     ChooseFile: "Choose…", "Chọn tệp…", "选取…";
+    ShortcutsHeading: "Keyboard shortcuts", "Phím tắt", "键盘快捷键";
+    ShortcutStartNext: "Start next break", "Nghỉ lượt kế ngay", "开始下一个休息";
+    ShortcutPause: "Pause or resume", "Tạm dừng/tiếp tục", "暂停或继续";
+    RecordShortcut: "Record shortcut", "Đặt phím tắt", "设置快捷键";
+    TypeShortcut: "Type a shortcut…", "Nhấn tổ hợp phím…", "请按下组合键…";
+    ShortcutTaken: "{keys} is already in use", "{keys} đã được dùng", "{keys} 已被占用";
+    ShortcutHint: "Esc cancels, Delete clears.", "Esc để hủy, Delete để xóa.", "按 Esc 取消，按 Delete 清除。";
 }
