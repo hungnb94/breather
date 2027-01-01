@@ -52,6 +52,20 @@ fn switched(current: &Schedule, kind: usize, soon: civil::DateTime) -> Schedule 
     }
 }
 
+/// One hour after `at`, in whole minutes as the date picker shows it.
+fn an_hour_after(at: civil::DateTime) -> civil::DateTime {
+    let later = at.saturating_add(jiff::Span::new().hours(1));
+    civil::datetime(
+        later.year(),
+        later.month(),
+        later.day(),
+        later.hour(),
+        later.minute(),
+        0,
+        0,
+    )
+}
+
 /// A list such as `0, 30`, sorted and without repeats.
 fn parse_minutes(text: &str) -> Option<Vec<Minute>> {
     let mut minutes = text
@@ -91,16 +105,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
 
     let now = clock::now();
     let zone = now.time_zone().clone();
-    let soon = now.datetime().saturating_add(jiff::Span::new().hours(1));
-    let soon = civil::datetime(
-        soon.year(),
-        soon.month(),
-        soon.day(),
-        soon.hour(),
-        soon.minute(),
-        0,
-        0,
-    );
+    let soon = an_hour_after(now.datetime());
     let titles = KINDS.map(|key| form.text_of(key));
     form.popup(
         Key::Repeats,
@@ -255,6 +260,13 @@ mod tests {
         for (kind, _) in KINDS.iter().enumerate() {
             assert_eq!(kind_of(&switched(&every, kind, soon())), kind);
         }
+    }
+
+    #[test]
+    fn an_hour_ahead_crosses_midnight_and_drops_the_seconds() {
+        let late = civil::date(2027, 1, 4).at(23, 30, 59, 7);
+
+        assert_eq!(an_hour_after(late), civil::date(2027, 1, 5).at(0, 30, 0, 0));
     }
 
     #[test]
