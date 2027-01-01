@@ -1,10 +1,10 @@
+mod saver;
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use block2::RcBlock;
 use breather_core::config::Config;
@@ -23,70 +23,13 @@ use crate::system::clock::{self, Mark};
 use crate::system::idle;
 use crate::system::presence::{self, Signal};
 use crate::system::screens;
+use saver::Saver;
 
-const SAVE_DELAY: Duration = Duration::from_millis(300);
 // A smaller step is the wall clock being kept in sync.
 const CLOCK_JUMP: Duration = Duration::from_secs(2);
 const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 // A floor, so that a due time that cannot be resolved does not spin the CPU.
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
-
-/// Writes the configuration off the main thread. The first change opens a
-/// 300 ms window and the newest version at its end is written; dropping the
-/// saver writes what is pending at once.
-struct Saver {
-    sender: Option<Sender<Config>>,
-    writer: Option<JoinHandle<()>>,
-}
-
-impl Saver {
-    fn start(store: ConfigStore) -> Self {
-        let (sender, changes) = mpsc::channel::<Config>();
-        let writer = thread::spawn(move || {
-            while let Ok(mut latest) = changes.recv() {
-                let deadline = Instant::now() + SAVE_DELAY;
-                loop {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    match changes.recv_timeout(left) {
-                        Ok(newer) => latest = newer,
-                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
-                    }
-                    if left.is_zero() {
-                        break;
-                    }
-                }
-                if let Err(error) = store.save(&latest) {
-                    eprintln!("the configuration was not saved: {error}");
-                }
-            }
-        });
-        Self {
-            sender: Some(sender),
-            writer: Some(writer),
-        }
-    }
-
-    fn save(&self, config: Config) {
-        let sent = self
-            .sender
-            .as_ref()
-            .is_some_and(|sender| sender.send(config).is_ok());
-        if !sent {
-            eprintln!("the configuration was not saved: the writer has stopped");
-        }
-    }
-}
-
-impl Drop for Saver {
-    fn drop(&mut self) {
-        self.sender = None;
-        if let Some(writer) = self.writer.take()
-            && writer.join().is_err()
-        {
-            eprintln!("the configuration writer failed");
-        }
-    }
-}
 
 /// Feeds the engine with events and carries out the effects it returns.
 pub struct Runtime {
@@ -311,41 +254,6 @@ fn tolerance(wakeup: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use breather_core::config::BreakId;
-
-    fn named(name: &str) -> Config {
-        let mut config = Config::default();
-        config.rename_break(BreakId(1), name);
-        config
-    }
-
-    #[test]
-    fn dropping_the_saver_writes_the_newest_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let saver = Saver::start(ConfigStore::new(dir.path()));
-
-        saver.save(named("first"));
-        saver.save(named("second"));
-        drop(saver);
-
-        let loaded = ConfigStore::new(dir.path()).load().unwrap();
-        assert_eq!(loaded.config, named("second"));
-    }
-
-    #[test]
-    fn a_change_is_written_without_waiting_for_quit() {
-        let dir = tempfile::tempdir().unwrap();
-        let saver = Saver::start(ConfigStore::new(dir.path()));
-
-        saver.save(named("kept"));
-
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !dir.path().join("config.json.bak").exists() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
-        let loaded = ConfigStore::new(dir.path()).load().unwrap();
-        assert_eq!(loaded.config, named("kept"));
-    }
 
     #[test]
     fn only_countdown_steps_are_exact() {
