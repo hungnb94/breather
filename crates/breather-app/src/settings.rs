@@ -27,12 +27,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
-    NSControlTextEditingDelegate, NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo,
-    NSEventModifierFlags, NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView,
-    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSTextFieldDelegate,
-    NSUpArrowFunctionKey, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSAccessibility, NSBorderType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate,
+    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags,
+    NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView,
+    NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -41,6 +41,7 @@ use objc2_foundation::{
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
+use crate::window;
 use activity::ActivityViews;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_checked};
 use recorder::Recorder;
@@ -646,23 +647,7 @@ impl Controller {
     }
 
     fn build_window(&self) {
-        let mtm = self.mtm();
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable;
-        // SAFETY: a plain window with a valid style and backing store.
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, WINDOW),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        // SAFETY: the controller owns the window, so closing must not release it.
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setAutorecalculatesKeyViewLoop(true);
+        let window = window::closable(WINDOW, NSWindowStyleMask::Miniaturizable, self.mtm());
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.center();
         self.fill_window(&window);
@@ -900,8 +885,7 @@ impl Settings {
         if !window.isVisible() {
             controller.reload();
         }
-        NSApplication::sharedApplication(controller.mtm()).activate();
-        window.makeKeyAndOrderFront(None);
+        window::bring_to_front(window, controller.mtm());
     }
 
     /// Builds the page again after a theme came or went.

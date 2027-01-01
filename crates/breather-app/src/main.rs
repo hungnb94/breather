@@ -6,6 +6,7 @@ mod rule_text;
 mod runtime;
 mod settings;
 mod system;
+mod window;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
