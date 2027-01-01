@@ -61,7 +61,7 @@ pub enum Effect {
     Save(Config),
     RunAction(ActionRun),
     /// The sounds that repeat for this break have to stop, as it was moved
-    /// away before it showed.
+    /// away, or the user left, before it showed.
     SilenceLoops(BreakId),
 }
 

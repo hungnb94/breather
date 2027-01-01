@@ -82,9 +82,10 @@ impl Engine {
 
     /// Runs the warnings whose time has come, once for each time a break comes
     /// due. One whose break was moved away again is forgotten, so that it runs
-    /// anew, and its sound is silenced.
+    /// anew, and its sound is silenced. While away, all are forgotten.
     pub(super) fn warn(&mut self, now: Timestamp, effects: &mut Vec<Effect>) {
         if self.away_since.is_some() {
+            self.withdraw_warnings(|_| false, effects);
             return;
         }
         let paused = self.pause.is_some();
@@ -93,15 +94,7 @@ impl Engine {
             .filter(|warning| !paused && until(now, warning.due) <= warning.lead)
             .map(|warning| self.key(&warning))
             .collect();
-        let mut silenced = Vec::new();
-        self.warned.retain(|key| {
-            let keep = still_ahead.contains(key);
-            if !keep && !silenced.contains(&key.0) {
-                silenced.push(key.0);
-            }
-            keep
-        });
-        effects.extend(silenced.into_iter().map(Effect::SilenceLoops));
+        self.withdraw_warnings(|key| still_ahead.contains(key), effects);
         if paused {
             return;
         }
@@ -114,6 +107,23 @@ impl Engine {
             }
         }
         self.warned.extend(fired);
+    }
+
+    /// Forgets the warnings that `keep` refuses and silences their breaks.
+    fn withdraw_warnings(
+        &mut self,
+        keep: impl Fn(&(BreakId, ActionId)) -> bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let mut silenced = Vec::new();
+        self.warned.retain(|key| {
+            let kept = keep(key);
+            if !kept && !silenced.contains(&key.0) {
+                silenced.push(key.0);
+            }
+            kept
+        });
+        effects.extend(silenced.into_iter().map(Effect::SilenceLoops));
     }
 
     /// The break is on screen or over, so its next time is announced anew.
@@ -210,6 +220,15 @@ mod tests {
         );
         assert_eq!(run(&mut harness, 20), at(&[(20, "end")]));
         assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+    }
+
+    #[test]
+    fn a_warning_is_silenced_when_the_screens_switch_off() {
+        let mut harness = Harness::new(config());
+        run(&mut harness, 55);
+
+        assert_eq!(fired(&harness.send(Event::Away)), ["silence"]);
+        assert_eq!(fired(&harness.send(Event::Away)), [""; 0]);
     }
 
     #[test]
