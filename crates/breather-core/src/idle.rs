@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::NaturalBreak;
 
@@ -22,8 +22,9 @@ impl Rest {
         }
     }
 
-    pub fn since(&self) -> Timestamp {
-        self.since
+    /// Follows the wall clock when it is set to another time.
+    pub fn shift(&mut self, by: SignedDuration) {
+        self.since = self.since.checked_add(by).unwrap_or(self.since);
     }
 
     /// Moves the rest's end to `end` and returns the part not yet applied,

@@ -26,7 +26,7 @@ pub enum Command {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Pause {
-    since: Timestamp,
+    pub(super) since: Timestamp,
     pub(super) until: Option<Timestamp>,
 }
 

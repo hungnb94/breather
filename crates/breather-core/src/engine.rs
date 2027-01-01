@@ -1,3 +1,4 @@
+mod away;
 mod command;
 mod menu_view;
 #[cfg(test)]
@@ -5,7 +6,7 @@ mod tests;
 
 use std::time::Duration;
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Schedule, Span};
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit};
@@ -21,9 +22,22 @@ const FINE_GRAINED_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Tick { idle: Duration },
+    Tick {
+        idle: Duration,
+    },
     ConfigChanged(Config),
     Command(Command),
+    /// The Mac is going to sleep or switched its screens off.
+    Away,
+    /// `slept` is how long the Mac was not running.
+    Woke {
+        slept: Duration,
+    },
+    /// The wall clock moved by `shift` against elapsed time, or the time zone
+    /// changed.
+    ClockChanged {
+        shift: SignedDuration,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +100,7 @@ pub struct Engine {
     rest: Option<Rest>,
     /// A rest cannot reach back before this: a break or a pause ended here.
     rest_floor: Timestamp,
+    away_since: Option<Timestamp>,
     menu: Option<MenuView>,
     rng: Rng,
     unsaved: bool,
@@ -105,6 +120,7 @@ impl Engine {
             pause: None,
             rest: None,
             rest_floor: now.timestamp(),
+            away_since: None,
             menu: None,
             rng: Rng::new(seed),
             unsaved: false,
@@ -125,6 +141,9 @@ impl Engine {
             Event::Tick { idle } => self.tick(now, idle, &mut effects),
             Event::ConfigChanged(config) => self.reconfigure(config, now, &mut effects),
             Event::Command(command) => self.command(command, now, &mut effects),
+            Event::Away => self.go_away(now),
+            Event::Woke { slept } => self.wake(now, slept, &mut effects),
+            Event::ClockChanged { shift } => self.clock_changed(now, shift),
         }
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
@@ -140,6 +159,9 @@ impl Engine {
     /// How long the caller may sleep before the next `Tick`. `None` when only
     /// an event can change anything.
     pub fn next_wakeup(&self, now: &ZonedDateTime) -> Option<Duration> {
+        if self.away_since.is_some() {
+            return None;
+        }
         let now = now.timestamp();
         if let Some(running) = self.running {
             return Some(until(now, running.ends).min(COUNTDOWN_STEP));
@@ -164,8 +186,11 @@ impl Engine {
         }
         self.end_expired_pause(now);
         let shown_before = self.running.map(|running| running.id);
-        self.follow_rest(now, idle);
-        if self.pause.is_none() {
+        let absent = self
+            .away_since
+            .map_or(Duration::ZERO, |since| until(since, now.timestamp()));
+        self.follow_rest(now, idle.max(absent));
+        if self.pause.is_none() && self.away_since.is_none() {
             self.start_due(now, effects);
         }
         if shown_before.is_some()

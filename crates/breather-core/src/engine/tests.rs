@@ -1,7 +1,7 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::config::NaturalBreak;
+use crate::config::{Minute, NaturalBreak};
 
 pub(super) struct Harness {
     pub engine: Engine,
@@ -517,4 +517,102 @@ fn under_half_a_minute_without_input_is_not_a_rest() {
     stay_away(&mut harness, 25);
 
     assert_eq!(status(&harness), next("a", 575));
+}
+
+/// Sleeps for `secs`, as the shell reports it.
+fn sleep(harness: &mut Harness, secs: u64) -> Vec<Effect> {
+    let mut effects = harness.send(Event::Away);
+    harness.skip_ahead(secs);
+    effects.extend(harness.send(Event::Woke {
+        slept: Duration::from_secs(secs),
+    }));
+    effects
+}
+
+#[test]
+fn sleeping_counts_as_a_rest() {
+    let mut harness = Harness::new(config_of(&[(60, 600)]));
+    harness.run(3000);
+
+    sleep(&mut harness, 11 * 60);
+
+    assert_eq!(status(&harness), next("a", 3600));
+    assert_eq!(harness.run(10), log(&[]));
+}
+
+#[test]
+fn nothing_starts_while_the_screens_are_off() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::Ignore;
+    let mut harness = Harness::new(config);
+    harness.run(500);
+
+    harness.send(Event::Away);
+
+    assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+    assert_eq!(harness.run(200), log(&[]));
+    harness.send(Event::Woke {
+        slept: Duration::ZERO,
+    });
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_break_that_ran_out_during_sleep_is_over_on_wake() {
+    let mut harness = Harness::new(config_of(&[(1, 30)]));
+    harness.run(60);
+
+    let effects = sleep(&mut harness, 100);
+
+    assert_eq!(effects, [Effect::EndBreak(BreakId(1))]);
+}
+
+#[test]
+fn a_fixed_time_missed_during_sleep_does_not_fire_late() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Hourly {
+        minutes: vec![Minute::try_from(30).unwrap()],
+    };
+    let mut harness = Harness::new(config);
+
+    sleep(&mut harness, 45 * 60);
+
+    assert_eq!(status(&harness), next("a", 45 * 60));
+    assert_eq!(harness.run(10), log(&[]));
+}
+
+#[test]
+fn a_clock_change_keeps_countdowns_and_follows_fixed_times() {
+    let mut config = config_of(&[(10, 30), (10, 30)]);
+    config.breaks[1].schedule = Schedule::Once {
+        at: "2027-01-04T11:00:00".parse().unwrap(),
+    };
+    let mut harness = Harness::new(config);
+    harness.run(100);
+
+    harness.skip_ahead(3600);
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::from_secs(3600),
+    });
+
+    assert_eq!(status(&harness), next("a", 500));
+    assert_eq!(harness.run(500), log(&[(500, "show a")]));
+}
+
+#[test]
+fn a_new_time_zone_moves_a_one_time_break() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Once {
+        at: "2027-01-04T18:00:00".parse().unwrap(),
+    };
+    let mut harness = Harness::new(config);
+    let zone = jiff::tz::TimeZone::get("Asia/Ho_Chi_Minh").unwrap();
+    harness.now = harness.now.with_time_zone(zone);
+
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::ZERO,
+    });
+
+    // 09:00 UTC is 16:00 there.
+    assert_eq!(status(&harness), next("a", 2 * 3600));
 }
