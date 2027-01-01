@@ -61,11 +61,13 @@ impl Engine {
         self.away_since = self.away_since.map(moved);
         let now_at = now.timestamp();
         let away = self.away_since.is_some();
+        let before_the_change = now_at.checked_sub(shift).unwrap_or(now_at);
         self.look_up_fixed_times(now, |slot, schedule, due| {
-            // macOS can report the clock before it reports the wake.
-            let waits_for_return =
-                away && due <= now_at && matches!(schedule, Schedule::Once { .. });
-            !waits_for_return && !slot.counts_down(schedule) && slot.looks_up(now_at)
+            // A one-time break that already came due still has to show. macOS
+            // can report the clock before it reports the wake.
+            let still_to_show = matches!(schedule, Schedule::Once { .. })
+                && (due <= before_the_change || (away && due <= now_at));
+            !still_to_show && !slot.counts_down(schedule) && slot.looks_up(now_at)
         });
     }
 

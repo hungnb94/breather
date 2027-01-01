@@ -898,6 +898,18 @@ fn a_clock_report_ahead_of_the_wake_keeps_a_one_time_break() {
 }
 
 #[test]
+fn a_clock_report_right_after_the_wake_keeps_a_one_time_break() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    sleep(&mut harness, 3600);
+
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::from_secs(2),
+    });
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
 fn a_start_command_shows_nothing_while_the_screens_are_off() {
     let mut harness = Harness::new(config_of(&[(10, 30)]));
     harness.send(Event::Away);
