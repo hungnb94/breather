@@ -3,6 +3,7 @@ mod break_config;
 mod break_list;
 mod hotkey;
 mod rule;
+mod setup;
 
 use std::fmt;
 
@@ -17,8 +18,13 @@ pub use break_config::{
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
+pub use setup::Samples;
 
 pub const CONFIG_VERSION: u32 = 5;
+
+/// The ids of the two breaks of a first run.
+const NORMAL: BreakId = BreakId(1);
+const MICRO: BreakId = BreakId(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -168,10 +174,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
-            breaks: vec![
-                BreakConfig::normal(BreakId(1)),
-                BreakConfig::micro(BreakId(2)),
-            ],
+            breaks: vec![BreakConfig::normal(NORMAL), BreakConfig::micro(MICRO)],
             general: General::default(),
             rules: Vec::new(),
             highest_id: 0,

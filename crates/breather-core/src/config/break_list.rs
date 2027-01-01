@@ -90,7 +90,7 @@ impl Config {
         self.breaks.iter().position(|entry| entry.id == id)
     }
 
-    fn next_id(&mut self) -> BreakId {
+    pub(super) fn next_id(&mut self) -> BreakId {
         let present = self.breaks.iter().map(|entry| entry.id.0);
         let highest = present.fold(self.highest_id, u64::max);
         self.highest_id = highest.saturating_add(1);

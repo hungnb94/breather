@@ -46,6 +46,8 @@ impl std::error::Error for StoreError {
 pub struct Loaded {
     pub config: Config,
     pub notice: Option<LoadNotice>,
+    /// Neither a configuration nor a backup was there, not even a damaged one.
+    pub first_run: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -98,6 +100,22 @@ mod tests {
         let store = ConfigStore::new(dir.path().join("Breather"));
 
         assert_eq!(store.load().unwrap().config, Config::default());
+    }
+
+    #[test]
+    fn only_a_folder_without_any_configuration_is_a_first_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        assert!(store.load().unwrap().first_run);
+
+        store.save(&changed_config()).unwrap();
+        assert!(!store.load().unwrap().first_run);
+
+        fs::remove_file(dir.path().join(PRIMARY)).unwrap();
+        assert!(!store.load().unwrap().first_run);
+
+        fs::write(dir.path().join(BACKUP), b"not json").unwrap();
+        assert!(!store.load().unwrap().first_run);
     }
 
     #[test]

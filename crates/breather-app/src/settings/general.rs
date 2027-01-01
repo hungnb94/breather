@@ -1,7 +1,11 @@
+use std::rc::Weak;
+
 use breather_core::config::{Config, General, MenuBarOptions, MenuBarValue};
 use breather_core::i18n::{Key, Language};
 
 use super::form::Form;
+use crate::assistant::Purpose;
+use crate::runtime::Runtime;
 
 /// Each language is named in itself, so that it can be found from any other.
 const LANGUAGES: [(Language, &str); 3] = [
@@ -23,7 +27,7 @@ fn index_of(choice: Option<Language>) -> usize {
         .map_or(0, |named| named + 1)
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config) {
+pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     let general = &config.general;
     form.heading(Key::General);
     let label = form.text_of(Key::LaunchAtLogin);
@@ -36,6 +40,14 @@ pub fn section(form: &mut Form<'_>, config: &Config) {
         config.general.hide_dock_icon = on;
     });
     language_popup(form, general.language);
+    let runtime = runtime.clone();
+    let title = form.text_of(Key::OpenSetup);
+    let open = form.button(title, title, true, move |_| {
+        if let Some(runtime) = runtime.upgrade() {
+            runtime.show_assistant(Purpose::AddBreaks);
+        }
+    });
+    form.row("", &[&open]);
     menu_bar_section(form, general);
 }
 
@@ -105,7 +117,7 @@ fn value_title(value: MenuBarValue) -> Key {
     }
 }
 
-fn language_popup(form: &mut Form<'_>, choice: Option<Language>) {
+pub fn language_popup(form: &mut Form<'_>, choice: Option<Language>) {
     let mut titles = vec![form.text_of(Key::SystemLanguage)];
     titles.extend(LANGUAGES.map(|(_, name)| name));
     form.popup(
