@@ -30,6 +30,14 @@ impl Engine {
         effects.extend(timed.map(|action| self.run(index, action)));
     }
 
+    /// Call after the actions that ended the break's time on screen.
+    pub(super) fn silence_loops(&self, index: usize, effects: &mut Vec<Effect>) {
+        let entry = &self.config.breaks[index];
+        if entry.actions.iter().any(Action::loops) {
+            effects.push(Effect::SilenceLoops(entry.id));
+        }
+    }
+
     fn run(&self, index: usize, action: &Action) -> Effect {
         let entry = &self.config.breaks[index];
         Effect::RunAction(ActionRun {
@@ -135,7 +143,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ActionKind, Anchor, Config};
+    use crate::config::{ActionKind, Anchor, Config, SoundSource};
     use crate::engine::tests::{Harness, config_of, every};
     use crate::engine::{Command, Event};
 
@@ -291,6 +299,33 @@ mod tests {
         harness.skip_ahead(100);
 
         assert_eq!(command(&mut harness, Command::Resume), ["before"]);
+    }
+
+    #[test]
+    fn loops_are_silenced_after_the_actions_that_may_fade_them() {
+        for (pressed, expected) in [
+            (Command::EndEarly, "end"),
+            (Command::Skip, "skipped"),
+            (Command::Postpone, "postponed"),
+        ] {
+            let mut config = config();
+            config.breaks[0].controls.allow_end_early = true;
+            config.breaks[0].actions.push(Action {
+                id: ActionId(9),
+                timing: Timing::BeforeStart { secs: 1 },
+                kind: ActionKind::Sound {
+                    source: SoundSource::System {
+                        name: "Glass".to_owned(),
+                    },
+                    volume: 100,
+                    repeat: true,
+                },
+            });
+            let mut harness = Harness::new(config);
+            run(&mut harness, 60);
+
+            assert_eq!(command(&mut harness, pressed), [expected, "silence"]);
+        }
     }
 
     #[test]

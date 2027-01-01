@@ -145,6 +145,7 @@ impl Engine {
         let id = slot.id;
         effects.push(Effect::EndBreak(id));
         self.run_actions(index, Timing::Postponed, effects);
+        self.silence_loops(index, effects);
         self.count_again(id, now);
     }
 

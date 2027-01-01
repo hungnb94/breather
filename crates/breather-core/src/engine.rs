@@ -60,8 +60,8 @@ pub enum Effect {
     MenuChanged(MenuView),
     Save(Config),
     RunAction(ActionRun),
-    /// The sounds that repeat for this break have to stop, as it was moved
-    /// away, or the user left, before it showed.
+    /// The sounds that repeat for this break have to stop. It follows the
+    /// actions of that moment, so that one of them can fade the sounds out.
     SilenceLoops(BreakId),
 }
 
@@ -326,8 +326,10 @@ impl Engine {
             return;
         };
         if let Some(replaced) = self.running_index() {
-            effects.push(Effect::EndBreak(self.slots[replaced].id));
+            let id = self.slots[replaced].id;
+            effects.push(Effect::EndBreak(id));
             self.run_actions(replaced, Timing::End, effects);
+            self.silence_loops(replaced, effects);
             self.defer(replaced);
         }
         self.start(winner, now, effects);
@@ -378,6 +380,7 @@ impl Engine {
         self.rest_floor = now.timestamp();
         if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
             self.run_actions(index, how, effects);
+            self.silence_loops(index, effects);
             self.slots[index].next_occurrence();
         }
         self.count_again(ended.id, now);

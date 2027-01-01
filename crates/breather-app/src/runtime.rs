@@ -428,8 +428,7 @@ impl Runtime {
                     overlays.show(view);
                 }
             }
-            Effect::EndBreak(id) => {
-                self.actions.silence_loops(id);
+            Effect::EndBreak(_) => {
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
                     overlays.end();
                 }
