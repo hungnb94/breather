@@ -93,16 +93,19 @@ impl Default for Config {
 impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         for (index, entry) in self.breaks.iter().enumerate() {
-            if self.breaks[..index]
-                .iter()
-                .any(|other| other.id == entry.id)
-            {
+            if repeats_an_id(&self.breaks, index, |b| b.id) {
                 return Err(ConfigError::DuplicateId(entry.id));
             }
             entry.validate()?;
         }
         Ok(())
     }
+}
+
+/// Whether the item at `index` has the id of one above it.
+fn repeats_an_id<T, Id: PartialEq>(items: &[T], index: usize, id: impl Fn(&T) -> Id) -> bool {
+    let wanted = id(&items[index]);
+    items[..index].iter().any(|other| id(other) == wanted)
 }
 
 #[cfg(test)]
