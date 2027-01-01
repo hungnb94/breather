@@ -54,6 +54,10 @@ impl Absence {
         }
     }
 
+    fn is_away(self) -> bool {
+        self.screens_off || self.locked
+    }
+
     fn follow(&mut self, change: Change) -> Option<Signal> {
         match change {
             Change::ScreensOff => self.screens_off = true,
@@ -63,9 +67,7 @@ impl Absence {
         }
         match change {
             Change::ScreensOff | Change::Locked => Some(Signal::Away),
-            Change::ScreensOn | Change::Unlocked => {
-                (!self.screens_off && !self.locked).then_some(Signal::Woke)
-            }
+            Change::ScreensOn | Change::Unlocked => (!self.is_away()).then_some(Signal::Woke),
         }
     }
 }
