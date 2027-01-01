@@ -393,6 +393,9 @@ impl Runtime {
             assistant
         });
         assistant.show();
+        if self.config().setup_pending {
+            self.edit_config(|config| config.setup_pending = false);
+        }
     }
 
     pub fn finish_setup(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
