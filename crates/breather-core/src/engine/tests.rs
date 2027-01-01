@@ -708,6 +708,8 @@ fn the_menu_follows_the_breaks_of_a_minute_or_longer() {
 
     command(&mut harness, Command::Start(BreakId(2)));
     assert_eq!(harness.menu.clone().unwrap().next_long, long("a", 60 * 60));
+    harness.run(59);
+
     command(&mut harness, Command::Start(BreakId(1)));
     assert_eq!(harness.menu.clone().unwrap().next_long, long("a", 60));
     harness.run(60);
