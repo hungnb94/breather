@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::BreakConfig;
+
 /// Unique among the actions of one break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ActionId(pub u64);
@@ -94,6 +96,38 @@ impl Action {
     }
 }
 
+impl BreakConfig {
+    /// Appends an action that runs at the start and returns its id.
+    pub fn add_action(&mut self, kind: ActionKind) -> ActionId {
+        let highest = self.actions.iter().map(|action| action.id.0).max();
+        let id = ActionId(highest.map_or(1, |id| id.saturating_add(1)));
+        self.actions.push(Action {
+            id,
+            timing: Timing::Start,
+            kind,
+        });
+        id
+    }
+
+    pub fn remove_action(&mut self, id: ActionId) {
+        self.actions.retain(|action| action.id != id);
+    }
+
+    /// Moves an action so that it ends up at `index`, clamped to the last
+    /// position.
+    pub fn move_action(&mut self, id: ActionId, index: usize) {
+        let Some(from) = self.actions.iter().position(|action| action.id == id) else {
+            return;
+        };
+        let moved = self.actions.remove(from);
+        self.actions.insert(index.min(self.actions.len()), moved);
+    }
+
+    pub fn action_mut(&mut self, id: ActionId) -> Option<&mut Action> {
+        self.actions.iter_mut().find(|action| action.id == id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +158,23 @@ mod tests {
         for timing in [Timing::End, Timing::Postponed, Timing::Skipped] {
             assert!(!action(timing, sound(true)).loops(), "{timing:?}");
         }
+    }
+
+    #[test]
+    fn actions_are_added_moved_and_removed() {
+        let mut entry = BreakConfig::normal(crate::config::BreakId(1));
+        let first = entry.add_action(ActionKind::Flash);
+        let second = entry.add_action(ActionKind::RestoreVolume);
+        let ids = |entry: &BreakConfig| entry.actions.iter().map(|a| a.id).collect::<Vec<_>>();
+
+        entry.move_action(second, 0);
+        assert_eq!(ids(&entry), [second, first]);
+        entry.move_action(second, 9);
+        assert_eq!(ids(&entry), [first, second]);
+        entry.remove_action(first);
+        assert_eq!(ids(&entry), [second]);
+        assert_eq!(entry.add_action(ActionKind::Flash), ActionId(3));
+        assert!(entry.action_mut(first).is_none());
     }
 
     #[test]

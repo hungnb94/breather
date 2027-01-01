@@ -167,4 +167,23 @@ messages! {
     NotStarted: "It could not be started: {error}", "Không khởi chạy được: {error}", "无法启动：{error}";
     ProcessFailed: "It ended with an error ({status})", "Kết thúc với lỗi ({status})", "运行出错（{status}）";
     TimedOut: "Stopped after 60 seconds", "Đã dừng sau 60 giây", "60 秒后已停止";
+    ActionsHeading: "Actions", "Hành động", "动作";
+    AddAction: "Add an action…", "Thêm hành động…", "添加动作…";
+    ActionSound: "Play a sound", "Phát âm thanh", "播放声音";
+    ActionStopSound: "Stop or fade sounds", "Dừng hoặc giảm dần âm thanh", "停止或淡出声音";
+    ActionSetVolume: "Set the volume", "Đặt âm lượng", "设置音量";
+    ActionRestoreVolume: "Restore the volume", "Khôi phục âm lượng", "恢复音量";
+    ActionSpeak: "Speak a sentence", "Đọc một câu", "朗读一句话";
+    ActionNotify: "Show a notification", "Hiện thông báo", "显示通知";
+    ActionFlash: "Flash the screen", "Nháy màn hình", "屏幕闪烁";
+    ActionScript: "Run a script", "Chạy script", "运行脚本";
+    ActionShortcut: "Run a shortcut", "Chạy phím tắt Shortcuts", "运行快捷指令";
+    ActionWhen: "When", "Thời điểm", "时机";
+    TimingBefore: "Before the start", "Trước khi bắt đầu", "开始之前";
+    TimingStart: "At the start", "Lúc bắt đầu", "开始时";
+    TimingEnd: "At the end", "Lúc kết thúc", "结束时";
+    TimingPostponed: "When postponed", "Khi hoãn", "推迟时";
+    TimingSkipped: "When skipped", "Khi bỏ qua", "跳过时";
+    TryAction: "Try", "Chạy thử", "试运行";
+    DefaultSpeech: "Time for {break}", "Đến giờ {break}", "{break}时间到了";
 }

@@ -1,3 +1,4 @@
+mod actions;
 mod appearance;
 mod controls;
 mod form;
@@ -27,9 +28,10 @@ use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 
+use crate::actions::ActionKey;
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, Form, Typing, set_checked};
+use form::{Binding, Form, Page, Typing, set_checked, set_failure};
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
@@ -65,6 +67,9 @@ struct Views {
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
+    failures: RefCell<Vec<(ActionKey, Retained<NSTextField>)>>,
+    /// Whose page is shown.
+    shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
     previous_page: RefCell<Option<Retained<NSView>>>,
     /// The same for the whole content, replaced when the language changes.
@@ -488,22 +493,32 @@ impl Controller {
             self.language(),
             self.mtm(),
         );
-        let enabled = match self.ivars().selection.get() {
+        let selection = self.ivars().selection.get();
+        let enabled = match selection {
             Selection::Break(id) => config
                 .break_by_id(id)
-                .map(|entry| break_page(&mut form, &config, entry)),
+                .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
             Selection::General => {
                 general::section(&mut form, &config);
                 None
             }
         };
-        let (page, bindings) = form.finish();
+        let Page {
+            view,
+            bindings,
+            failures,
+        } = form.finish();
         self.ivars().bindings.replace(bindings);
-        self.ivars().views.enabled.replace(enabled);
-        self.install_page(&page);
+        let views = &self.ivars().views;
+        views.enabled.replace(enabled);
+        views.failures.replace(failures);
+        let same = views.shown.replace(Some(selection)) == Some(selection);
+        self.install_page(&view, same);
     }
 
-    fn install_page(&self, page: &NSStackView) {
+    /// With `keep_position` the new page is scrolled like the old one, as it
+    /// shows the same thing.
+    fn install_page(&self, page: &NSStackView, keep_position: bool) {
         let views = &self.ivars().views;
         let Some(scroll) = views.detail.borrow().clone() else {
             return;
@@ -518,6 +533,7 @@ impl Controller {
         document.addSubview(page);
         document.setTranslatesAutoresizingMaskIntoConstraints(false);
         page.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let position = scroll.contentView().bounds().origin;
         views.previous_page.replace(scroll.documentView());
         scroll.setDocumentView(Some(&document));
         let clip = scroll.contentView();
@@ -541,6 +557,10 @@ impl Controller {
         ];
         for pin in pins {
             pin.setActive(true);
+        }
+        if keep_position {
+            scroll.layoutSubtreeIfNeeded();
+            document.scrollPoint(position);
         }
     }
 
@@ -591,6 +611,7 @@ impl Controller {
         let views = &self.ivars().views;
         views.detail.replace(Some(detail));
         views.previous_content.replace(window.contentView());
+        views.shown.set(None);
         window.setContentView(Some(&content));
     }
 
@@ -708,7 +729,12 @@ fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
-fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> EnabledCheckbox {
+fn break_page(
+    form: &mut Form<'_>,
+    config: &Config,
+    entry: &BreakConfig,
+    runtime: &Weak<Runtime>,
+) -> EnabledCheckbox {
     let id = entry.id;
     let name = form.text_of(Key::Name);
     let field = form.field(
@@ -733,6 +759,7 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Enab
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);
+    actions::section(form, config, entry, runtime);
     enabled
 }
 
@@ -789,6 +816,20 @@ impl Settings {
         }
         NSApplication::sharedApplication(controller.mtm()).activate();
         window.makeKeyAndOrderFront(None);
+    }
+
+    /// Brings the failure lines of the actions up to date.
+    pub fn show_failures(&self) {
+        let ivars = self.controller.ivars();
+        let Some(runtime) = ivars.runtime.upgrade() else {
+            return;
+        };
+        for (action, line) in ivars.views.failures.borrow().iter() {
+            let message = runtime
+                .action_failure(*action)
+                .map(|failure| failure.message(ivars.language.get()));
+            set_failure(line, message);
+        }
     }
 
     /// Applies what is still being typed. Call before the app quits.

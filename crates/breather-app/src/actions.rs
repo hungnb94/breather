@@ -107,17 +107,30 @@ impl Actions {
         }
     }
 
+    pub fn failure(&self, action: ActionKey) -> Option<Failure> {
+        self.failures.borrow().get(&action).cloned()
+    }
+
+    pub fn ask_to_notify(&self) {
+        self.notifications.ask_permission();
+    }
+
     pub fn silence_loops(&self, id: BreakId) {
         self.sounds.stop_loops(|(owner, _)| owner != id);
     }
 
-    /// Silences the loops of actions that `config` no longer has.
+    /// Silences the loops of actions that `config` no longer has, and forgets
+    /// the failures of removed ones.
     pub fn follow(&self, config: &Config) {
-        self.sounds.stop_loops(|(id, action)| {
-            config
-                .break_by_id(id)
-                .is_some_and(|entry| entry.actions.iter().any(|a| a.id == action && a.loops()))
-        });
+        let find = |(id, action): ActionKey| {
+            let entry = config.break_by_id(id)?;
+            entry.actions.iter().find(|a| a.id == action)
+        };
+        self.sounds
+            .stop_loops(|key| find(key).is_some_and(|action| action.loops()));
+        self.failures
+            .borrow_mut()
+            .retain(|&key, _| find(key).is_some());
     }
 
     pub fn stop_sounds(&self, mtm: MainThreadMarker) {

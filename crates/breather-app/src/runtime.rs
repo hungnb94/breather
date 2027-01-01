@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use breather_core::config::{Config, General};
-use breather_core::engine::{Effect, Engine, Event};
+use breather_core::config::{Action as BreakAction, ActionKind, BreakConfig, Config, General};
+use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
 use jiff::SignedDuration;
@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
 
-use crate::actions::{Actions, FAILED_LATER};
+use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
@@ -114,6 +114,7 @@ impl Runtime {
             move || {
                 if let Some(runtime) = runtime.upgrade() {
                     runtime.actions.collect_reports();
+                    runtime.show_failures();
                 }
             },
         );
@@ -352,12 +353,47 @@ impl Runtime {
                     overlays.end();
                 }
             }
-            Effect::RunAction(run) => {
-                if let Some(mtm) = MainThreadMarker::new() {
-                    self.actions.run(&run, mtm);
-                }
-            }
+            Effect::RunAction(run) => self.run_break_action(&run),
             Effect::SilenceLoops(id) => self.actions.silence_loops(id),
+        }
+    }
+
+    fn run_break_action(&self, run: &ActionRun) {
+        if let Some(mtm) = MainThreadMarker::new() {
+            self.actions.run(run, mtm);
+        }
+        self.show_failures();
+    }
+
+    /// Runs an action of `entry` now, as the Settings window asks. A sound
+    /// plays once, as no break is there to end a loop.
+    pub fn try_action(&self, entry: &BreakConfig, action: &BreakAction) {
+        let mut action = action.clone();
+        if let ActionKind::Sound { repeat, .. } = &mut action.kind {
+            *repeat = false;
+        }
+        if matches!(action.kind, ActionKind::Notify { .. }) {
+            self.actions.ask_to_notify();
+        }
+        self.run_break_action(&ActionRun {
+            id: entry.id,
+            break_name: entry.name.clone(),
+            action,
+        });
+    }
+
+    pub fn ask_to_notify(&self) {
+        self.actions.ask_to_notify();
+    }
+
+    pub fn action_failure(&self, action: ActionKey) -> Option<Failure> {
+        self.actions.failure(action)
+    }
+
+    fn show_failures(&self) {
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.show_failures();
         }
     }
 

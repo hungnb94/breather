@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
-    UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 
 use super::Failure;
@@ -61,6 +62,19 @@ impl Notifications {
         });
         center.setDelegate(Some(ProtocolObject::from_ref(&**presenter)));
         Ok(center)
+    }
+
+    /// Asks the user to allow notifications, which macOS does only once. A
+    /// refusal shows when one is sent.
+    pub fn ask_permission(&self) {
+        let Ok(center) = self.center() else {
+            return;
+        };
+        let answered = RcBlock::new(|_: Bool, _: *mut NSError| {});
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert,
+            &answered,
+        );
     }
 
     /// Hands the notification to macOS. A refusal is reported later.

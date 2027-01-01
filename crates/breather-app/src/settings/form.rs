@@ -17,9 +17,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
 
+use crate::actions::ActionKey;
 use crate::system::timer::{self, Repeat};
 
 const LABEL_WIDTH: f64 = 150.0;
+const FAILURE_WIDTH: f64 = 380.0;
 /// A number takes effect once nothing was typed for this long. With the delay
 /// of the writer it is on disk within a second of the last key.
 const TYPING_PAUSE: Duration = Duration::from_millis(500);
@@ -152,6 +154,15 @@ impl Binding {
     }
 }
 
+/// A built page and the parts of it that change later.
+pub struct Page {
+    pub view: Retained<NSStackView>,
+    /// Indexed by the tag of their controls.
+    pub bindings: Vec<Rc<Binding>>,
+    /// Where the last failure of each action shows.
+    pub failures: Vec<(ActionKey, Retained<NSTextField>)>,
+}
+
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
 /// reads.
 pub struct Form<'a> {
@@ -162,6 +173,7 @@ pub struct Form<'a> {
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
     bindings: Vec<Binding>,
+    failures: Vec<(ActionKey, Retained<NSTextField>)>,
 }
 
 impl<'a> Form<'a> {
@@ -179,12 +191,16 @@ impl<'a> Form<'a> {
             delegate,
             page,
             bindings: Vec::new(),
+            failures: Vec::new(),
         }
     }
 
-    /// The page and the bindings, indexed by the tag of their controls.
-    pub fn finish(self) -> (Retained<NSStackView>, Vec<Rc<Binding>>) {
-        (self.page, self.bindings.into_iter().map(Rc::new).collect())
+    pub fn finish(self) -> Page {
+        Page {
+            view: self.page,
+            bindings: self.bindings.into_iter().map(Rc::new).collect(),
+            failures: self.failures,
+        }
     }
 
     pub fn text_of(&self, key: Key) -> &'static str {
@@ -196,6 +212,45 @@ impl<'a> Form<'a> {
             NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
         heading.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
         self.page.addArrangedSubview(&heading);
+    }
+
+    /// The name of a group of rows, as long as it needs to be.
+    pub fn subheading(&mut self, text: &str) {
+        let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
+        self.page.addArrangedSubview(&title);
+    }
+
+    /// A line for the failure of `action`, hidden while there is none.
+    pub fn failure(&mut self, action: ActionKey, message: Option<String>) {
+        let line = NSTextField::wrappingLabelWithString(&NSString::new(), self.mtm);
+        line.setTextColor(Some(&NSColor::systemRedColor()));
+        fix_width(&line, FAILURE_WIDTH);
+        set_failure(&line, message);
+        self.row("", &[&line]);
+        self.failures.push((action, line));
+    }
+
+    /// A push button, which applies `apply` and rebuilds the page.
+    pub fn button(
+        &mut self,
+        title: &str,
+        label: &str,
+        enabled: bool,
+        apply: impl Fn(&mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        // SAFETY: the target and the action are set by `bind`.
+        let button = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(title),
+                None,
+                None,
+                self.mtm,
+            )
+        };
+        button.setEnabled(enabled);
+        let pressed = move |_: &NSControl, config: &mut Config| apply(config);
+        self.bind(&button, label, Box::new(pressed), None, true);
+        button
     }
 
     /// `label` on the left of `views`.
@@ -362,6 +417,18 @@ impl<'a> Form<'a> {
         apply: impl Fn(usize, &mut Config) + 'static,
     ) {
         let label = self.text_of(label);
+        let popup = self.inline_popup(label, titles, selected, apply);
+        self.row(label, &[&popup]);
+    }
+
+    /// A pop-up menu for the caller to place in a row.
+    pub fn inline_popup(
+        &mut self,
+        label: &str,
+        titles: &[&str],
+        selected: usize,
+        apply: impl Fn(usize, &mut Config) + 'static,
+    ) -> Retained<NSPopUpButton> {
         let popup = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(self.mtm),
             NSRect::ZERO,
@@ -380,7 +447,7 @@ impl<'a> Form<'a> {
             }
         };
         self.bind(&popup, label, Box::new(read), None, true);
-        self.row(label, &[&popup]);
+        popup
     }
 
     /// A date or time picker, which works in seconds since 1970.
@@ -554,6 +621,11 @@ pub fn fix_width(view: &NSView, width: f64) {
     view.widthAnchor()
         .constraintEqualToConstant(width)
         .setActive(true);
+}
+
+pub fn set_failure(line: &NSTextField, message: Option<String>) {
+    line.setHidden(message.is_none());
+    line.setStringValue(&NSString::from_str(&message.unwrap_or_default()));
 }
 
 pub fn set_checked(checkbox: &NSButton, on: bool) {
