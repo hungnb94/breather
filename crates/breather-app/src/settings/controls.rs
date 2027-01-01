@@ -1,0 +1,194 @@
+use breather_core::config::{BreakConfig, BreakId, Config, Controls, Limit};
+use breather_core::i18n::Key;
+use objc2_app_kit::{NSTextField, NSView};
+use objc2_foundation::NSString;
+
+use super::form::Form;
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Postpone,
+    Skip,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Period {
+    Break,
+    Hour,
+    Day,
+}
+
+impl Action {
+    fn limit(self, controls: &Controls) -> Limit {
+        match self {
+            Self::Postpone => controls.postpone_limit,
+            Self::Skip => controls.skip_limit,
+        }
+    }
+
+    fn limit_mut(self, controls: &mut Controls) -> &mut Limit {
+        match self {
+            Self::Postpone => &mut controls.postpone_limit,
+            Self::Skip => &mut controls.skip_limit,
+        }
+    }
+}
+
+impl Period {
+    fn of(self, limit: Limit) -> Option<u32> {
+        match self {
+            Self::Break => limit.per_break,
+            Self::Hour => limit.per_hour,
+            Self::Day => limit.per_day,
+        }
+    }
+
+    fn set(self, limit: &mut Limit, most: Option<u32>) {
+        match self {
+            Self::Break => limit.per_break = most,
+            Self::Hour => limit.per_hour = most,
+            Self::Day => limit.per_day = most,
+        }
+    }
+}
+
+/// An empty text is no limit. `None` when the text is not a count.
+fn parse_limit(text: &str) -> Option<Option<u32>> {
+    let text = text.trim();
+    if text.is_empty() {
+        Some(None)
+    } else {
+        text.parse().ok().map(Some)
+    }
+}
+
+fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Controls)) {
+    if let Some(entry) = config.break_mut(id) {
+        change(&mut entry.controls);
+    }
+}
+
+pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    let id = entry.id;
+    let shown = entry.controls;
+    form.heading(Key::ControlsHeading);
+
+    let label = form.text_of(Key::ShowPostpone);
+    form.checkbox(label, shown.show_postpone, move |on, config| {
+        edit(config, id, |controls| controls.show_postpone = on);
+    });
+    let label = form.text_of(Key::ShowSkip);
+    form.checkbox(label, shown.show_skip, move |on, config| {
+        edit(config, id, |controls| controls.show_skip = on);
+    });
+    let label = form.text_of(Key::AllowEndEarly);
+    form.checkbox(label, shown.allow_end_early, move |on, config| {
+        edit(config, id, |controls| controls.allow_end_early = on);
+    });
+
+    number_field(
+        form,
+        config,
+        id,
+        Key::PostponeFor,
+        |controls| controls.postpone_minutes,
+        |controls, value| controls.postpone_minutes = value,
+    );
+    number_field(
+        form,
+        config,
+        id,
+        Key::LockFor,
+        |controls| controls.lock_seconds,
+        |controls, value| controls.lock_seconds = value,
+    );
+
+    limit_row(form, config, id, Key::PostponeLimit, Action::Postpone);
+    limit_row(form, config, id, Key::SkipLimit, Action::Skip);
+    form.note(Key::LimitHint);
+}
+
+fn number_field(
+    form: &mut Form<'_>,
+    config: &Config,
+    id: BreakId,
+    label: Key,
+    get: fn(&Controls) -> u32,
+    set: fn(&mut Controls, u32),
+) {
+    let label = form.text_of(label);
+    let field = form.field(
+        label,
+        60.0,
+        move |config| Some(get(&config.break_by_id(id)?.controls).to_string()),
+        config,
+        move |text, config| {
+            if let Ok(value) = text.trim().parse() {
+                edit(config, id, |controls| set(controls, value));
+            }
+        },
+    );
+    form.row(label, &[&field]);
+}
+
+/// One field for each period, each followed by the period's name.
+fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, action: Action) {
+    let label = form.text_of(label);
+    let periods = [
+        (Period::Break, Key::PerBreak),
+        (Period::Hour, Key::PerHour),
+        (Period::Day, Key::PerDay),
+    ];
+    let mut views = Vec::with_capacity(2 * periods.len());
+    for (period, unit) in periods {
+        let unit = form.text_of(unit);
+        let field = form.field(
+            &format!("{label} {unit}"),
+            44.0,
+            move |config| {
+                let limit = action.limit(&config.break_by_id(id)?.controls);
+                Some(period.of(limit).map_or_else(String::new, |n| n.to_string()))
+            },
+            config,
+            move |text, config| {
+                if let Some(most) = parse_limit(text) {
+                    edit(config, id, |controls| {
+                        period.set(action.limit_mut(controls), most);
+                    });
+                }
+            },
+        );
+        views.push(field);
+        views.push(NSTextField::labelWithString(
+            &NSString::from_str(unit),
+            form.mtm,
+        ));
+    }
+    let views: Vec<&NSView> = views.iter().map(|view| -> &NSView { view }).collect();
+    form.row(label, &views);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_limit_is_no_limit_and_zero_is_a_limit() {
+        assert_eq!(parse_limit(""), Some(None));
+        assert_eq!(parse_limit(" 0 "), Some(Some(0)));
+        assert_eq!(parse_limit("3"), Some(Some(3)));
+        assert_eq!(parse_limit("-1"), None);
+        assert_eq!(parse_limit("x"), None);
+    }
+
+    #[test]
+    fn each_field_changes_its_own_limit() {
+        let mut controls = BreakConfig::normal(BreakId(1)).controls;
+
+        Period::Hour.set(Action::Skip.limit_mut(&mut controls), Some(2));
+
+        assert_eq!(Period::Hour.of(Action::Skip.limit(&controls)), Some(2));
+        assert_eq!(Period::Day.of(Action::Skip.limit(&controls)), None);
+        assert_eq!(Action::Postpone.limit(&controls), Limit::default());
+    }
+}

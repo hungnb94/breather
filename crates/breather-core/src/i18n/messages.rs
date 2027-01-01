@@ -127,4 +127,16 @@ messages! {
     Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
     FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";
     FadeOut: "Fade out (seconds)", "Mờ dần (giây)", "淡出（秒）";
+    ControlsHeading: "Buttons and limits", "Nút và giới hạn", "按钮与限制";
+    ShowPostpone: "Show Postpone", "Hiện nút Hoãn", "显示“推迟”按钮";
+    ShowSkip: "Show Skip", "Hiện nút Bỏ qua", "显示“跳过”按钮";
+    AllowEndEarly: "Allow ending the break early", "Cho phép kết thúc sớm", "允许提前结束休息";
+    PostponeFor: "Postpone by (min)", "Hoãn thêm (phút)", "推迟时长（分钟）";
+    LockFor: "Lock buttons for (s)", "Khóa nút đầu giờ (giây)", "按钮锁定（秒）";
+    PostponeLimit: "Postpones allowed", "Số lần được hoãn", "可推迟次数";
+    SkipLimit: "Skips allowed", "Số lần được bỏ qua", "可跳过次数";
+    PerBreak: "per break", "mỗi lượt", "每次休息";
+    PerHour: "per hour", "mỗi giờ", "每小时";
+    PerDay: "per day", "mỗi ngày", "每天";
+    LimitHint: "Leave a field empty for no limit.", "Để trống nếu không giới hạn.", "留空表示不限制。";
 }

@@ -1,4 +1,5 @@
 mod appearance;
+mod controls;
 mod form;
 mod hours;
 mod schedule;
@@ -29,7 +30,7 @@ use crate::runtime::Runtime;
 use form::{Binding, Form, set_checked};
 use sidebar::{Row, Selection};
 
-const WINDOW: NSSize = NSSize::new(760.0, 600.0);
+const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
 /// Carries the id of a dragged break.
@@ -627,6 +628,7 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Reta
     schedule::section(form, config, entry);
     hours::section(form, entry);
     appearance::section(form, config, entry);
+    controls::section(form, config, entry);
     enabled
 }
 
