@@ -157,9 +157,8 @@ impl Engine {
             self.log_ended(&ended, Outcome::Postponed, now, effects);
         }
         let delay = self.postpone_delay(index);
+        self.record_postpone(index, now);
         let slot = &mut self.slots[index];
-        slot.postpones.record(now);
-        self.usage_changed = true;
         let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
         slot.postponed = Some(Postponed::Length);
@@ -172,6 +171,11 @@ impl Engine {
 
     fn postpone_delay(&self, index: usize) -> SignedDuration {
         Span::from_minutes(self.config.breaks[index].controls.postpone_minutes).duration()
+    }
+
+    fn record_postpone(&mut self, index: usize, now: &ZonedDateTime) {
+        self.slots[index].postpones.record(now);
+        self.usage_changed = true;
     }
 
     /// The break that waits to start, or else the one due first.
@@ -206,10 +210,9 @@ impl Engine {
         }
         let delay = self.postpone_delay(index);
         let from = self.counted_up_to(now);
+        self.record_postpone(index, now);
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
-        slot.postpones.record(now);
-        self.usage_changed = true;
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
