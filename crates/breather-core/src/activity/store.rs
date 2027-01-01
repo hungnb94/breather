@@ -1,22 +1,38 @@
 //! The log on disk: `activity/<year-month>.jsonl`, one record a line, in the
-//! month the record started in.
+//! month the record started in, and the time in apps by month in
+//! `activity/apps-<year-month>.json`.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use jiff::ToSpan;
 use jiff::civil::{Date, date};
+use jiff::{Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
 
 use super::Record;
+use super::app_time::Spent;
+use crate::config::AppRef;
 use crate::store::StoreError;
-use crate::store::atomic::write_atomically;
+use crate::store::atomic::{unused_path, write_atomically};
 
 const FOLDER: &str = "activity";
 const EXTENSION: &str = "jsonl";
 /// How many days of the log are kept.
 const KEPT_DAYS: i32 = 365;
+
+const APPS_PREFIX: &str = "apps-";
+const APPS_EXTENSION: &str = "json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AppTotal {
+    name: String,
+    secs: u32,
+}
+
+/// The totals of one month, by day and bundle id.
+type Month = BTreeMap<Date, BTreeMap<String, AppTotal>>;
 
 #[derive(Debug, Clone)]
 pub struct ActivityStore {
@@ -77,7 +93,82 @@ impl ActivityStore {
                 }
             }
         }
+        for (month, path) in self.app_months()? {
+            if month < boundary {
+                fs::remove_file(&path).map_err(failed(&path))?;
+            } else if month == boundary {
+                let mut totals = self.read_apps(&path)?;
+                let before = totals.len();
+                totals.retain(|&day, _| day >= oldest_kept);
+                if totals.len() < before {
+                    write_apps(&path, &totals)?;
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Adds `spent` to the totals and takes what is written out of the list.
+    pub fn add_app_time(&self, spent: &mut Vec<Spent>) -> Result<(), StoreError> {
+        while let Some(first) = spent.first() {
+            let month = month_of(first.day);
+            fs::create_dir_all(&self.dir).map_err(failed(&self.dir))?;
+            let path = self.apps_path_of(month);
+            let mut totals = self.read_apps(&path)?;
+            for one in spent.iter().filter(|one| month_of(one.day) == month) {
+                let day = totals.entry(one.day).or_default();
+                let total = day.entry(one.app.bundle_id.clone()).or_insert(AppTotal {
+                    name: String::new(),
+                    secs: 0,
+                });
+                total.name.clone_from(&one.app.name);
+                total.secs = total.secs.saturating_add(one.secs);
+            }
+            write_apps(&path, &totals)?;
+            spent.retain(|one| month_of(one.day) != month);
+        }
+        Ok(())
+    }
+
+    /// The time in each app on each day.
+    pub fn load_app_time(&self) -> Result<Vec<Spent>, StoreError> {
+        let mut spent = Vec::new();
+        for path in self.app_months()?.into_values() {
+            for (day, apps) in self.read_apps(&path)? {
+                spent.extend(apps.into_iter().map(|(bundle_id, total)| Spent {
+                    day,
+                    app: AppRef {
+                        bundle_id,
+                        name: total.name,
+                    },
+                    secs: total.secs,
+                }));
+            }
+        }
+        Ok(spent)
+    }
+
+    /// The totals in the file at `path`. A damaged file is renamed, and
+    /// counting starts over.
+    fn read_apps(&self, path: &Path) -> Result<Month, StoreError> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
+                return Ok(Month::new());
+            }
+            Err(error) => return Err(failed(path)(error)),
+        };
+        if let Ok(month) = serde_json::from_slice(&bytes) {
+            return Ok(month);
+        }
+        let name = path.file_stem().and_then(|stem| stem.to_str());
+        let stem = format!(
+            "{}.corrupt-{}",
+            name.unwrap_or_default(),
+            Timestamp::now().as_second()
+        );
+        fs::rename(path, unused_path(&self.dir, &stem)).map_err(failed(path))?;
+        Ok(Month::new())
     }
 
     /// Removes the whole log.
@@ -88,13 +179,32 @@ impl ActivityStore {
         }
     }
 
+    fn apps_path_of(&self, month: Date) -> PathBuf {
+        let (year, month) = (month.year(), month.month());
+        let name = format!("{APPS_PREFIX}{year:04}-{month:02}.{APPS_EXTENSION}");
+        self.dir.join(name)
+    }
+
     fn path_of(&self, month: Date) -> PathBuf {
         let name = format!("{:04}-{:02}.{EXTENSION}", month.year(), month.month());
         self.dir.join(name)
     }
 
-    /// The month files there are, oldest first.
+    /// The record files there are, oldest first.
     fn months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
+        self.files(|name| month_named(name, EXTENSION))
+    }
+
+    /// The app time files there are, oldest first.
+    fn app_months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
+        self.files(|name| month_named(name.strip_prefix(APPS_PREFIX)?, APPS_EXTENSION))
+    }
+
+    /// The files whose names say a month.
+    fn files(
+        &self,
+        month_of_name: impl Fn(&str) -> Option<Date>,
+    ) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
@@ -108,7 +218,7 @@ impl ActivityStore {
             let month = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .and_then(month_named);
+                .and_then(&month_of_name);
             if let Some(month) = month {
                 months.insert(month, path);
             }
@@ -132,9 +242,14 @@ fn digits(text: &str, length: usize) -> Option<&str> {
     (text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())).then_some(text)
 }
 
-/// The month of a file named `2027-01.jsonl`.
-fn month_named(name: &str) -> Option<Date> {
-    let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
+fn write_apps(path: &Path, month: &Month) -> Result<(), StoreError> {
+    let bytes = serde_json::to_vec(month).map_err(StoreError::Encode)?;
+    write_atomically(path, &bytes)
+}
+
+/// The month of a file named `2027-01` with `extension`.
+fn month_named(name: &str, extension: &str) -> Option<Date> {
+    let stem = name.strip_suffix(extension)?.strip_suffix('.')?;
     let (year, month) = stem.split_once('-')?;
     let year = digits(year, 4)?.parse().ok()?;
     let month = digits(month, 2)?.parse().ok()?;
@@ -288,6 +403,56 @@ mod tests {
 
         assert_eq!(names(&store), ["today", "oldest kept"]);
         assert_eq!(files(dir.path()), ["2026-01.jsonl", "2027-01.jsonl"]);
+    }
+
+    fn spent(day: &str, secs: u32) -> Spent {
+        Spent {
+            day: day.parse().unwrap(),
+            app: AppRef {
+                bundle_id: "com.example.a".to_owned(),
+                name: "A".to_owned(),
+            },
+            secs,
+        }
+    }
+
+    #[test]
+    fn app_time_adds_up_and_old_days_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActivityStore::new(dir.path());
+        let mut first = vec![spent("2026-01-01", 5), spent("2027-01-02", 10)];
+
+        store.add_app_time(&mut first).unwrap();
+        store
+            .add_app_time(&mut vec![spent("2027-01-02", 7), spent("2026-01-02", 3)])
+            .unwrap();
+        assert!(first.is_empty());
+        store.prune(date(2027, 1, 2)).unwrap();
+
+        assert_eq!(
+            store.load_app_time().unwrap(),
+            [spent("2026-01-02", 3), spent("2027-01-02", 17)]
+        );
+        assert_eq!(names(&store), Vec::<String>::new());
+        store.clear().unwrap();
+        assert_eq!(store.load_app_time().unwrap(), []);
+    }
+
+    #[test]
+    fn a_damaged_app_time_file_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActivityStore::new(dir.path());
+        fs::create_dir(dir.path().join(FOLDER)).unwrap();
+        fs::write(dir.path().join(FOLDER).join("apps-2027-01.json"), b"{").unwrap();
+
+        store
+            .add_app_time(&mut vec![spent("2027-01-02", 7)])
+            .unwrap();
+
+        assert_eq!(store.load_app_time().unwrap(), [spent("2027-01-02", 7)]);
+        let files = files(dir.path());
+        assert_eq!(files.len(), 2);
+        assert!(files[0].starts_with("apps-2027-01.corrupt-"), "{files:?}");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! What happened to the breaks, as far as it is logged.
 
+pub mod app_time;
 pub mod stats;
 pub mod store;
 

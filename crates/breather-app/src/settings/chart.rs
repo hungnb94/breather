@@ -1,21 +1,23 @@
 //! The counts of the last 7 or 30 days as bars.
 
 use std::cell::{OnceCell, RefCell};
+use std::time::Duration;
 
 use breather_core::activity::Record;
-use breather_core::activity::stats::{DayStats, Stats};
-use breather_core::i18n::{Key, Language};
+use breather_core::activity::app_time::Spent;
+use breather_core::activity::stats::{DayStats, Stats, top_apps};
+use breather_core::i18n::{Key, Language, clock as length};
 use jiff::civil::Date;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSBox, NSBoxType, NSColor, NSControl, NSFont,
-    NSPopUpButton, NSStackView, NSTextField, NSTitlePosition, NSView,
+    NSLineBreakMode, NSPopUpButton, NSStackView, NSTextField, NSTitlePosition, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-use super::form::column;
+use super::form::{column, fix_width};
 use crate::system::clock;
 
 /// The lengths of time to choose from, in days.
@@ -23,6 +25,10 @@ const SPANS: [(u16, Key); 2] = [(7, Key::LastSevenDays), (30, Key::LastThirtyDay
 const CHART_WIDTH: f64 = 580.0;
 const BAR_HEIGHT: f64 = 120.0;
 const GAP: f64 = 2.0;
+/// How many apps are listed.
+const TOP_APPS: usize = 5;
+const APP_NAME_WIDTH: f64 = 160.0;
+const APP_BAR_WIDTH: f64 = 300.0;
 
 /// One of the bars stacked for a day.
 struct Part {
@@ -78,7 +84,7 @@ fn height(count: u32, most: u32) -> f64 {
 pub struct Ivars {
     language: Language,
     /// One for each of `SPANS`.
-    stats: RefCell<Vec<Stats>>,
+    stats: RefCell<Vec<(Stats, Vec<(String, u64)>)>>,
     span: OnceCell<Retained<NSPopUpButton>>,
     /// Holds what is built from the chosen stats.
     body: OnceCell<Retained<NSStackView>>,
@@ -123,9 +129,12 @@ impl Chart {
         self.ivars().view.get_or_init(|| column(self.mtm()))
     }
 
-    pub fn show(&self, records: &[Record]) {
+    pub fn show(&self, records: &[Record], apps: &[Spent]) {
         let today: Date = clock::now().date();
-        let stats = SPANS.map(|(days, _)| Stats::new(records, today, days));
+        let stats = SPANS.map(|(days, _)| {
+            let top = top_apps(apps, today, days, TOP_APPS);
+            (Stats::new(records, today, days), top)
+        });
         self.ivars().stats.replace(stats.into());
         self.draw();
     }
@@ -162,7 +171,7 @@ impl Chart {
         };
         let stats = ivars.stats.borrow();
         let chosen = usize::try_from(popup.indexOfSelectedItem()).unwrap_or(0);
-        let Some(stats) = stats.get(chosen) else {
+        let Some((stats, apps)) = stats.get(chosen) else {
             return;
         };
         for old in body.arrangedSubviews() {
@@ -178,6 +187,13 @@ impl Chart {
             let small = text(&format!("{} – {}", first.day, last.day));
             small.setFont(Some(&NSFont::systemFontOfSize(11.0)));
             body.addArrangedSubview(&small);
+        }
+        if !apps.is_empty() {
+            body.addArrangedSubview(&text(language.text(Key::TopApps)));
+            let longest = apps.first().map_or(1, |(_, secs)| *secs);
+            for (name, secs) in apps {
+                body.addArrangedSubview(&app_row(name, *secs, longest, mtm));
+            }
         }
     }
 }
@@ -255,6 +271,30 @@ fn day_column(
     view.setAccessibilityLabel(Some(&label));
     view.setToolTip(Some(&label));
     view
+}
+
+/// The name of an app, a bar and its time. VoiceOver reads the two texts.
+fn app_row(name: &str, secs: u64, longest: u64, mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let text = |value: &str| NSTextField::labelWithString(&NSString::from_str(value), mtm);
+    let label = text(name);
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    fix_width(&label, APP_NAME_WIDTH);
+    let bar = NSBox::new(mtm);
+    bar.setBoxType(NSBoxType::Custom);
+    bar.setTitlePosition(NSTitlePosition::NoTitle);
+    bar.setBorderWidth(0.0);
+    bar.setFillColor(&NSColor::systemBlueColor());
+    bar.setAccessibilityElement(false);
+    let share = secs as f64 / longest.max(1) as f64;
+    fix_width(&bar, (APP_BAR_WIDTH * share).max(2.0));
+    bar.heightAnchor()
+        .constraintEqualToConstant(10.0)
+        .setActive(true);
+    let row = NSStackView::new(mtm);
+    row.addArrangedSubview(&label);
+    row.addArrangedSubview(&bar);
+    row.addArrangedSubview(&text(&length(Duration::from_secs(secs))));
+    row
 }
 
 #[cfg(test)]

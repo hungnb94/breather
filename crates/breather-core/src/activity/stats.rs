@@ -3,6 +3,9 @@
 use jiff::civil::Date;
 use jiff::{ToSpan, Unit};
 
+use std::collections::BTreeMap;
+
+use super::app_time::Spent;
 use super::{Outcome, Record};
 
 /// What the user did with the breaks of one day.
@@ -71,6 +74,27 @@ impl Stats {
     }
 }
 
+/// The `most` apps used longest in the `length` days up to `today`, by name,
+/// with their seconds.
+pub fn top_apps(spent: &[Spent], today: Date, length: u16, most: usize) -> Vec<(String, u64)> {
+    let first = today.saturating_sub((i32::from(length) - 1).days());
+    let mut totals: BTreeMap<&str, (&str, u64)> = BTreeMap::new();
+    for one in spent
+        .iter()
+        .filter(|one| (first..=today).contains(&one.day))
+    {
+        let total = totals.entry(&one.app.bundle_id).or_default();
+        *total = (&one.app.name, total.1 + u64::from(one.secs));
+    }
+    let mut apps: Vec<_> = totals
+        .into_values()
+        .map(|(name, secs)| (name.to_owned(), secs))
+        .collect();
+    apps.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    apps.truncate(most);
+    apps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +144,29 @@ mod tests {
         );
         assert_eq!(week.days[0].day, "2027-01-01".parse().unwrap());
         assert_eq!(week.completion_rate(), Some(33));
+    }
+
+    #[test]
+    fn the_apps_used_longest_come_first() {
+        let spent = |day: &str, name: &str, secs| Spent {
+            day: day.parse().unwrap(),
+            app: crate::config::AppRef {
+                bundle_id: name.to_lowercase(),
+                name: name.to_owned(),
+            },
+            secs,
+        };
+        let spent = [
+            spent("2027-01-01", "A", 10),
+            spent("2027-01-07", "A", 5),
+            spent("2027-01-07", "B", 20),
+            spent("2027-01-07", "C", 1),
+            spent("2026-12-31", "C", 99),
+        ];
+
+        let top = top_apps(&spent, "2027-01-07".parse().unwrap(), 7, 2);
+
+        assert_eq!(top, [("B".to_owned(), 20), ("A".to_owned(), 15)]);
     }
 
     #[test]

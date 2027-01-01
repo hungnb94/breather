@@ -48,6 +48,8 @@ pub struct General {
 pub struct ActivityOptions {
     /// Whether breaks are logged.
     pub log: bool,
+    /// Whether the time in each app is counted.
+    pub apps: bool,
 }
 
 impl ActivityOptions {
@@ -58,7 +60,10 @@ impl ActivityOptions {
 
 impl Default for ActivityOptions {
     fn default() -> Self {
-        Self { log: true }
+        Self {
+            log: true,
+            apps: false,
+        }
     }
 }
 

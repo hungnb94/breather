@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use breather_core::activity::{Record, write_csv};
+use breather_core::activity::app_time::Meter;
+use breather_core::activity::write_csv;
 use breather_core::config::{
     Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
     HotkeyAction, RuleId,
@@ -17,8 +18,8 @@ use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::library::Library;
 use breather_core::url::{self, Request};
-use jiff::SignedDuration;
 use jiff::civil::Date;
+use jiff::{SignedDuration, ZonedDateTime};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
@@ -33,12 +34,13 @@ use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
 use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
+use crate::system::presence::Observer;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
-use crate::system::{self, idle, login_item, screens};
+use crate::system::{self, front_app, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
-pub use saver::Stores;
+pub use saver::{Logged, Stores};
 use themes::{THEME_COPIED, THEME_REMOVED, Themes};
 
 // A smaller step is the wall clock being kept in sync.
@@ -50,8 +52,18 @@ const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 const SAVE_FAILED: &str = "io.github.hungnb94.breather.saveFailed";
 const LOG_READ: &str = "io.github.hungnb94.breather.logRead";
 
-/// The records, or why they cannot be read.
-pub type ReadLog = Result<Vec<Record>, String>;
+/// What is logged, or why it cannot be read.
+pub type ReadLog = Result<Logged, String>;
+
+/// The count of the time in apps, while it is switched on.
+struct AppTimer {
+    meter: Meter,
+    _front: Observer,
+}
+
+/// How long a timer waits at most while app time is counted and nothing else
+/// is due.
+const LONGEST_UNCOUNTED: Duration = Duration::from_secs(15);
 
 enum FromLog {
     Read(ReadLog),
@@ -86,6 +98,7 @@ pub struct Runtime {
     away_mark: Cell<Option<Mark>>,
     /// The day on which the log was last rid of old records.
     pruned_on: Cell<Option<Date>>,
+    app_timer: RefCell<Option<AppTimer>>,
     actions: Actions,
     hotkeys: OnceCell<GlobalHotkeys>,
     /// The configured shortcuts that could not be taken.
@@ -123,6 +136,7 @@ impl Runtime {
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
             pruned_on: Cell::new(None),
+            app_timer: RefCell::default(),
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
             refused_hotkeys: RefCell::default(),
@@ -140,6 +154,7 @@ impl Runtime {
             }
         });
         conditions.watch(self.engine.borrow().config().needs());
+        self.follow_app_time(mtm);
         self.conditions.replace(Some(conditions));
         let runtime = Rc::downgrade(self);
         presence::observe(mtm, move |signal| {
@@ -302,8 +317,67 @@ impl Runtime {
         {
             conditions.refresh_calendar();
         }
+        match signal {
+            Signal::Away => self.meter_app_time(|meter, at, idle| meter.set_away(at, idle, true)),
+            Signal::Woke => self.meter_app_time(|meter, at, idle| meter.set_away(at, idle, false)),
+            Signal::ClockChanged => self.meter_app_time(|meter, at, _| meter.skip_to(at)),
+        }
         self.read_conditions();
         self.dispatch(event);
+    }
+
+    /// Starts or ends counting the time in apps, as the configuration says.
+    fn follow_app_time(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let wanted = self.engine.borrow().config().general.activity.apps;
+        let counting = self.app_timer.borrow().is_some();
+        if wanted == counting {
+            return;
+        }
+        if !wanted {
+            self.save_app_time();
+            self.app_timer.take();
+            return;
+        }
+        let runtime = Rc::downgrade(self);
+        let front = front_app::observe(mtm, move || {
+            if let Some(runtime) = runtime.upgrade() {
+                let app = front_app::current();
+                runtime.meter_app_time(|meter, at, idle| meter.switch(at, idle, app));
+            }
+        });
+        let meter = Meter::new(&clock::now(), front_app::current());
+        self.app_timer.replace(Some(AppTimer {
+            meter,
+            _front: front,
+        }));
+    }
+
+    /// Lets the meter take in a change, and saves what is due.
+    fn meter_app_time(&self, change: impl FnOnce(&mut Meter, &ZonedDateTime, Duration)) {
+        let mut timer = self.app_timer.borrow_mut();
+        let Some(timer) = timer.as_mut() else {
+            return;
+        };
+        let now = clock::now();
+        change(&mut timer.meter, &now, idle::since_last_input());
+        let due = timer.meter.take_due(&now);
+        if let Some(saver) = self.saver.borrow().as_ref() {
+            saver.add_app_time(due);
+        }
+    }
+
+    /// Has all the time counted so far saved.
+    fn save_app_time(&self) {
+        let mut timer = self.app_timer.borrow_mut();
+        let Some(timer) = timer.as_mut() else {
+            return;
+        };
+        let now = clock::now();
+        timer.meter.count(&now, idle::since_last_input());
+        let spent = timer.meter.take(&now);
+        if let Some(saver) = self.saver.borrow().as_ref() {
+            saver.add_app_time(spent);
+        }
     }
 
     /// Tells the engine what changed of the facts the rules ask about.
@@ -345,8 +419,8 @@ impl Runtime {
         let language = self.language.get();
         if let Some(saver) = self.saver.borrow().as_ref() {
             saver.read_log(move |log| {
-                let written = log.and_then(|records| {
-                    write_csv(&path, &records, language).map_err(|error| error.to_string())
+                let written = log.and_then(|log| {
+                    write_csv(&path, &log.records, language).map_err(|error| error.to_string())
                 });
                 if let Err(error) = written
                     && sender.send(FromLog::NotExported(error)).is_ok()
@@ -359,6 +433,7 @@ impl Runtime {
 
     /// Has the log read, which Settings hears of once it is.
     pub fn read_log(&self) {
+        self.save_app_time();
         let sender = self.logs.0.clone();
         if let Some(saver) = self.saver.borrow().as_ref() {
             saver.read_log(move |log| {
@@ -370,6 +445,9 @@ impl Runtime {
     }
 
     pub fn clear_log(&self) {
+        if let Some(timer) = self.app_timer.borrow_mut().as_mut() {
+            timer.meter.discard();
+        }
         if let Some(saver) = self.saver.borrow().as_ref() {
             saver.clear_log();
         }
@@ -469,6 +547,9 @@ impl Runtime {
         };
         let now = self.engine.borrow().config().general.clone();
         let settings = self.settings.borrow().clone();
+        if before.activity.apps != now.activity.apps {
+            self.follow_app_time(mtm);
+        }
         if before.hotkeys != now.hotkeys {
             self.take_hotkeys();
         }
@@ -558,6 +639,7 @@ impl Runtime {
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
         self.prune_daily();
+        self.meter_app_time(|meter, at, idle| meter.count(at, idle));
         self.read_conditions();
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
@@ -600,6 +682,7 @@ impl Runtime {
             self.actions.stop_sounds(mtm);
         }
         self.actions.stop_scripts();
+        self.save_app_time();
         // The log gets the break that quitting cuts short.
         self.dispatch(Event::Quitting);
         drop(self.saver.take());
@@ -650,6 +733,7 @@ impl Runtime {
                 }
             }
             Effect::ShowBreak(view) => {
+                self.meter_app_time(|meter, at, idle| meter.set_break(at, idle, true));
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
                     let scene = self.library().scene(&view.look, self.language.get());
                     overlays.open(view, scene);
@@ -661,6 +745,7 @@ impl Runtime {
                 }
             }
             Effect::EndBreak(_) => {
+                self.meter_app_time(|meter, at, idle| meter.set_break(at, idle, false));
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
                     overlays.end();
                 }
@@ -728,7 +813,9 @@ impl Runtime {
         if let Some(previous) = self.timer.take() {
             previous.invalidate();
         }
-        let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
+        let uncounted = self.app_timer.borrow().is_some() && self.away_mark.get().is_none();
+        let wakeup = self.engine.borrow().next_wakeup(&clock::now());
+        let Some(wakeup) = wakeup.or(uncounted.then_some(LONGEST_UNCOUNTED)) else {
             return;
         };
         let Some(mtm) = MainThreadMarker::new() else {

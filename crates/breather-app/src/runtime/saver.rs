@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use jiff::civil::Date;
 
 use breather_core::activity::Record;
+use breather_core::activity::app_time::Spent;
 use breather_core::activity::store::ActivityStore;
 use breather_core::config::Config;
 use breather_core::store::{ConfigStore, StoreError};
@@ -40,8 +41,16 @@ impl Stores {
     }
 }
 
+/// What is logged, as it was read.
+#[derive(Debug, Default)]
+pub struct Logged {
+    /// Newest first.
+    pub records: Vec<Record>,
+    pub apps: Vec<Spent>,
+}
+
 /// Takes the log, or why it cannot be read.
-type LogReply = Box<dyn FnOnce(Result<Vec<Record>, String>) + Send>;
+type LogReply = Box<dyn FnOnce(Result<Logged, String>) + Send>;
 
 /// Takes a theme's folder away and says whether it did.
 type Removal = Box<dyn FnOnce() -> bool + Send>;
@@ -52,6 +61,7 @@ enum Job {
     Theme(Theme),
     Remove(ThemeId, Removal),
     Record(Record),
+    AppTime(Vec<Spent>),
     /// Drop what is too old on this day.
     Prune(Date),
     ReadLog(LogReply),
@@ -66,6 +76,7 @@ struct Pending {
     themes: Vec<Theme>,
     removals: Vec<(ThemeId, Removal)>,
     records: Vec<Record>,
+    apps: Vec<Spent>,
     prune: Option<Date>,
     reads: Vec<LogReply>,
     clear: bool,
@@ -86,11 +97,17 @@ impl Pending {
                 let excess = self.records.len().saturating_sub(RECORDS_KEPT);
                 self.records.drain(..excess);
             }
+            Job::AppTime(spent) => {
+                self.apps.extend(spent);
+                let excess = self.apps.len().saturating_sub(RECORDS_KEPT);
+                self.apps.drain(..excess);
+            }
             Job::Prune(today) => self.prune = Some(today),
             Job::ReadLog(reply) => self.reads.push(reply),
             Job::ClearLog => {
                 // What still waits belongs to the log that goes.
                 self.records.clear();
+                self.apps.clear();
                 self.clear = true;
             }
         }
@@ -102,6 +119,7 @@ impl Pending {
             && self.themes.is_empty()
             && self.removals.is_empty()
             && self.records.is_empty()
+            && self.apps.is_empty()
             && self.prune.is_none()
             && !self.urgent()
     }
@@ -164,14 +182,22 @@ fn work_on_log(pending: &mut Pending, failing: &mut bool, store: &ActivityStore)
     }
     write_log(pending, failing, store);
     for reply in pending.reads.drain(..) {
-        reply(store.load().map_err(|error| error.to_string()));
+        let read = || {
+            Ok::<_, StoreError>(Logged {
+                records: store.load()?,
+                apps: store.load_app_time()?,
+            })
+        };
+        reply(read().map_err(|error| error.to_string()));
     }
 }
 
 /// Appends the waiting records and drops the old ones when that was asked for.
 /// What cannot be done is only logged, once until it works again.
 fn write_log(pending: &mut Pending, failing: &mut bool, store: &ActivityStore) {
-    let mut written = store.append(&mut pending.records);
+    let mut written = store
+        .append(&mut pending.records)
+        .and(store.add_app_time(&mut pending.apps));
     // A day that cannot be pruned is pruned the next one.
     if let Some(today) = pending.prune.take() {
         written = written.and(store.prune(today));
@@ -316,8 +342,14 @@ impl Saver {
 
     /// Reads the log on the writer thread, with all that was logged before
     /// in it, and hands it to `reply` there.
-    pub fn read_log(&self, reply: impl FnOnce(Result<Vec<Record>, String>) + Send + 'static) {
+    pub fn read_log(&self, reply: impl FnOnce(Result<Logged, String>) + Send + 'static) {
         self.send(Job::ReadLog(Box::new(reply)));
+    }
+
+    pub fn add_app_time(&self, spent: Vec<Spent>) {
+        if !spent.is_empty() {
+            self.send(Job::AppTime(spent));
+        }
     }
 
     pub fn clear_log(&self) {
@@ -463,7 +495,8 @@ mod tests {
         let read = |saver: &Saver| {
             let sender = sender.clone();
             saver.read_log(move |log| sender.send(log).unwrap());
-            logs.recv_timeout(Duration::from_secs(5)).unwrap().unwrap()
+            let log = logs.recv_timeout(Duration::from_secs(5)).unwrap();
+            log.unwrap().records
         };
         let record = Record {
             name: "Micro".to_owned(),

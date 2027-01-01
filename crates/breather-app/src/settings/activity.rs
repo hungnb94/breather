@@ -23,10 +23,10 @@ pub struct ActivityViews {
 
 impl ActivityViews {
     pub fn show(&self, log: ReadLog) {
-        if let Ok(records) = &log {
-            self.chart.show(records);
+        if let Ok(logged) = &log {
+            self.chart.show(&logged.records, &logged.apps);
         }
-        self.list.show(log);
+        self.list.show(log.map(|logged| logged.records));
     }
 }
 
@@ -37,6 +37,11 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) ->
         config.general.activity.log = on;
     });
     form.wrapping_note(Key::LogNote);
+    let label = form.text_of(Key::CountAppTime);
+    form.checkbox(label, config.general.activity.apps, |on, config| {
+        config.general.activity.apps = on;
+    });
+    form.wrapping_note(Key::AppTimeNote);
     let chart = Chart::new(form.language, form.mtm);
     form.add(chart.view());
     let list = LogList::new(form.language, form.mtm);
