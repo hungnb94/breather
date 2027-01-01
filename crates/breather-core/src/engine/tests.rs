@@ -1767,3 +1767,23 @@ fn time_without_input_while_a_break_waits_for_a_pause_is_not_a_rest() {
         Some(Effect::ShowBreak(_))
     ));
 }
+
+#[test]
+fn a_break_does_not_give_way_to_one_a_rule_keeps_off_screen() {
+    for outcome in [RuleOutcome::Skip, RuleOutcome::Postpone { minutes: 5 }] {
+        let mut config = config_of(&[(12, 30), (10, 10)]);
+        config.breaks[1].skip_before_upper = Some(3);
+        let rule = on_full_screen(&mut config, outcome);
+        config.rule_mut(rule).unwrap().breaks = AppliesTo::Only {
+            breaks: vec![BreakId(1)],
+        };
+        let mut harness = Harness::new(config);
+        full_screen(&mut harness, true);
+
+        assert_eq!(
+            harness.run(750),
+            log(&[(600, "show b"), (610, "end 2")]),
+            "{outcome:?}"
+        );
+    }
+}

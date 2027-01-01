@@ -491,14 +491,14 @@ impl Engine {
     }
 
     /// Whether the break, due at `at`, is to be passed over because one above
-    /// it comes soon after. One that a rule rests is not coming.
+    /// it comes soon after. One that a rule keeps off screen is not coming.
     fn gives_way(&self, index: usize, at: Timestamp, now: &ZonedDateTime) -> bool {
         let Some(minutes) = self.config.breaks[index].skip_before_upper else {
             return false;
         };
         let soon = rules::after(at, Span::from_minutes(minutes).duration().unsigned_abs());
         (0..index).any(|upper| {
-            self.slots[upper].due.is_some_and(|due| due <= soon) && !self.rests_by_rule(upper, now)
+            self.slots[upper].due.is_some_and(|due| due <= soon) && !self.ruled_out(upper, now)
         })
     }
 
