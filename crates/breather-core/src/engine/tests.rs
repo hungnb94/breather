@@ -1227,3 +1227,132 @@ fn a_rest_rule_silences_the_announcement_of_the_break() {
 
     assert_eq!(harness.tick(), [Effect::SilenceLoops(BreakId(1))]);
 }
+
+fn script_rule(config: &mut Config, path: &str, outcome: RuleOutcome) -> RuleId {
+    let id = config.add_rule(Condition::Script {
+        path: path.to_owned(),
+    });
+    config.rule_mut(id).unwrap().outcome = outcome;
+    id
+}
+
+/// The rules and run numbers of the scripts asked for.
+fn asked(effects: &[Effect]) -> Vec<(RuleId, u64)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::CheckScript { rule, check, .. } => Some((*rule, *check)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer(harness: &mut Harness, (rule, check): (RuleId, u64), matched: bool) -> Vec<Effect> {
+    harness.send(Event::ScriptAnswered {
+        rule,
+        check,
+        matched,
+    });
+    harness.tick()
+}
+
+/// A break of ten minutes that has just come due and asked its script.
+fn asking(outcome: RuleOutcome) -> (Harness, (RuleId, u64)) {
+    let mut config = config_of(&[(10, 30)]);
+    let rule = script_rule(&mut config, "/tmp/check.sh", outcome);
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(600);
+    let effects = harness.tick();
+    assert_eq!(asked(&effects), [(rule, 1)]);
+    assert_eq!(effects.len(), 1);
+    (harness, (rule, 1))
+}
+
+#[test]
+fn a_break_waits_for_its_script_and_follows_the_answer() {
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+    assert!(harness.engine.next_wakeup(&harness.now).unwrap() <= SCRIPT_LIMIT);
+    assert_eq!(harness.tick(), []);
+
+    assert_eq!(answer(&mut harness, run, true), []);
+    assert_eq!(status(&harness), next("a", 600));
+
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+    let effects = answer(&mut harness, run, false);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+}
+
+#[test]
+fn a_silent_script_does_not_match_and_its_late_answer_is_dropped() {
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+
+    assert_eq!(harness.run(5), log(&[(5, "show a")]));
+    assert!(matches!(
+        &answer(&mut harness, run, true)[..],
+        [] | [Effect::UpdateBreak(_)]
+    ));
+}
+
+#[test]
+fn breaks_due_together_share_one_run_of_each_script() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let first = script_rule(&mut config, "/tmp/one.sh", RuleOutcome::Skip);
+    let second = script_rule(&mut config, "/tmp/two.sh", RuleOutcome::Skip);
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    script_rule(&mut config, "/tmp/below.sh", RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    // Only those above the rule that already holds, all at once.
+    assert_eq!(asked(&harness.tick()), [(first, 1), (second, 2)]);
+    assert_eq!(asked(&answer(&mut harness, (first, 1), false)), []);
+    assert_eq!(asked(&answer(&mut harness, (second, 2), false)), []);
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_break_below_one_that_is_asking_keeps_its_turn() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let rule = script_rule(&mut config, "/tmp/check.sh", RuleOutcome::Skip);
+    config.rule_mut(rule).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(600);
+    harness.tick();
+
+    let effects = answer(&mut harness, (rule, 1), true);
+
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(view)) if view.name == "b"));
+}
+
+#[test]
+fn a_rest_by_script_is_asked_again_every_minute_until_it_ends() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    assert_eq!(answer(&mut harness, run, true), []);
+
+    let mut runs = Vec::new();
+    for second in 1..=64 {
+        harness.skip_ahead(1);
+        let effects = harness.tick();
+        runs.extend(asked(&effects).into_iter().map(|run| (second, run)));
+    }
+    assert_eq!(runs, [(60, (run.0, 2))]);
+
+    // The default choice counts again only after ten minutes of rest.
+    let effects = answer(&mut harness, (run.0, 2), false);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+}
+
+#[test]
+fn a_pause_or_an_absence_drops_the_question() {
+    for interrupt in [Event::Command(Command::Pause(None)), Event::Away] {
+        let (mut harness, run) = asking(RuleOutcome::Skip);
+        harness.send(interrupt);
+        harness.tick();
+
+        assert_eq!(answer(&mut harness, run, true), []);
+        assert_eq!(harness.engine.script_deadline(), None);
+    }
+}

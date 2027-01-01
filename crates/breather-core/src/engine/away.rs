@@ -12,6 +12,7 @@ const LARGEST_CORRECTION: SignedDuration = SignedDuration::from_secs(3600);
 impl Engine {
     pub(super) fn go_away(&mut self, now: &ZonedDateTime) {
         self.away_since.get_or_insert(now.timestamp());
+        self.forget_scripts();
     }
 
     /// The whole absence is a rest. An hourly mark that passed during it is
@@ -50,6 +51,9 @@ impl Engine {
                 rest.shift(shift);
             }
             slot.rest_floor = moved(slot.rest_floor);
+        }
+        for check in &mut self.checks {
+            check.shift(shift);
         }
         if let Some(running) = &mut self.running {
             running.started = moved(running.started);

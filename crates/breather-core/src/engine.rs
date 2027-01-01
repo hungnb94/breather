@@ -12,8 +12,8 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use crate::conditions::Snapshot;
 use crate::config::{
-    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, RuleOutcome, Schedule,
-    Span, Timing,
+    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, RuleId, RuleOutcome,
+    Schedule, Span, Timing,
 };
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
@@ -22,6 +22,7 @@ use crate::schedule::{Rng, next_due, next_due_within};
 pub use actions::ActionRun;
 pub use command::Command;
 pub use menu_view::{MenuView, Status};
+pub use rules::SCRIPT_LIMIT;
 
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
 const LONGEST_NAP: Duration = Duration::from_secs(15);
@@ -47,6 +48,12 @@ pub enum Event {
     },
     /// What the rules watch changed.
     Conditions(Snapshot),
+    /// What the script of a rule said, to the run that `check` numbers.
+    ScriptAnswered {
+        rule: RuleId,
+        check: u64,
+        matched: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +75,13 @@ pub enum Effect {
     /// The sounds that repeat for this break have to stop. It follows the
     /// actions of that moment, so that one of them can fade the sounds out.
     SilenceLoops(BreakId),
+    /// Run the script of a rule, for at most `SCRIPT_LIMIT`, and answer with
+    /// `Event::ScriptAnswered`.
+    CheckScript {
+        rule: RuleId,
+        check: u64,
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +115,8 @@ struct Slot {
     deferred: bool,
     /// Came due but is kept off screen for now.
     held: bool,
+    /// The script rule this break rests by.
+    resting_on: Option<RuleId>,
     postponed: Option<Postponed>,
     /// Up to here fixed times were skipped, by the user or by a rest; nothing
     /// up to it is due again.
@@ -135,6 +151,9 @@ pub struct Engine {
     /// The actions before a start that ran for the time now ahead.
     warned: Vec<(BreakId, ActionId)>,
     conditions: Snapshot,
+    checks: Vec<rules::Check>,
+    /// Numbers the script runs, so that a late answer is not taken.
+    runs: u64,
 }
 
 impl Engine {
@@ -155,6 +174,8 @@ impl Engine {
             unsaved: false,
             warned: Vec::new(),
             conditions: Snapshot::default(),
+            checks: Vec::new(),
+            runs: 0,
         };
         for index in 0..engine.slots.len() {
             engine.schedule(index, now);
@@ -176,6 +197,11 @@ impl Engine {
             Event::Woke { slept } => self.wake(now, slept, &mut effects),
             Event::ClockChanged { shift } => self.clock_changed(now, shift),
             Event::Conditions(conditions) => self.conditions = conditions,
+            Event::ScriptAnswered {
+                rule,
+                check,
+                matched,
+            } => self.script_answered(rule, check, matched, now.timestamp()),
         }
         self.warn(now, &mut effects);
         if std::mem::take(&mut self.unsaved) {
@@ -204,6 +230,16 @@ impl Engine {
         if let Some(pause) = self.pause {
             return pause.until.map(|end| until(now, end).min(LONGEST_NAP));
         }
+        let nap = self.nap_until_due(zoned);
+        let answer_by = self.script_deadline().map(|at| until(now, at));
+        match (nap, answer_by) {
+            (Some(nap), Some(answer_by)) => Some(nap.min(answer_by)),
+            (nap, answer_by) => nap.or(answer_by),
+        }
+    }
+
+    fn nap_until_due(&self, zoned: &ZonedDateTime) -> Option<Duration> {
+        let now = zoned.timestamp();
         // A held break is due in the past and would keep the timer spinning.
         let held = |slot: &Slot| slot.held && slot.due.is_some_and(|due| due <= now);
         let counting = self.slots.iter().filter(|slot| !held(slot));
@@ -225,6 +261,7 @@ impl Engine {
     fn tick(&mut self, now: &ZonedDateTime, idle: Duration, effects: &mut Vec<Effect>) {
         self.finish_if_over(now, effects);
         self.end_expired_pause(now);
+        self.give_up_on_late_scripts(now.timestamp());
         let shown_before = self.running.map(|running| running.id);
         let absent = self
             .away_since
@@ -232,6 +269,8 @@ impl Engine {
         self.follow_rest(now, idle.max(absent));
         if self.pause.is_none() && self.away_since.is_none() {
             self.start_due(now, effects);
+        } else {
+            self.forget_scripts();
         }
         if shown_before.is_some()
             && shown_before == self.running.map(|running| running.id)
@@ -248,6 +287,7 @@ impl Engine {
         if self.running.is_some() || self.pause.is_some() {
             for slot in &mut self.slots {
                 slot.rest = None;
+                slot.resting_on = None;
             }
             return;
         }
@@ -318,6 +358,9 @@ impl Engine {
     /// screen takes no part in a clash.
     fn start_due(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let mut winner = None;
+        // A break that waits for its scripts lets none below it start.
+        let mut asking = false;
+        let mut wanted = Vec::new();
         for index in 0..self.slots.len() {
             self.slots[index].held = false;
             if self.slots[index]
@@ -334,18 +377,26 @@ impl Engine {
                 self.defer(index);
                 continue;
             }
+            if self.ask_scripts(index, now, effects) {
+                asking = true;
+                self.hold(index, now, &mut wanted);
+                continue;
+            }
             match self.rule_outcome(index, now) {
                 Some(RuleOutcome::Skip) => self.skip_by_rule(index, now),
                 Some(RuleOutcome::Postpone { minutes }) => {
                     self.postpone_by_rule(index, minutes, now);
                 }
                 Some(RuleOutcome::Rest) if self.rests_by_rule(index, now) => {
-                    self.slots[index].held = true;
+                    self.remember_resting_script(index, now);
+                    self.hold(index, now, &mut wanted);
                 }
+                Some(RuleOutcome::Rest) | None if asking => self.hold(index, now, &mut wanted),
                 Some(RuleOutcome::Rest) | None if winner.is_none() => winner = Some(index),
                 Some(RuleOutcome::Rest) | None => self.defer(index),
             }
         }
+        self.settle_scripts(&wanted, now.timestamp(), effects);
         let Some(winner) = winner else {
             return;
         };
@@ -429,6 +480,9 @@ impl Engine {
 
     fn reconfigure(&mut self, config: Config, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let old = std::mem::replace(&mut self.config, config);
+        if old.rules != self.config.rules {
+            self.forget_scripts();
+        }
         let old_slots = std::mem::take(&mut self.slots);
         self.unsaved = true;
         for index in 0..self.config.breaks.len() {
@@ -549,6 +603,7 @@ impl Slot {
             counted_at: now,
             deferred: false,
             held: false,
+            resting_on: None,
             postponed: None,
             skipped: None,
             postpones: Usage::default(),

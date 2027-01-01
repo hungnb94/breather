@@ -19,7 +19,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
 
-use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure};
+use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
@@ -124,6 +124,17 @@ impl Runtime {
                 if let Some(runtime) = runtime.upgrade() {
                     runtime.actions.collect_reports();
                     runtime.show_failures();
+                }
+            },
+        );
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(SCRIPT_CHECKED),
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.take_script_answers();
                 }
             },
         );
@@ -380,6 +391,22 @@ impl Runtime {
         });
     }
 
+    /// Hands the engine what rule scripts said and lets it act at once.
+    fn take_script_answers(self: &Rc<Self>) {
+        let answers: Vec<_> = self.actions.script_answers().collect();
+        if answers.is_empty() {
+            return;
+        }
+        for answer in answers {
+            self.dispatch(Event::ScriptAnswered {
+                rule: answer.rule,
+                check: answer.check,
+                matched: answer.matched,
+            });
+        }
+        self.tick();
+    }
+
     /// Writes any pending change. Call before the process exits.
     pub fn shut_down(&self) {
         let settings = self.settings.borrow().clone();
@@ -436,6 +463,9 @@ impl Runtime {
             }
             Effect::RunAction(run) => self.run_break_action(&run),
             Effect::SilenceLoops(id) => self.actions.silence_loops(id),
+            Effect::CheckScript { rule, check, path } => {
+                self.actions.check_script(rule, check, &path);
+            }
         }
     }
 

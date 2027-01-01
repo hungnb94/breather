@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::time::Duration;
 
-use breather_core::config::{ActionId, ActionKind, BreakId, Config};
-use breather_core::engine::ActionRun;
+use breather_core::config::{ActionId, ActionKind, BreakId, Config, RuleId};
+use breather_core::engine::{ActionRun, SCRIPT_LIMIT};
 use breather_core::i18n::Language;
 use objc2::MainThreadMarker;
 
@@ -24,7 +24,8 @@ pub use failure::Failure;
 use flash::Flash;
 use notifications::Notifications;
 use report::Reports;
-use script::Processes;
+pub use script::ScriptAnswer;
+use script::{Answers, Processes};
 use sound::Sounds;
 use speech::Speech;
 use volume::Volume;
@@ -35,6 +36,9 @@ pub type ActionKey = (BreakId, ActionId);
 /// Posted on the main thread when an action failed after `run` returned.
 pub const FAILED_LATER: &str = "local.breather.Breather.actionFailed";
 
+/// Posted on the main thread when the script of a rule has answered.
+pub const SCRIPT_CHECKED: &str = "local.breather.Breather.scriptChecked";
+
 #[derive(Default)]
 pub struct Actions {
     sounds: Sounds,
@@ -44,6 +48,7 @@ pub struct Actions {
     reports: Reports,
     flash: Flash,
     processes: Processes,
+    answers: Answers,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
 }
@@ -87,6 +92,25 @@ impl Actions {
         let (name, timing) = (&run.break_name, run.action.timing);
         self.processes
             .start(command?, name, timing, script::LIMIT, reporter)
+    }
+
+    /// Runs the script of a rule; its answer comes out of `script_answers`.
+    pub fn check_script(&self, rule: RuleId, check: u64, path: &str) {
+        let answer = self.answers.answer_to(rule, check);
+        match script::script(path) {
+            Ok(command) => self.processes.check(command, SCRIPT_LIMIT, answer),
+            Err(failure) => {
+                eprintln!(
+                    "a rule script cannot run: {}",
+                    failure.message(Language::English)
+                );
+                answer(false);
+            }
+        }
+    }
+
+    pub fn script_answers(&self) -> impl Iterator<Item = ScriptAnswer> + '_ {
+        self.answers.take()
     }
 
     fn record(&self, key: ActionKey, result: Result<(), Failure>) {
