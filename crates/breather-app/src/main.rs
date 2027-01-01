@@ -17,7 +17,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSMenu, NSMenuItem};
-use objc2_foundation::{NSActivityOptions, NSNotification, NSProcessInfo, NSString};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSNotification, NSProcessInfo, NSString, NSURL,
+};
 
 use crate::notice::Notice;
 use crate::runtime::Runtime;
@@ -47,6 +49,15 @@ define_class!(
             ivars.runtime.restore_login_item();
             if let Some(notice) = ivars.notice.take() {
                 ivars.runtime.show_notice(&notice);
+            }
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            for url in urls {
+                if let Some(url) = url.absoluteString() {
+                    self.ivars().runtime.open_url(&url.to_string());
+                }
             }
         }
 

@@ -126,6 +126,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSString",
     "NSTimeZone",
     "NSTimer",
+    "NSURL",
 ] }
 
 [dev-dependencies]

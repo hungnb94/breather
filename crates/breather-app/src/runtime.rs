@@ -12,6 +12,7 @@ use breather_core::config::{
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
+use breather_core::url::{self, Request};
 use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -187,6 +188,22 @@ impl Runtime {
     fn press(self: &Rc<Self>, action: HotkeyAction) {
         let command = self.engine.borrow().command_for(action);
         self.dispatch(Event::Command(command));
+    }
+
+    /// Does what a `breather://` URL asks; one that asks for nothing known is
+    /// ignored.
+    pub fn open_url(self: &Rc<Self>, url: &str) {
+        let Some(request) = url::parse(url) else {
+            return;
+        };
+        if request == Request::Settings {
+            self.show_settings();
+            return;
+        }
+        let command = self.engine.borrow().command_asked(&request);
+        if let Some(command) = command {
+            self.dispatch(Event::Command(command));
+        }
     }
 
     fn signal(self: &Rc<Self>, signal: Signal) {

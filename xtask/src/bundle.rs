@@ -7,6 +7,7 @@ use std::process::Command;
 pub const BUNDLE_NAME: &str = "Breather.app";
 const EXECUTABLE: &str = "Breather";
 const BUNDLE_ID: &str = "local.breather.Breather";
+const URL_SCHEME: &str = "breather";
 const MINIMUM_MACOS: &str = "26.0";
 
 /// Builds the release binary and wraps it into `Breather.app` next to it.
@@ -70,6 +71,17 @@ fn info_plist() -> String {
     <string>Breather</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>{BUNDLE_ID}</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>{URL_SCHEME}</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleShortVersionString</key>
     <string>{version}</string>
     <key>CFBundleVersion</key>
@@ -98,6 +110,13 @@ fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_claims_its_url_scheme() {
+        let claimed = "<key>CFBundleURLSchemes</key>\n            <array>\n                <string>breather</string>";
+
+        assert!(info_plist().contains(claimed));
+    }
 
     #[test]
     fn the_bundle_is_complete_and_its_signature_verifies() {

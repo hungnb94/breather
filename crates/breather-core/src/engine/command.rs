@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use super::{Button, Effect, Engine, Postponed};
 use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
+use crate::url::Request;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -33,6 +34,26 @@ pub(super) struct Pause {
 }
 
 impl Engine {
+    /// What a URL asks of the break rules now. `None` for the Settings
+    /// window, and for a name that no enabled break has.
+    pub fn command_asked(&self, request: &Request) -> Option<Command> {
+        Some(match request {
+            Request::Start { name: None } => Command::StartNext,
+            Request::Start { name: Some(name) } => {
+                let named = |b: &&crate::config::BreakConfig| b.enabled && b.name == *name;
+                Command::Start(self.config.breaks.iter().find(named)?.id)
+            }
+            Request::Postpone => self.command_for(HotkeyAction::Postpone),
+            Request::Skip => self.command_for(HotkeyAction::Skip),
+            Request::Pause { minutes } => {
+                Command::Pause(minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60)))
+            }
+            Request::Resume => Command::Resume,
+            Request::Reset => Command::Reset,
+            Request::Settings => return None,
+        })
+    }
+
     /// What a press of the shortcut for `action` means now: the button of the
     /// running break, or else the next one.
     pub fn command_for(&self, action: HotkeyAction) -> Command {

@@ -2,6 +2,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::config::{HotkeyAction, Minute, NaturalBreak};
+use crate::url::Request;
 
 pub(super) struct Harness {
     pub engine: Engine,
@@ -939,4 +940,31 @@ fn toggling_the_pause_pauses_and_resumes() {
     assert_eq!(status(&harness), Status::Paused { remaining: None });
     command(&mut harness, Command::TogglePause);
     assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_url_starts_an_enabled_break_by_its_name() {
+    let mut config = config_of(&[(10, 30), (10, 30)]);
+    config.breaks[1].enabled = false;
+    let harness = Harness::new(config);
+    let asked = |name: &str| {
+        harness.engine.command_asked(&Request::Start {
+            name: Some(name.to_owned()),
+        })
+    };
+
+    assert_eq!(asked("a"), Some(Command::Start(BreakId(1))));
+    assert_eq!(asked("b"), None);
+    assert_eq!(asked("c"), None);
+    assert_eq!(harness.engine.command_asked(&Request::Settings), None);
+}
+
+#[test]
+fn a_url_skip_is_held_to_the_limit() {
+    let (mut harness, _) = on_break(|b| b.controls.skip_limit.per_day = Some(0));
+    let asked = harness.engine.command_asked(&Request::Skip).unwrap();
+
+    assert_eq!(asked, Command::Skip);
+    assert_eq!(command(&mut harness, asked), []);
+    assert!(matches!(status(&harness), Status::OnBreak { .. }));
 }
