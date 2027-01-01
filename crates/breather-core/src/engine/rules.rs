@@ -230,9 +230,7 @@ impl Engine {
     /// used and no action runs.
     pub(super) fn skip_by_rule(&mut self, index: usize, now: &ZonedDateTime) {
         let slot = &mut self.slots[index];
-        if matches!(self.config.breaks[index].schedule, Schedule::Hourly { .. }) {
-            slot.skipped = slot.due;
-        }
+        slot.remember_skipped(&self.config.breaks[index].schedule, slot.due);
         slot.next_occurrence();
         self.schedule(index, now);
     }

@@ -216,9 +216,7 @@ impl Engine {
         slot.next_occurrence();
         slot.postponed = None;
         let entry = &mut self.config.breaks[index];
-        if matches!(entry.schedule, Schedule::Hourly { .. }) {
-            slot.skipped = Some(due);
-        }
+        slot.remember_skipped(&entry.schedule, Some(due));
         let skipped = due.to_zoned_datetime(now.time_zone().clone());
         slot.due = next_due_within(
             &entry.schedule,

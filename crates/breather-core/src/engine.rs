@@ -647,6 +647,13 @@ impl Slot {
         self.rest_floor = at;
     }
 
+    /// A skipped mark of the hour must not be looked up again.
+    fn remember_skipped(&mut self, schedule: &Schedule, mark: Option<Timestamp>) {
+        if matches!(schedule, Schedule::Hourly { .. }) {
+            self.skipped = mark;
+        }
+    }
+
     /// The break was taken or skipped, so its per-break counts start over.
     fn next_occurrence(&mut self) {
         self.postpones.next_occurrence();
