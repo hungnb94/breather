@@ -73,6 +73,10 @@ pub fn bundle(
     }
     if let Some(metadata) = metadata {
         copy_tree(metadata, &resources.join(shortcuts::METADATA))?;
+        for (language, strings) in shortcuts::texts::tables() {
+            let folder = resources.join(format!("{language}.lproj"));
+            fs::write(folder.join("Localizable.strings"), strings)?;
+        }
     }
     run(Command::new("codesign")
         .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
@@ -257,6 +261,10 @@ mod tests {
             app.join("Contents/Resources/Metadata.appintents/extract.actionsdata")
                 .is_file()
         );
+        for reasons in &REASONS {
+            let strings = format!("Resources/{}.lproj/Localizable.strings", reasons.language);
+            assert!(app.join("Contents").join(strings).is_file());
+        }
         run(Command::new("codesign")
             .args(["--verify", "--strict"])
             .arg(&app))

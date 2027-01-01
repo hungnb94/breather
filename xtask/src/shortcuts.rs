@@ -2,6 +2,8 @@
 //! filter. The arguments of `appintentsmetadataprocessor` belong to Xcode and
 //! can change with it.
 
+pub mod texts;
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
