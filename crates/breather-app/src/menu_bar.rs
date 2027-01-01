@@ -440,10 +440,7 @@ mod tests {
 
     #[test]
     fn a_pause_offers_resume_and_an_empty_list_offers_a_new_break() {
-        let paused = model(
-            &view(Status::Paused { remaining: None }),
-            Language::English,
-        );
+        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
         assert!(actions(&paused.entries).contains(&(Action::Engine(Command::Resume), true)));
 
         let mut empty = view(Status::NoBreaks);
@@ -462,10 +459,7 @@ mod tests {
     fn a_countdown_step_keeps_the_shape_of_the_menu() {
         let before = model(&view(next(30)), Language::English);
         let after = model(&view(next(29)), Language::English);
-        let paused = model(
-            &view(Status::Paused { remaining: None }),
-            Language::English,
-        );
+        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
 
         assert_eq!(after.title, "0:29");
         assert!(same_shape(&before.entries, &after.entries));
