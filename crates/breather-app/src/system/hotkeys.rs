@@ -79,7 +79,6 @@ unsafe extern "C" {
 
 type Pressed = Box<dyn Fn(HotkeyAction)>;
 
-/// The shortcuts this process holds.
 pub struct GlobalHotkeys {
     registered: RefCell<Vec<EventHotKeyRef>>,
     _main_thread: MainThreadMarker,

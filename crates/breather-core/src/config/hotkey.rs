@@ -17,7 +17,6 @@ pub struct Hotkey {
     pub key: String,
 }
 
-/// What a global shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyAction {
     StartNext,

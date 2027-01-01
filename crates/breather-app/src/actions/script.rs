@@ -26,7 +26,6 @@ unsafe extern "C" {
 }
 const SIGKILL: i32 = 9;
 
-/// The command that runs the script at `path`.
 pub fn script(path: &str) -> Result<Command, Failure> {
     let path = Path::new(path);
     let shown = path.display().to_string();
@@ -54,7 +53,6 @@ pub fn script(path: &str) -> Result<Command, Failure> {
     })
 }
 
-/// The command that runs the shortcut called `name`.
 pub fn shortcut(name: &str) -> Result<Command, Failure> {
     // A leading dash would be read as an option.
     if name.trim().is_empty() || name.starts_with('-') {

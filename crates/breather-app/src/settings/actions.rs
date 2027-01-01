@@ -106,7 +106,6 @@ fn switched(current: Timing, position: usize) -> Timing {
     }
 }
 
-/// Changes the action, if it is still there.
 fn edit(config: &mut Config, id: BreakId, action: ActionId, change: impl FnOnce(&mut Action)) {
     edit_break(config, id, |entry| {
         if let Some(action) = entry.action_mut(action) {

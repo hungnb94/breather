@@ -57,7 +57,6 @@ impl<T: PartialEq> Debounce<T> {
     }
 }
 
-/// Bindings are the same when their control is.
 impl PartialEq for Binding {
     fn eq(&self, other: &Self) -> bool {
         Retained::as_ptr(&self.control) == Retained::as_ptr(&other.control)
@@ -129,7 +128,6 @@ impl Binding {
         }
     }
 
-    /// Writes the control's value into `config`.
     pub fn apply(&self, config: &mut Config) {
         (self.apply)(&self.control, config);
     }
