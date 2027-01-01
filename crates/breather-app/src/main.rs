@@ -115,6 +115,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &NSString::from_str("Breaks must start on time"),
     );
     runtime.show_menu_bar(mtm);
+    runtime.watch_system();
     runtime.tick();
     app.run();
     runtime.shut_down();

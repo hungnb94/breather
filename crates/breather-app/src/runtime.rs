@@ -11,15 +11,20 @@ use breather_core::config::Config;
 use breather_core::engine::{Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
+use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 
 use crate::menu_bar::{Action, MenuBar};
-use crate::system::clock;
+use crate::system::clock::{self, Mark};
+use crate::system::idle;
+use crate::system::presence::{self, Signal};
 
 const SAVE_DELAY: Duration = Duration::from_millis(300);
+// A smaller step is the wall clock being kept in sync.
+const CLOCK_JUMP: Duration = Duration::from_secs(2);
 const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 // A floor, so that a due time that cannot be resolved does not spin the CPU.
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
@@ -90,6 +95,9 @@ pub struct Runtime {
     saver: RefCell<Option<Saver>>,
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
+    /// The clocks at the last change of the wall clock that was handled.
+    clock_mark: Cell<Mark>,
+    away_mark: Cell<Option<Mark>>,
 }
 
 impl Runtime {
@@ -106,7 +114,39 @@ impl Runtime {
             saver: RefCell::new(Some(saver)),
             menu_bar: RefCell::default(),
             language: Cell::new(language),
+            clock_mark: Cell::new(Mark::now()),
+            away_mark: Cell::new(None),
         })
+    }
+
+    /// Follows sleep, wake and clock changes from now on.
+    pub fn watch_system(self: &Rc<Self>) {
+        let runtime = Rc::downgrade(self);
+        presence::observe(move |signal| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.signal(signal);
+            }
+        });
+    }
+
+    fn signal(self: &Rc<Self>, signal: Signal) {
+        let now = Mark::now();
+        let event = match signal {
+            Signal::Away => {
+                self.away_mark.set(self.away_mark.get().or(Some(now)));
+                Event::Away
+            }
+            Signal::Woke => Event::Woke {
+                slept: self
+                    .away_mark
+                    .take()
+                    .map_or(Duration::ZERO, |since| since.slept(&now)),
+            },
+            Signal::ClockChanged => Event::ClockChanged {
+                shift: self.clock_mark.replace(now).clock_shift(&now),
+            },
+        };
+        self.dispatch(event);
     }
 
     /// Shows the menu bar item; it fills on the next dispatch.
@@ -148,19 +188,36 @@ impl Runtime {
             return;
         }
         while let Some(event) = self.next_event() {
-            let effects = self.engine.borrow_mut().handle(&clock::now(), event);
-            for effect in effects {
-                self.perform(effect);
+            // A timer can fire before macOS reports that the clock was set.
+            if let Some(shift) = self.clock_jump() {
+                self.handle(Event::ClockChanged { shift });
             }
+            self.handle(event);
         }
         self.dispatching.set(false);
         self.arm_timer();
     }
 
+    fn handle(&self, event: Event) {
+        let effects = self.engine.borrow_mut().handle(&clock::now(), event);
+        for effect in effects {
+            self.perform(effect);
+        }
+    }
+
+    fn clock_jump(&self) -> Option<SignedDuration> {
+        let now = Mark::now();
+        let shift = self.clock_mark.get().clock_shift(&now);
+        (shift.unsigned_abs() >= CLOCK_JUMP).then(|| {
+            self.clock_mark.set(now);
+            shift
+        })
+    }
+
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
         self.dispatch(Event::Tick {
-            idle: Duration::ZERO,
+            idle: idle::since_last_input(),
         });
     }
 

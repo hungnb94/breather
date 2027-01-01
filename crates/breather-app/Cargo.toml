@@ -14,6 +14,11 @@ block2 = "0.6"
 breather-core = { path = "../breather-core" }
 jiff = "1.2"
 objc2 = "0.6"
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGEventSource",
+    "CGEventTypes",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "block2",
@@ -31,6 +36,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSStatusBarButton",
     "NSStatusItem",
     "NSView",
+    "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
@@ -44,6 +50,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSNotification",
     "NSObjCRuntime",
     "NSObject",
+    "NSOperation",
     "NSProcessInfo",
     "NSRunLoop",
     "NSString",
