@@ -86,6 +86,10 @@ fn include(applies: &mut AppliesTo, id: BreakId, included: bool) {
     }
 }
 
+fn rule_of(config: &Config, id: RuleId) -> Option<&Rule> {
+    config.rules.iter().find(|rule| rule.id == id)
+}
+
 fn edit(config: &mut Config, id: RuleId, change: impl FnOnce(&mut Rule)) {
     if let Some(rule) = config.rule_mut(id) {
         change(rule);
@@ -213,7 +217,7 @@ fn app_rows(
 }
 
 fn script_path(config: &Config, id: RuleId) -> Option<&String> {
-    match &config.rules.iter().find(|rule| rule.id == id)?.condition {
+    match &rule_of(config, id)?.condition {
         Condition::Script { path } => Some(path),
         _ => None,
     }
@@ -280,12 +284,9 @@ fn outcome_rows(form: &mut Form<'_>, config: &Config, rule: &Rule, name: &str) {
             let field = form.number(
                 &format!("{name}: {label}"),
                 60.0,
-                move |config| {
-                    let rule = config.rules.iter().find(|rule| rule.id == id)?;
-                    match rule.outcome {
-                        RuleOutcome::Postpone { minutes } => Some(minutes.to_string()),
-                        _ => None,
-                    }
+                move |config| match rule_of(config, id)?.outcome {
+                    RuleOutcome::Postpone { minutes } => Some(minutes.to_string()),
+                    _ => None,
                 },
                 config,
                 move |text, config| {
@@ -316,8 +317,7 @@ fn break_rows(form: &mut Form<'_>, config: &Config, rule: &Rule, name: &str) {
         &titles,
         usize::from(chosen),
         move |position, config| {
-            let current = config.rules.iter().find(|rule| rule.id == id);
-            if let Some(current) = current {
+            if let Some(current) = rule_of(config, id) {
                 let applies = applies_to(&current.breaks, position == 1, config);
                 edit(config, id, |rule| rule.breaks = applies);
             }
