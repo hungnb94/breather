@@ -226,8 +226,7 @@ impl Engine {
         let running = self.running_index();
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
-            let ahead = slot.due.is_none_or(|due| due > now.timestamp());
-            let follows = ahead
+            let follows = !slot.is_due(now.timestamp())
                 && !slot.deferred
                 && slot.postponed.is_none()
                 && running != Some(index)
@@ -267,7 +266,7 @@ impl Engine {
     fn nap_until_due(&self, zoned: &ZonedDateTime) -> Option<Duration> {
         let now = zoned.timestamp();
         // A held break is due in the past and would keep the timer spinning.
-        let held = |slot: &Slot| slot.held && slot.due.is_some_and(|due| due <= now);
+        let held = |slot: &Slot| slot.held && slot.is_due(now);
         let counting = self.slots.iter().filter(|slot| !held(slot));
         let Some(due) = counting.filter_map(|slot| slot.due).min() else {
             return self.slots.iter().any(held).then_some(LONGEST_NAP);
@@ -389,10 +388,7 @@ impl Engine {
         let mut wanted = Vec::new();
         for index in 0..self.slots.len() {
             self.slots[index].held = false;
-            if self.slots[index]
-                .due
-                .is_none_or(|due| due > now.timestamp())
-            {
+            if !self.slots[index].is_due(now.timestamp()) {
                 continue;
             }
             if !self.config.breaks[index].active_hours.contains(now) {
@@ -683,6 +679,11 @@ impl Slot {
     fn end_rest(&mut self, at: Timestamp) {
         self.rest = None;
         self.rest_floor = at;
+    }
+
+    /// Whether the time to start has come.
+    fn is_due(&self, now: Timestamp) -> bool {
+        self.due.is_some_and(|due| due <= now)
     }
 
     /// A skipped mark of the hour or of an event must not be looked up again.

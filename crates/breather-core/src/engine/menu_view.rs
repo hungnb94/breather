@@ -71,8 +71,7 @@ impl Engine {
 
     fn hold_on(&self, index: usize, now: &ZonedDateTime) -> Option<Hold> {
         let slot = &self.slots[index];
-        let due = slot.due.is_some_and(|due| due <= now.timestamp());
-        if due && self.script_deadline().is_some() {
+        if slot.is_due(now.timestamp()) && self.script_deadline().is_some() {
             return Some(Hold::CheckingScript);
         }
         if self.ruled_out(index, now) {
