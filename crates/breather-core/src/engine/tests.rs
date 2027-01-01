@@ -242,3 +242,101 @@ fn removing_or_disabling_the_running_break_ends_it() {
         assert_eq!(harness.run(200), log(&[]));
     }
 }
+
+fn running_view(effects: &[Effect]) -> BreakView {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::ShowBreak(view) | Effect::UpdateBreak(view) => Some(view.clone()),
+            _ => None,
+        })
+        .expect("a break is running")
+}
+
+/// A one-minute-interval break of 30 s, already on screen.
+fn on_break(change: impl FnOnce(&mut BreakConfig)) -> (Harness, BreakView) {
+    let mut config = config_of(&[(1, 30)]);
+    change(&mut config.breaks[0]);
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(60);
+    let view = running_view(&harness.tick());
+    (harness, view)
+}
+
+fn command(harness: &mut Harness, command: Command) -> Vec<Effect> {
+    harness.send(Event::Command(command))
+}
+
+#[test]
+fn postpone_brings_the_break_back_after_the_set_minutes() {
+    let (mut harness, _) = on_break(|b| b.controls.postpone_minutes = 3);
+
+    assert_eq!(
+        command(&mut harness, Command::Postpone),
+        [Effect::EndBreak(BreakId(1))]
+    );
+    assert_eq!(harness.run(180), log(&[(180, "show a")]));
+}
+
+#[test]
+fn skip_ends_the_break_and_counts_the_full_interval() {
+    let (mut harness, _) = on_break(|_| {});
+
+    command(&mut harness, Command::Skip);
+
+    assert_eq!(harness.run(60), log(&[(60, "show a")]));
+}
+
+#[test]
+fn a_used_up_limit_disables_the_button_and_ignores_the_command() {
+    let (mut harness, view) = on_break(|b| {
+        b.controls.postpone_minutes = 1;
+        b.controls.postpone_limit.per_break = Some(1);
+    });
+    assert_eq!(view.postpone, Button::Enabled);
+    command(&mut harness, Command::Postpone);
+    harness.skip_ahead(60);
+
+    let view = running_view(&harness.tick());
+
+    assert_eq!(view.postpone, Button::Disabled);
+    assert_eq!(command(&mut harness, Command::Postpone), []);
+    // Taking the break gives the per-break allowance back.
+    harness.run(30);
+    harness.skip_ahead(60);
+    assert_eq!(running_view(&harness.tick()).postpone, Button::Enabled);
+}
+
+#[test]
+fn buttons_stay_disabled_for_the_lock_seconds() {
+    let (mut harness, view) = on_break(|b| {
+        b.controls.lock_seconds = 5;
+        b.controls.allow_end_early = true;
+    });
+    assert_eq!(
+        (view.postpone, view.skip, view.end_early),
+        (Button::Disabled, Button::Disabled, Button::Disabled)
+    );
+    assert_eq!(view.lock_remaining, Duration::from_secs(5));
+    assert_eq!(command(&mut harness, Command::Skip), []);
+
+    harness.skip_ahead(5);
+
+    assert_eq!(running_view(&harness.tick()).skip, Button::Enabled);
+    assert_eq!(
+        command(&mut harness, Command::EndEarly),
+        [Effect::EndBreak(BreakId(1))]
+    );
+}
+
+#[test]
+fn a_hidden_button_cannot_be_used() {
+    let (mut harness, view) = on_break(|b| b.controls.show_skip = false);
+
+    assert_eq!(
+        (view.skip, view.end_early),
+        (Button::Hidden, Button::Hidden)
+    );
+    assert_eq!(command(&mut harness, Command::Skip), []);
+    assert_eq!(command(&mut harness, Command::EndEarly), []);
+}

@@ -6,6 +6,7 @@ use std::time::Duration;
 use jiff::{Timestamp, ZonedDateTime};
 
 use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Schedule, Span};
+use crate::limits::Usage;
 use crate::schedule::{Rng, next_due, next_due_within};
 
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
@@ -16,6 +17,22 @@ const FINE_GRAINED_WINDOW: Duration = Duration::from_secs(60);
 pub enum Event {
     Tick { idle: Duration },
     ConfigChanged(Config),
+    Command(Command),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Postpone,
+    Skip,
+    EndEarly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Hidden,
+    /// Still locked, or no uses left.
+    Disabled,
+    Enabled,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +50,10 @@ pub struct BreakView {
     pub duration: Span,
     pub remaining: Duration,
     pub appearance: Appearance,
+    pub postpone: Button,
+    pub skip: Button,
+    pub end_early: Button,
+    pub lock_remaining: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -41,11 +62,14 @@ struct Slot {
     due: Option<Timestamp>,
     /// Lost its turn; counts again once the running break ends.
     deferred: bool,
+    postpones: Usage,
+    skips: Usage,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Running {
     id: BreakId,
+    started: Timestamp,
     ends: Timestamp,
 }
 
@@ -85,6 +109,7 @@ impl Engine {
         match event {
             Event::Tick { .. } => self.tick(now, &mut effects),
             Event::ConfigChanged(config) => self.reconfigure(config, now, &mut effects),
+            Event::Command(command) => self.command(command, now, &mut effects),
         }
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
@@ -174,15 +199,45 @@ impl Engine {
             } => next_due_within(&entry.schedule, &entry.active_hours, now, &mut self.rng),
             _ => None,
         };
-        self.slots[index] = Slot {
-            id,
-            due,
-            deferred: false,
-        };
-        self.running = Some(Running { id, ends });
+        self.slots[index].set_due(due);
+        self.running = Some(Running { id, started, ends });
         if let Some(view) = self.break_view(now) {
             effects.push(Effect::ShowBreak(view));
         }
+    }
+
+    /// Applies to the running break, and only while its button is enabled.
+    fn command(&mut self, command: Command, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        let (Some(view), Some(index)) = (self.break_view(now), self.running_index()) else {
+            return;
+        };
+        let button = match command {
+            Command::Postpone => view.postpone,
+            Command::Skip => view.skip,
+            Command::EndEarly => view.end_early,
+        };
+        if button != Button::Enabled {
+            return;
+        }
+        match command {
+            Command::Postpone => self.postpone_running(index, now, effects),
+            Command::Skip => {
+                self.slots[index].skips.record(now);
+                self.finish(now, effects);
+            }
+            Command::EndEarly => self.finish(now, effects),
+        }
+    }
+
+    fn postpone_running(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        self.running = None;
+        let delay = Span::from_minutes(self.config.breaks[index].controls.postpone_minutes);
+        let slot = &mut self.slots[index];
+        slot.postpones.record(now);
+        slot.set_due(now.timestamp().checked_add(delay.duration()).ok());
+        let id = slot.id;
+        effects.push(Effect::EndBreak(id));
+        self.count_again(id, now);
     }
 
     fn finish(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
@@ -190,6 +245,10 @@ impl Engine {
             return;
         };
         effects.push(Effect::EndBreak(ended.id));
+        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == ended.id) {
+            slot.postpones.next_occurrence();
+            slot.skips.next_occurrence();
+        }
         self.count_again(ended.id, now);
     }
 
@@ -210,14 +269,17 @@ impl Engine {
         self.unsaved = true;
         for index in 0..self.config.breaks.len() {
             let entry = &self.config.breaks[index];
-            let kept = old_slots
+            let previous = old_slots
                 .iter()
                 .zip(&old.breaks)
-                .find(|(_, before)| before.id == entry.id && same_timing(before, entry))
-                .map(|(slot, _)| *slot);
-            self.slots
-                .push(kept.unwrap_or_else(|| Slot::idle(entry.id)));
-            if kept.is_none() && self.running.is_none_or(|running| running.id != entry.id) {
+                .find(|(_, before)| before.id == entry.id);
+            let mut slot = previous.map_or_else(|| Slot::idle(entry.id), |(slot, _)| *slot);
+            let keeps_countdown = previous.is_some_and(|(_, before)| same_timing(before, entry));
+            if !keeps_countdown {
+                slot.set_due(None);
+            }
+            self.slots.push(slot);
+            if !keeps_countdown && self.running.is_none_or(|running| running.id != entry.id) {
                 self.schedule(index, now);
             }
         }
@@ -249,11 +311,7 @@ impl Engine {
                 self.unsaved = true;
             }
         }
-        self.slots[index] = Slot {
-            id: entry.id,
-            due,
-            deferred: false,
-        };
+        self.slots[index].set_due(due);
     }
 
     fn defer(&mut self, index: usize) {
@@ -269,13 +327,31 @@ impl Engine {
 
     fn break_view(&self, now: &ZonedDateTime) -> Option<BreakView> {
         let running = self.running?;
-        let entry = self.config.break_by_id(running.id)?;
+        let index = self.running_index()?;
+        let (entry, slot) = (&self.config.breaks[index], &self.slots[index]);
+        let controls = &entry.controls;
+        let unlocks = running
+            .started
+            .checked_add(Span::from_secs(controls.lock_seconds).duration())
+            .unwrap_or(running.started);
+        let lock_remaining = until(now.timestamp(), unlocks);
+        let locked = !lock_remaining.is_zero();
         Some(BreakView {
             id: entry.id,
             name: entry.name.clone(),
             duration: entry.duration,
             remaining: until(now.timestamp(), running.ends),
             appearance: entry.appearance,
+            postpone: button(
+                controls.show_postpone,
+                !locked && slot.postpones.allows(&controls.postpone_limit, now),
+            ),
+            skip: button(
+                controls.show_skip,
+                !locked && slot.skips.allows(&controls.skip_limit, now),
+            ),
+            end_early: button(controls.allow_end_early, !locked),
+            lock_remaining,
         })
     }
 }
@@ -286,7 +362,22 @@ impl Slot {
             id,
             due: None,
             deferred: false,
+            postpones: Usage::default(),
+            skips: Usage::default(),
         }
+    }
+
+    fn set_due(&mut self, due: Option<Timestamp>) {
+        self.due = due;
+        self.deferred = false;
+    }
+}
+
+fn button(shown: bool, usable: bool) -> Button {
+    match (shown, usable) {
+        (false, _) => Button::Hidden,
+        (true, false) => Button::Disabled,
+        (true, true) => Button::Enabled,
     }
 }
 
