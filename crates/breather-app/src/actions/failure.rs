@@ -9,6 +9,11 @@ pub enum Failure {
     NoVolumeControl,
     /// The status Core Audio returned.
     Volume(i32),
+    NothingToSay,
+    /// Notifications need the app to run from its bundle.
+    NotInBundle,
+    /// What macOS said, as when notifications are not allowed.
+    Notification(String),
 }
 
 impl Failure {
@@ -19,6 +24,11 @@ impl Failure {
             Self::NoVolumeControl => language.text(Key::NoVolumeControl).to_owned(),
             Self::Volume(status) => {
                 language.format(Key::VolumeFailed, &[("code", &status.to_string())])
+            }
+            Self::NothingToSay => language.text(Key::NothingToSay).to_owned(),
+            Self::NotInBundle => language.text(Key::NotInBundle).to_owned(),
+            Self::Notification(error) => {
+                language.format(Key::NotificationFailed, &[("error", error)])
             }
         }
     }

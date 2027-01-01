@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
 
-use crate::actions::Actions;
+use crate::actions::{Actions, FAILED_LATER};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
@@ -103,6 +103,17 @@ impl Runtime {
             move || {
                 if let Some(runtime) = runtime.upgrade() {
                     runtime.report_save_failures();
+                }
+            },
+        );
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(FAILED_LATER),
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.actions.collect_reports();
                 }
             },
         );

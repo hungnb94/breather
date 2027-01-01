@@ -158,4 +158,7 @@ messages! {
     SoundRefused: "The sound could not be played: {name}", "Không phát được âm thanh: {name}", "无法播放声音：{name}";
     NoVolumeControl: "The sound output has no volume control", "Thiết bị âm thanh không chỉnh được âm lượng", "声音输出设备无法调节音量";
     VolumeFailed: "The volume could not be changed (error {code})", "Không đổi được âm lượng (lỗi {code})", "无法更改音量（错误 {code}）";
+    NothingToSay: "There is no text to speak", "Chưa có câu để đọc", "没有可朗读的内容";
+    NotInBundle: "Notifications work only when Breather runs from its app bundle", "Thông báo chỉ hoạt động khi Breather chạy từ gói ứng dụng", "仅当 Breather 从应用包运行时才能发送通知";
+    NotificationFailed: "The notification was not shown: {error}", "Không hiện được thông báo: {error}", "未能显示通知：{error}";
 }

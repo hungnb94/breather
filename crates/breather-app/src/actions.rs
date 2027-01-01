@@ -2,7 +2,10 @@
 //! holds the break up; its failure is kept for the Settings window.
 
 mod failure;
+mod notifications;
+mod report;
 mod sound;
+mod speech;
 mod volume;
 
 use std::cell::RefCell;
@@ -15,16 +18,25 @@ use breather_core::i18n::Language;
 use objc2::MainThreadMarker;
 
 pub use failure::Failure;
+use notifications::Notifications;
+use report::Reports;
 use sound::Sounds;
+use speech::Speech;
 use volume::Volume;
 
 /// One action of one break.
 pub type ActionKey = (BreakId, ActionId);
 
+/// Posted on the main thread when an action failed after `run` returned.
+pub const FAILED_LATER: &str = "local.breather.Breather.actionFailed";
+
 #[derive(Default)]
 pub struct Actions {
     sounds: Sounds,
     volume: Volume,
+    speech: Speech,
+    notifications: Notifications,
+    reports: Reports,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
 }
@@ -43,25 +55,34 @@ impl Actions {
             }
             ActionKind::SetVolume { percent } => self.volume.set(*percent),
             ActionKind::RestoreVolume => self.volume.restore(),
-            ActionKind::Speak { .. }
-            | ActionKind::Notify { .. }
-            | ActionKind::Flash
-            | ActionKind::Script { .. }
-            | ActionKind::Shortcut { .. } => Ok(()),
+            ActionKind::Speak { text } => self.speech.speak(text, &run.break_name),
+            ActionKind::Notify { title, body } => {
+                self.notifications
+                    .send(title, body, self.reports.reporter(key))
+            }
+            ActionKind::Flash | ActionKind::Script { .. } | ActionKind::Shortcut { .. } => Ok(()),
         };
         self.record(key, result);
     }
 
     fn record(&self, key: ActionKey, result: Result<(), Failure>) {
-        let mut failures = self.failures.borrow_mut();
         match result {
             Ok(()) => {
-                failures.remove(&key);
+                self.failures.borrow_mut().remove(&key);
             }
-            Err(failure) => {
-                eprintln!("an action failed: {}", failure.message(Language::English));
-                failures.insert(key, failure);
-            }
+            Err(failure) => self.keep(key, failure),
+        }
+    }
+
+    fn keep(&self, key: ActionKey, failure: Failure) {
+        eprintln!("an action failed: {}", failure.message(Language::English));
+        self.failures.borrow_mut().insert(key, failure);
+    }
+
+    /// Takes in the failures reported since the last call.
+    pub fn collect_reports(&self) {
+        for (key, failure) in self.reports.take() {
+            self.keep(key, failure);
         }
     }
 
