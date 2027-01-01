@@ -1,4 +1,6 @@
 mod actions;
+mod activity;
+mod activity_list;
 mod appearance;
 mod calendar_filter;
 mod controls;
@@ -36,8 +38,9 @@ use objc2_foundation::{
 };
 
 use crate::notice::Notice;
-use crate::runtime::Runtime;
+use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
+use activity_list::LogList;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_checked};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
@@ -76,6 +79,8 @@ struct Views {
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
+    /// The list of the Activity page, while it is shown.
+    log: RefCell<Option<Retained<LogList>>>,
     /// Whose page is shown.
     shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
@@ -127,6 +132,7 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
             self.follow_calendar();
+            self.read_shown_log();
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -531,12 +537,17 @@ impl Controller {
             self.mtm(),
         );
         let selection = self.ivars().selection.get();
+        let mut log = None;
         let enabled = match selection {
             Selection::Break(id) => config
                 .break_by_id(id)
                 .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
             Selection::Themes => {
                 themes::section(&mut form, &self.ivars().runtime);
+                None
+            }
+            Selection::Activity => {
+                log = Some(activity::section(&mut form, &config, &self.ivars().runtime));
                 None
             }
             Selection::Rules => {
@@ -562,6 +573,17 @@ impl Controller {
         views.failures.replace(failures);
         let same = views.shown.replace(Some(selection)) == Some(selection);
         self.install_page(&view, same);
+        views.log.replace(log);
+        self.read_shown_log();
+    }
+
+    /// Asks for the log anew if the page shows it.
+    fn read_shown_log(&self) {
+        if self.ivars().views.log.borrow().is_some()
+            && let Some(runtime) = self.ivars().runtime.upgrade()
+        {
+            runtime.read_log();
+        }
     }
 
     /// Builds the page again if what it shows of the calendars has changed.
@@ -884,6 +906,13 @@ impl Settings {
     /// Builds the page again after a theme came or went.
     pub fn themes_changed(&self) {
         self.controller.show_page();
+    }
+
+    pub fn log_read(&self, log: ReadLog) {
+        let list = self.controller.ivars().views.log.borrow().clone();
+        if let Some(list) = list {
+            list.show(log);
+        }
     }
 
     pub fn calendar_changed(&self) {

@@ -315,4 +315,28 @@ mod tests {
         assert!(store.append(&mut waiting).is_err());
         assert_eq!(waiting.len(), 1);
     }
+
+    /// Run with `cargo test --release -p breather-core -- --ignored
+    /// --nocapture reading_20_000`.
+    #[test]
+    #[ignore = "a timing, to be run in release mode"]
+    fn reading_20_000_records_takes_under_500_ms() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActivityStore::new(dir.path());
+        let mut written: Vec<_> = (0..20_000)
+            .map(|index| {
+                let (month, day) = (index % 12 + 1, index % 28 + 1);
+                record("Micro", &format!("2026-{month:02}-{day:02}T09:00:00"))
+            })
+            .collect();
+        store.append(&mut written).unwrap();
+
+        let started = std::time::Instant::now();
+        let records = store.load().unwrap();
+        let took = started.elapsed();
+
+        assert_eq!(records.len(), 20_000);
+        println!("read 20 000 records in {took:?}");
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    }
 }

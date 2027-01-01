@@ -40,6 +40,9 @@ impl Stores {
     }
 }
 
+/// Takes the log, or why it cannot be read.
+type LogReply = Box<dyn FnOnce(Result<Vec<Record>, String>) + Send>;
+
 /// Takes a theme's folder away and says whether it did.
 type Removal = Box<dyn FnOnce() -> bool + Send>;
 
@@ -51,6 +54,8 @@ enum Job {
     Record(Record),
     /// Drop what is too old on this day.
     Prune(Date),
+    ReadLog(LogReply),
+    ClearLog,
 }
 
 /// What is still to be written, the newest of each kind.
@@ -62,6 +67,8 @@ struct Pending {
     removals: Vec<(ThemeId, Removal)>,
     records: Vec<Record>,
     prune: Option<Date>,
+    reads: Vec<LogReply>,
+    clear: bool,
 }
 
 impl Pending {
@@ -80,6 +87,12 @@ impl Pending {
                 self.records.drain(..excess);
             }
             Job::Prune(today) => self.prune = Some(today),
+            Job::ReadLog(reply) => self.reads.push(reply),
+            Job::ClearLog => {
+                // What still waits belongs to the log that goes.
+                self.records.clear();
+                self.clear = true;
+            }
         }
     }
 
@@ -90,13 +103,20 @@ impl Pending {
             && self.removals.is_empty()
             && self.records.is_empty()
             && self.prune.is_none()
+            && !self.urgent()
+    }
+
+    /// Whether something is asked of the log, which does not wait for the
+    /// window to close.
+    fn urgent(&self) -> bool {
+        self.clear || !self.reads.is_empty()
     }
 
     /// Takes in what comes during the `window` that a first job opens. A
     /// dropped sender closes it at once.
     fn add_within(&mut self, jobs: &Receiver<Job>, window: Duration) {
         let deadline = Instant::now() + window;
-        loop {
+        while !self.urgent() {
             let left = deadline.saturating_duration_since(Instant::now());
             match jobs.recv_timeout(left) {
                 Ok(job) => self.add(job),
@@ -131,6 +151,20 @@ fn write_pending<T>(
             }
             *failing = true;
         }
+    }
+}
+
+/// Clears the log, appends what waits and then reads, as far as each is asked
+/// for.
+fn work_on_log(pending: &mut Pending, failing: &mut bool, store: &ActivityStore) {
+    if std::mem::take(&mut pending.clear)
+        && let Err(error) = store.clear()
+    {
+        eprintln!("the log was not deleted: {error}");
+    }
+    write_log(pending, failing, store);
+    for reply in pending.reads.drain(..) {
+        reply(store.load().map_err(|error| error.to_string()));
     }
 }
 
@@ -250,7 +284,7 @@ impl Saver {
                     &stores.themes,
                     &on_failure,
                 );
-                write_log(&mut pending, &mut log_failing, &stores.activity);
+                work_on_log(&mut pending, &mut log_failing, &stores.activity);
             }
         });
         Self {
@@ -278,6 +312,16 @@ impl Saver {
     /// Removes from the log what is more than a year older than `today`.
     pub fn prune_log(&self, today: Date) {
         self.send(Job::Prune(today));
+    }
+
+    /// Reads the log on the writer thread, with all that was logged before
+    /// in it, and hands it to `reply` there.
+    pub fn read_log(&self, reply: impl FnOnce(Result<Vec<Record>, String>) + Send + 'static) {
+        self.send(Job::ReadLog(Box::new(reply)));
+    }
+
+    pub fn clear_log(&self) {
+        self.send(Job::ClearLog);
     }
 
     /// Runs `removal` on the writer thread, so that no write of the theme
@@ -409,6 +453,32 @@ mod tests {
 
         let log = ActivityStore::new(dir.path()).load().unwrap();
         assert_eq!(log, [record("2027-01-01T09:00:00")]);
+    }
+
+    #[test]
+    fn a_read_sees_what_was_logged_before_it_and_a_clear_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::start(Stores::in_dir(dir.path()), |_| {});
+        let (sender, logs) = mpsc::channel();
+        let read = |saver: &Saver| {
+            let sender = sender.clone();
+            saver.read_log(move |log| sender.send(log).unwrap());
+            logs.recv_timeout(Duration::from_secs(5)).unwrap().unwrap()
+        };
+        let record = Record {
+            name: "Micro".to_owned(),
+            start: "2027-01-01T09:00:00".parse().unwrap(),
+            offset_secs: 0,
+            secs: 15,
+            outcome: Outcome::Completed,
+        };
+
+        saver.record(record.clone());
+        assert_eq!(read(&saver), [record.clone()]);
+
+        saver.record(record);
+        saver.clear_log();
+        assert_eq!(read(&saver), []);
     }
 
     #[test]
