@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::Rgb;
+use crate::i18n::{Key, Language};
 use crate::schedule::Rng;
 
 /// The ids of the built-in themes.
@@ -85,6 +86,39 @@ pub struct Look {
     pub color: Option<Rgb>,
 }
 
+/// What a break screen draws behind its controls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Scene {
+    /// The backdrop alone.
+    #[default]
+    Simple,
+    Sentence(String),
+}
+
+const REMINDER_SENTENCES: [Key; 10] = [
+    Key::Reminder1,
+    Key::Reminder2,
+    Key::Reminder3,
+    Key::Reminder4,
+    Key::Reminder5,
+    Key::Reminder6,
+    Key::Reminder7,
+    Key::Reminder8,
+    Key::Reminder9,
+    Key::Reminder10,
+];
+
+/// What the break shows. An id that names no theme shows as Simple.
+pub fn built_in_scene(look: &Look, language: Language) -> Scene {
+    match look.theme.as_str() {
+        REMINDERS => {
+            let sentence = REMINDER_SENTENCES[look.round as usize % REMINDER_SENTENCES.len()];
+            Scene::Sentence(language.text(sentence).to_owned())
+        }
+        _ => Scene::Simple,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +151,34 @@ mod tests {
             assert_eq!(picked(&choice(&["a"], order), 5), ("a".to_owned(), 5));
             assert_eq!(picked(&choice(&[], order), 2), (SIMPLE.to_owned(), 2));
         }
+    }
+
+    fn scene(theme: &str, round: u32) -> Scene {
+        let look = Look {
+            theme: ThemeId::new(theme),
+            round,
+            color: None,
+        };
+        built_in_scene(&look, Language::English)
+    }
+
+    #[test]
+    fn reminders_show_one_sentence_a_round_and_then_start_over() {
+        let sentences: std::collections::HashSet<_> = (0..10)
+            .map(|round| match scene(REMINDERS, round) {
+                Scene::Sentence(sentence) => sentence,
+                Scene::Simple => panic!("a sentence is shown"),
+            })
+            .collect();
+
+        assert_eq!(sentences.len(), 10);
+        assert_eq!(scene(REMINDERS, 10), scene(REMINDERS, 0));
+    }
+
+    #[test]
+    fn simple_and_unknown_themes_show_the_backdrop_alone() {
+        assert_eq!(scene(SIMPLE, 0), Scene::Simple);
+        assert_eq!(scene("u123", 0), Scene::Simple);
     }
 
     #[test]

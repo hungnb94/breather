@@ -6,20 +6,22 @@ use breather_core::config::Appearance;
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
+use breather_core::theme::Scene;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearanceCustomization, NSApplication,
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView,
-    NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
+    NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
+    NSBoxType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontWeightRegular,
+    NSLayoutAttribute, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField, NSTitlePosition,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSRect, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
+use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
 use crate::system::timer::{self, Repeat};
@@ -83,6 +85,55 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
+/// Between the controls and the edge of the dark plate behind them.
+const PLATE_PADDING: f64 = 24.0;
+const PLATE_FROM_BOTTOM: f64 = 48.0;
+
+/// The dark box that keeps the controls readable over any theme.
+fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
+    let plate = NSBox::new(mtm);
+    plate.setBoxType(NSBoxType::Custom);
+    plate.setTitlePosition(NSTitlePosition::NoTitle);
+    plate.setBorderWidth(0.0);
+    plate.setCornerRadius(16.0);
+    plate.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
+        0.0, 0.0, 0.0, 0.72,
+    ));
+    plate.setTranslatesAutoresizingMaskIntoConstraints(false);
+    plate
+}
+
+/// Puts the controls at the bottom on a plate, with light texts whatever the
+/// theme and the background are.
+fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainThreadMarker) {
+    // SAFETY: the name is a constant that AppKit initialises before any code
+    // of the process runs.
+    let dark = unsafe { NSAppearanceNameDarkAqua };
+    column.setAppearance(NSAppearance::appearanceNamed(dark).as_deref());
+    let plate = plate(mtm);
+    content.addSubview_positioned_relativeTo(&plate, NSWindowOrderingMode::Below, Some(column));
+    for pin in [
+        column.bottomAnchor().constraintEqualToAnchor_constant(
+            &content.bottomAnchor(),
+            -(PLATE_FROM_BOTTOM + PLATE_PADDING),
+        ),
+        plate
+            .topAnchor()
+            .constraintEqualToAnchor_constant(&column.topAnchor(), -PLATE_PADDING),
+        plate
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&column.bottomAnchor(), PLATE_PADDING),
+        plate
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&column.leadingAnchor(), -PLATE_PADDING),
+        plate
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&column.trailingAnchor(), PLATE_PADDING),
+    ] {
+        pin.setActive(true);
+    }
+}
+
 /// An empty borderless panel above everything, on every space.
 fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
     let this = BreakPanel::alloc(mtm).set_ivars(());
@@ -121,6 +172,8 @@ pub struct Panel {
     appearance: Appearance,
     window: Retained<BreakPanel>,
     backdrop: Option<Retained<NSView>>,
+    /// `None` for the Simple theme.
+    stage: Option<Stage>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
@@ -134,6 +187,7 @@ impl Panel {
     pub fn open(
         overlay: Overlay,
         appearance: Appearance,
+        scene: &Scene,
         target: &OverlayTarget,
         mtm: MainThreadMarker,
     ) -> Self {
@@ -152,10 +206,12 @@ impl Panel {
                 )
             }
         };
+        let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
         let mut panel = Self {
             overlay,
             appearance,
             backdrop: None,
+            stage: Stage::new(scene, bounds, mtm),
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
@@ -193,16 +249,23 @@ impl Panel {
         let Some(content) = self.window.contentView() else {
             return;
         };
+        if let Some(stage) = &self.stage {
+            content.addSubview(stage.view());
+        }
         column.setTranslatesAutoresizingMaskIntoConstraints(false);
         content.addSubview(&column);
         column
             .centerXAnchor()
             .constraintEqualToAnchor(&content.centerXAnchor())
             .setActive(true);
-        column
-            .centerYAnchor()
-            .constraintEqualToAnchor(&content.centerYAnchor())
-            .setActive(true);
+        if self.stage.is_some() {
+            frame_controls(&content, &column, mtm);
+        } else {
+            column
+                .centerYAnchor()
+                .constraintEqualToAnchor(&content.centerYAnchor())
+                .setActive(true);
+        }
     }
 
     pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {

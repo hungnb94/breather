@@ -12,6 +12,7 @@ use breather_core::config::{
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
+use breather_core::theme;
 use breather_core::url::{self, Request};
 use jiff::SignedDuration;
 use objc2::MainThreadMarker;
@@ -531,9 +532,15 @@ impl Runtime {
                     menu_bar.show(view);
                 }
             }
-            Effect::ShowBreak(view) | Effect::UpdateBreak(view) => {
+            Effect::ShowBreak(view) => {
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
-                    overlays.show(view);
+                    let scene = theme::built_in_scene(&view.look, self.language.get());
+                    overlays.open(view, scene);
+                }
+            }
+            Effect::UpdateBreak(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.update(view);
                 }
             }
             Effect::EndBreak(_) => {

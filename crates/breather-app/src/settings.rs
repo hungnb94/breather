@@ -12,6 +12,7 @@ mod rules;
 mod schedule;
 mod sidebar;
 mod start_mode;
+mod theme_choice;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -812,6 +813,7 @@ fn break_page(
     hours::section(form, entry);
     start_mode::section(form, config, entry);
     appearance::section(form, config, entry);
+    theme_choice::section(form, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);
     actions::section(form, config, entry, runtime);

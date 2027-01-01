@@ -266,4 +266,20 @@ messages! {
     SkipBeforeUpper: "Skip before (min)", "Bỏ qua trước (phút)", "提前跳过（分钟）";
     SkipBeforeUpperNote: "Skipped when a break above it in the list is due within this time. Empty turns this off.", "Bỏ qua nếu một giờ nghỉ xếp trên trong danh sách sẽ đến trong khoảng này. Để trống để tắt.", "如果列表中排在上方的休息将在此时间内到来，则跳过。留空表示关闭。";
     RestartAfterUpper: "Count again after a break above it ends", "Đếm lại sau khi giờ nghỉ xếp trên kết thúc", "上方的休息结束后重新计时";
+    Themes: "Themes", "Giao diện", "主题";
+    ThemeSimple: "Simple", "Đơn giản", "简洁";
+    ThemeReminders: "Reminders", "Lời nhắc", "提醒语";
+    ThemeOrderLabel: "Order", "Thứ tự", "顺序";
+    ThemeInTurn: "In turn", "Lần lượt", "依次";
+    ThemeAtRandom: "At random", "Ngẫu nhiên", "随机";
+    Reminder1: "Look at something far away and let your eyes rest there.", "Hãy nhìn một vật ở thật xa và để mắt nghỉ ở đó.", "看向远处的某样东西，让眼睛停在那里休息。";
+    Reminder2: "Stand up and walk to the nearest window.", "Đứng dậy và đi tới cửa sổ gần nhất.", "站起来，走到最近的窗边。";
+    Reminder3: "Let your shoulders drop and unclench your jaw.", "Thả lỏng đôi vai và đừng nghiến chặt hàm.", "放下肩膀，松开牙关。";
+    Reminder4: "A glass of water would do you good now.", "Một cốc nước lúc này sẽ tốt cho bạn.", "现在喝一杯水对你有好处。";
+    Reminder5: "Blink slowly a few times. The screen can wait.", "Chớp mắt chậm vài lần. Màn hình đợi được.", "慢慢眨几下眼睛，屏幕可以等一等。";
+    Reminder6: "Stretch your arms up high, then let them fall.", "Vươn hai tay lên thật cao rồi buông xuống.", "把双臂高高举起，再自然放下。";
+    Reminder7: "Turn your head gently to one side, then to the other.", "Nhẹ nhàng quay đầu sang một bên rồi sang bên kia.", "把头轻轻转向一侧，再转向另一侧。";
+    Reminder8: "Open your hands wide and circle your wrists.", "Xòe rộng bàn tay và xoay cổ tay.", "张开双手，转一转手腕。";
+    Reminder9: "Take three slow breaths before you go back.", "Hít thở chậm ba lần trước khi quay lại.", "回去之前，先慢慢呼吸三次。";
+    Reminder10: "Where are your feet? Rest them flat on the floor.", "Chân bạn đang ở đâu? Đặt cả bàn chân xuống sàn.", "你的脚在哪里？把双脚平放在地上。";
 }

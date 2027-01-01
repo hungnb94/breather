@@ -1,6 +1,7 @@
 mod backdrop;
 mod panel;
 mod prompt;
+mod stage;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
@@ -8,6 +9,7 @@ use std::rc::Weak;
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
 use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
+use breather_core::theme::Scene;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -107,6 +109,8 @@ pub struct Overlays {
     target: Retained<OverlayTarget>,
     language: Cell<Language>,
     view: RefCell<Option<BreakView>>,
+    /// What the theme of that break draws, also on a screen plugged in later.
+    scene: RefCell<Scene>,
     panels: RefCell<Vec<Panel>>,
     /// The question on screen.
     asked: RefCell<Option<PromptView>>,
@@ -124,14 +128,21 @@ impl Overlays {
             target,
             language: Cell::new(language),
             view: RefCell::default(),
+            scene: RefCell::default(),
             panels: RefCell::default(),
             asked: RefCell::default(),
             prompt: OnceCell::new(),
         }
     }
 
-    /// Opens the break's screens, or brings the open ones up to date.
-    pub fn show(&self, view: BreakView) {
+    /// Opens the break's screens.
+    pub fn open(&self, view: BreakView, scene: Scene) {
+        self.scene.replace(scene);
+        self.update(view);
+    }
+
+    /// Brings the open screens up to date.
+    pub fn update(&self, view: BreakView) {
         self.view.replace(Some(view));
         self.refresh();
     }
@@ -184,7 +195,9 @@ impl Overlays {
         for change in changes {
             match change {
                 OverlayChange::Open(overlay) => {
-                    let panel = Panel::open(overlay, view.appearance, &self.target, self.mtm);
+                    let scene = self.scene.borrow();
+                    let panel =
+                        Panel::open(overlay, view.appearance, &scene, &self.target, self.mtm);
                     panel.update(view, self.language.get());
                     let alone = panels.is_empty();
                     panel.show(alone || active.is_some_and(|d| d.id == overlay.display));
