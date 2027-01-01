@@ -207,7 +207,6 @@ impl Runtime {
         }
     }
 
-    /// Changes a theme and has it saved.
     pub fn change_theme(&self, id: &ThemeId, change: impl FnOnce(&mut Theme)) {
         let Some(before) = self.library().get(id).cloned() else {
             return;

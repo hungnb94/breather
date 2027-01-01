@@ -307,7 +307,6 @@ impl Panel {
         }
     }
 
-    /// Moves the controls to the plate at the bottom.
     fn frame(&mut self, mtm: MainThreadMarker) {
         if self.framed.is_none()
             && let Some(centered) = &self.centered

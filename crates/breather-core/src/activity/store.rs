@@ -171,7 +171,6 @@ impl ActivityStore {
         Ok(Month::new())
     }
 
-    /// Removes the whole log.
     pub fn clear(&self) -> Result<(), StoreError> {
         match fs::remove_dir_all(&self.dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(&self.dir)(error)),
@@ -190,12 +189,10 @@ impl ActivityStore {
         self.dir.join(name)
     }
 
-    /// The record files there are, oldest first.
     fn months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
         self.files(|name| month_named(name, EXTENSION))
     }
 
-    /// The app time files there are, oldest first.
     fn app_months(&self) -> Result<BTreeMap<Date, PathBuf>, StoreError> {
         self.files(|name| month_named(name.strip_prefix(APPS_PREFIX)?, APPS_EXTENSION))
     }

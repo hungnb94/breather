@@ -155,7 +155,6 @@ impl Overlays {
         }
     }
 
-    /// Opens the break's screens.
     pub fn open(&self, view: BreakView, scene: Scene) {
         self.end_preview();
         self.scene.replace(scene);

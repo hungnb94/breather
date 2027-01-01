@@ -46,7 +46,6 @@ enum Content {
 pub struct Stage {
     view: Retained<StageView>,
     content: Content,
-    /// Whether the theme is there to be seen.
     ready: bool,
 }
 
@@ -109,7 +108,6 @@ impl Stage {
         })
     }
 
-    /// Whether the theme is there to be seen.
     pub fn ready(&self) -> bool {
         self.ready
     }
