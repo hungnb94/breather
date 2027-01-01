@@ -99,7 +99,7 @@ fn axis_marks(days: usize) -> Vec<(usize, f64)> {
     let step = if days > 7 { DAYS_PER_DATE } else { 1 };
     let width = column_width(days);
     (0..days)
-        .filter(|place| (days - 1 - place) % step == 0)
+        .filter(|place| (days - 1 - place).is_multiple_of(step))
         .map(|place| {
             let center = place as f64 * (width + GAP) + width / 2.0;
             let start = center - AXIS_LABEL_WIDTH / 2.0;
