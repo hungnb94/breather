@@ -1,4 +1,5 @@
 mod menu_bar;
+mod overlay;
 mod runtime;
 mod system;
 
@@ -115,6 +116,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         &NSString::from_str("Breaks must start on time"),
     );
     runtime.show_menu_bar(mtm);
+    runtime.prepare_overlays(mtm);
     runtime.watch_system();
     runtime.tick();
     app.run();

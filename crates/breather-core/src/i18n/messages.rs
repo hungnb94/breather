@@ -48,4 +48,8 @@ messages! {
     Resume: "Resume", "Tiếp tục", "继续";
     Reset: "Reset Breaks", "Đặt lại giờ nghỉ", "重置休息";
     MinutesShort: "{minutes} min", "{minutes} phút", "{minutes} 分钟";
+    Postpone: "Postpone", "Hoãn", "推迟";
+    Skip: "Skip", "Bỏ qua", "跳过";
+    EndBreak: "End Break", "Kết thúc", "结束休息";
+    ButtonsUnlockIn: "Buttons unlock in {time}", "Nút mở khóa sau {time}", "{time} 后可使用按钮";
 }

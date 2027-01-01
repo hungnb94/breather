@@ -18,6 +18,7 @@ use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 
 use crate::menu_bar::{Action, MenuBar};
+use crate::overlay::Overlays;
 use crate::system::clock::{self, Mark};
 use crate::system::idle;
 use crate::system::presence::{self, Signal};
@@ -95,6 +96,7 @@ pub struct Runtime {
     saver: RefCell<Option<Saver>>,
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
+    overlays: RefCell<Option<Overlays>>,
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
@@ -114,6 +116,7 @@ impl Runtime {
             saver: RefCell::new(Some(saver)),
             menu_bar: RefCell::default(),
             language: Cell::new(language),
+            overlays: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
         })
@@ -153,6 +156,11 @@ impl Runtime {
     pub fn show_menu_bar(self: &Rc<Self>, mtm: MainThreadMarker) {
         let menu_bar = MenuBar::new(Rc::downgrade(self), self.language.get(), mtm);
         self.menu_bar.replace(Some(menu_bar));
+    }
+
+    pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), mtm);
+        self.overlays.replace(Some(overlays));
     }
 
     pub fn run_action(self: &Rc<Self>, action: Action) {
@@ -242,8 +250,16 @@ impl Runtime {
                     menu_bar.show(view);
                 }
             }
-            // Nothing draws a break yet.
-            Effect::ShowBreak(_) | Effect::UpdateBreak(_) | Effect::EndBreak(_) => {}
+            Effect::ShowBreak(view) | Effect::UpdateBreak(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.show(view);
+                }
+            }
+            Effect::EndBreak(_) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.end();
+                }
+            }
         }
     }
 

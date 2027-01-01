@@ -1,6 +1,7 @@
 pub mod clock;
 pub mod idle;
 pub mod presence;
+pub mod screens;
 
 use std::fs::{self, File, TryLockError};
 use std::io;
