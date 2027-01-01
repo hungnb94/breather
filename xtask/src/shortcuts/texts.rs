@@ -16,6 +16,8 @@ const fn text(english: &'static str, vietnamese: &'static str, chinese: &'static
     }
 }
 
+const APP_NAME: &str = "Breather";
+
 const TEXTS: &[Text] = &[
     text("Break", "Giờ nghỉ", "休息"),
     text("Start Break", "Bắt đầu nghỉ", "开始休息"),
@@ -96,6 +98,20 @@ const TEXTS: &[Text] = &[
     text("Paused", "Đang tạm dừng", "已暂停"),
     text("On Screen", "Đang hiện", "正在显示"),
     text("Due", "Lúc đến", "到来时间"),
+    text(APP_NAME, APP_NAME, APP_NAME),
+    text(
+        "Meets the Focus condition in the rules of Breather.",
+        "Làm điều kiện Focus trong quy tắc của Breather thỏa mãn.",
+        "使 Breather 规则中的专注模式条件成立。",
+    ),
+    text(
+        "Apply the rules for a Focus",
+        "Áp dụng quy tắc cho Focus",
+        "应用专注模式规则",
+    ),
+    text("Rules for a Focus", "Quy tắc cho Focus", "专注模式规则"),
+    text("On", "Bật", "开"),
+    text("Off", "Tắt", "关"),
 ];
 
 /// Each language with its `Localizable.strings`.
@@ -124,7 +140,7 @@ mod tests {
     use crate::bundle::run;
 
     /// Every literal in these files is shown to the user.
-    const SHOWN: [&str; 2] = ["Actions.swift", "Breaks.swift"];
+    const SHOWN: [&str; 3] = ["Actions.swift", "Breaks.swift", "FocusFilter.swift"];
 
     fn literals(source: &str) -> Vec<&str> {
         source
@@ -148,7 +164,7 @@ mod tests {
 
     #[test]
     fn every_text_is_translated() {
-        for text in TEXTS {
+        for text in TEXTS.iter().filter(|text| text.english != APP_NAME) {
             for translated in [text.vietnamese, text.chinese] {
                 assert!(!translated.is_empty(), "{}", text.english);
                 assert_ne!(translated, text.english);

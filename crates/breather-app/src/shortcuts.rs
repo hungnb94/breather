@@ -60,9 +60,19 @@ thread_local! {
     static DESK: RefCell<Desk> = const { RefCell::new(Desk::Waiting(Vec::new())) };
 }
 
-/// Hands `handler` every request that waited and those to come.
+#[cfg(feature = "shortcuts")]
+// SAFETY: the signature is the one in `shortcuts/Bridge.swift`. It only starts a
+// task, so no call of it can be unsound.
+unsafe extern "C" {
+    safe fn breather_report_focus();
+}
+
+/// Hands `handler` every request that waited and those to come. Whether a Focus
+/// is on already comes soon after, as a request of its own.
 pub fn open(handler: impl Fn(Request, Reply) + 'static) {
     DESK.with(|desk| open_desk(desk, Rc::new(handler)));
+    #[cfg(feature = "shortcuts")]
+    breather_report_focus();
 }
 
 /// Refuses every request that waits and those to come.

@@ -1,4 +1,5 @@
-// What the Rust side of the app offers to the Swift side.
+// What the Rust side of the app offers to the Swift side. The other way there
+// is only `breather_report_focus` in Bridge.swift.
 
 #include <stddef.h>
 #include <stdint.h>

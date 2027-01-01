@@ -5,6 +5,7 @@ struct Request: Encodable {
     private let ask: String
     private var id: Int?
     private var minutes: Int?
+    private var active: Bool?
 
     static let breaks = Request(ask: "breaks")
     static let skip = Request(ask: "skip")
@@ -35,6 +36,10 @@ struct Request: Encodable {
 
     static func due(_ target: BreakEntity, minutes: Int) -> Request {
         Request(ask: "due_in", id: target.id, minutes: minutes)
+    }
+
+    static func focus(active: Bool) -> Request {
+        Request(ask: "focus", active: active)
     }
 
     func carryOut() async throws {
@@ -93,6 +98,13 @@ extension BreakEntity {
     static func gone(_ id: Int) -> BreakEntity {
         BreakEntity(id: id, name: "#\(id)")
     }
+}
+
+/// Tells the app whether its filter is on, which macOS does not do for a Focus
+/// that was on before the app started.
+@_cdecl("breather_report_focus")
+func reportFocus() {
+    Task { try? await FocusFilter.report() }
 }
 
 private func send(_ request: Request) async throws -> Reply {
