@@ -1,6 +1,5 @@
 use super::{BreakConfig, Config, MICRO, NORMAL};
 
-/// Which of the sample breaks the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Samples {
     pub normal: bool,

@@ -49,7 +49,6 @@ impl Tools {
     }
 }
 
-/// What `xcrun` prints, or `None` when it finds nothing.
 fn xcrun(args: &[&str]) -> Option<String> {
     let output = Command::new("xcrun").args(args).output().ok()?;
     let printed = String::from_utf8(output.stdout).ok()?;

@@ -70,7 +70,6 @@ pub struct BreakStatus {
     pub due: Option<Timestamp>,
 }
 
-/// Why nothing was done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     Malformed,
