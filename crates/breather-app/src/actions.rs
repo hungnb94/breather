@@ -34,10 +34,10 @@ use volume::Volume;
 pub type ActionKey = (BreakId, ActionId);
 
 /// Posted on the main thread when an action failed after `run` returned.
-pub const FAILED_LATER: &str = "local.breather.Breather.actionFailed";
+pub const FAILED_LATER: &str = "io.github.hungnb94.breather.actionFailed";
 
 /// Posted on the main thread when the script of a rule has answered.
-pub const SCRIPT_CHECKED: &str = "local.breather.Breather.scriptChecked";
+pub const SCRIPT_CHECKED: &str = "io.github.hungnb94.breather.scriptChecked";
 
 #[derive(Default)]
 pub struct Actions {

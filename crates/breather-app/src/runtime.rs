@@ -41,7 +41,7 @@ const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 // A floor, so that a due time that cannot be resolved does not spin the CPU.
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
-const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
+const SAVE_FAILED: &str = "io.github.hungnb94.breather.saveFailed";
 
 /// Posting from the writer would wait for the main thread, which waits for the
 /// writer when the app quits.

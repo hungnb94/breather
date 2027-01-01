@@ -6,7 +6,7 @@ use std::process::Command;
 
 pub const BUNDLE_NAME: &str = "Breather.app";
 const EXECUTABLE: &str = "Breather";
-const BUNDLE_ID: &str = "local.breather.Breather";
+const BUNDLE_ID: &str = "io.github.hungnb94.breather";
 const URL_SCHEME: &str = "breather";
 const MINIMUM_MACOS: &str = "26.0";
 

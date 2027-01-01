@@ -21,7 +21,7 @@ use super::post_on_main;
 use super::presence::Observer;
 
 /// Posted on the main thread when the events were read.
-pub const CALENDAR_READ: &str = "local.breather.Breather.calendarRead";
+pub const CALENDAR_READ: &str = "io.github.hungnb94.breather.calendarRead";
 
 /// How far ahead events are read.
 const AHEAD: Duration = Duration::from_secs(48 * 3600);

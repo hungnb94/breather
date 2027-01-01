@@ -44,7 +44,7 @@ const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
 /// Carries the id of a dragged break.
-const DRAGGED_BREAK: &str = "local.breather.Breather.break";
+const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
 define_class!(
     // SAFETY: `NSView` may be subclassed and `FlippedView` does not implement

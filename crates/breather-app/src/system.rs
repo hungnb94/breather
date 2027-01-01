@@ -24,7 +24,7 @@ use objc2_foundation::{
     NSNotificationSuspensionBehavior, NSOperationQueue, NSString,
 };
 
-const SHOW_REQUEST: &str = "local.breather.Breather.show";
+const SHOW_REQUEST: &str = "io.github.hungnb94.breather.show";
 
 /// Where the configuration lives. `None` without a home directory.
 pub fn data_dir() -> Option<PathBuf> {
