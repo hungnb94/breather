@@ -4,6 +4,7 @@ use jiff::{SignedDuration, civil};
 use serde::{Deserialize, Serialize};
 
 use super::{ConfigError, Field};
+use crate::schedule::ActiveHours;
 
 const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
 const INTERVAL_SECS: RangeInclusive<u32> = 1..=7 * 24 * 3600;
@@ -146,6 +147,7 @@ pub struct BreakConfig {
     pub enabled: bool,
     pub duration: Span,
     pub schedule: Schedule,
+    pub active_hours: ActiveHours,
     pub appearance: Appearance,
     pub controls: Controls,
     pub natural_break: NaturalBreak,
@@ -162,6 +164,7 @@ impl BreakConfig {
                 interval: Span::from_minutes(60),
                 from: Anchor::BreakEnd,
             },
+            active_hours: ActiveHours::default(),
             appearance: Appearance {
                 screens: ScreenScope::All,
                 background: Background::Color {

@@ -6,6 +6,10 @@
       "enabled": false,
       "duration": 420,
       "schedule": { "type": "random", "min": 1200, "max": 2400, "from": "break_start" },
+      "active_hours": {
+        "days": [true, false, true, false, true, false, false],
+        "range": { "start": "22:00:00", "end": "06:30:00" }
+      },
       "appearance": {
         "screens": "active",
         "background": { "type": "color", "color": { "red": 1, "green": 2, "blue": 3 } },
@@ -30,6 +34,7 @@
       "enabled": true,
       "duration": 30,
       "schedule": { "type": "hourly", "minutes": [5, 35] },
+      "active_hours": { "days": [true, true, true, true, true, true, true], "range": null },
       "appearance": {
         "screens": "all",
         "background": { "type": "blur" },
