@@ -1,6 +1,7 @@
 use jiff::SignedDuration;
 
 use super::*;
+use crate::config::NaturalBreak;
 
 pub(super) struct Harness {
     pub engine: Engine,
@@ -455,4 +456,65 @@ fn reset_counts_every_break_again() {
     command(&mut harness, Command::Reset);
 
     assert_eq!(status(&harness), next("a", 600));
+}
+
+/// Ticks every 5 s for `secs` while the input stays untouched, then once with
+/// the user back.
+fn stay_away(harness: &mut Harness, secs: u64) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for passed in (5..=secs).step_by(5) {
+        harness.skip_ahead(5);
+        effects.extend(harness.send(Event::Tick {
+            idle: Duration::from_secs(passed),
+        }));
+    }
+    effects.extend(harness.tick());
+    effects
+}
+
+/// A 10-minute break with 200 s left, left alone for 300 s.
+fn time_left_after_a_rest(mode: NaturalBreak) -> Status {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = mode;
+    let mut harness = Harness::new(config);
+    harness.run(400);
+
+    assert_eq!(stay_away(&mut harness, 300), []);
+    status(&harness)
+}
+
+#[test]
+fn a_natural_break_follows_the_choice_of_the_break() {
+    assert_eq!(time_left_after_a_rest(NaturalBreak::Pause), next("a", 200));
+    assert_eq!(
+        time_left_after_a_rest(NaturalBreak::CountBack),
+        next("a", 500)
+    );
+    assert_eq!(
+        time_left_after_a_rest(NaturalBreak::ResetAfter { minutes: 5 }),
+        next("a", 600)
+    );
+}
+
+#[test]
+fn an_ignored_rest_does_not_delay_the_break() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::Ignore;
+    let mut harness = Harness::new(config);
+    harness.run(400);
+
+    let effects = stay_away(&mut harness, 200);
+
+    assert_eq!(running_view(&effects).name, "a");
+}
+
+#[test]
+fn under_half_a_minute_without_input_is_not_a_rest() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::Pause;
+    let mut harness = Harness::new(config);
+
+    stay_away(&mut harness, 25);
+
+    assert_eq!(status(&harness), next("a", 575));
 }

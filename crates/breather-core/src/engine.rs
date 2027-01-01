@@ -8,6 +8,7 @@ use std::time::Duration;
 use jiff::{Timestamp, ZonedDateTime};
 
 use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Schedule, Span};
+use crate::idle::{AWAY_AFTER, Credit, Rest, credit};
 use crate::limits::Usage;
 use crate::schedule::{Rng, next_due, next_due_within};
 
@@ -82,6 +83,9 @@ pub struct Engine {
     slots: Vec<Slot>,
     running: Option<Running>,
     pause: Option<command::Pause>,
+    rest: Option<Rest>,
+    /// A rest cannot reach back before this: a break or a pause ended here.
+    rest_floor: Timestamp,
     menu: Option<MenuView>,
     rng: Rng,
     unsaved: bool,
@@ -99,6 +103,8 @@ impl Engine {
             slots,
             running: None,
             pause: None,
+            rest: None,
+            rest_floor: now.timestamp(),
             menu: None,
             rng: Rng::new(seed),
             unsaved: false,
@@ -116,7 +122,7 @@ impl Engine {
     pub fn handle(&mut self, now: &ZonedDateTime, event: Event) -> Vec<Effect> {
         let mut effects = Vec::new();
         match event {
-            Event::Tick { .. } => self.tick(now, &mut effects),
+            Event::Tick { idle } => self.tick(now, idle, &mut effects),
             Event::ConfigChanged(config) => self.reconfigure(config, now, &mut effects),
             Event::Command(command) => self.command(command, now, &mut effects),
         }
@@ -149,7 +155,7 @@ impl Engine {
         })
     }
 
-    fn tick(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+    fn tick(&mut self, now: &ZonedDateTime, idle: Duration, effects: &mut Vec<Effect>) {
         if self
             .running
             .is_some_and(|running| now.timestamp() >= running.ends)
@@ -158,6 +164,7 @@ impl Engine {
         }
         self.end_expired_pause(now);
         let shown_before = self.running.map(|running| running.id);
+        self.follow_rest(now, idle);
         if self.pause.is_none() {
             self.start_due(now, effects);
         }
@@ -166,6 +173,48 @@ impl Engine {
             && let Some(view) = self.break_view(now)
         {
             effects.push(Effect::UpdateBreak(view));
+        }
+    }
+
+    /// Credits time without input to the countdowns, counted back to the last
+    /// input. A running break or a pause is not such a rest.
+    fn follow_rest(&mut self, now: &ZonedDateTime, idle: Duration) {
+        let now_at = now.timestamp();
+        if self.running.is_some() || self.pause.is_some() {
+            self.rest = None;
+            return;
+        }
+        let last_input = now_at.checked_sub(idle).unwrap_or(now_at);
+        let (mut rest, goes_on) = match self.rest.take() {
+            Some(rest) => (rest, idle >= AWAY_AFTER),
+            None if idle >= AWAY_AFTER => (Rest::starting(last_input.max(self.rest_floor)), true),
+            None => return,
+        };
+        let end = if goes_on { now_at } else { last_input };
+        self.credit_rest(rest.extend_to(end), now);
+        self.rest = goes_on.then_some(rest);
+    }
+
+    fn credit_rest(&mut self, rested: (Duration, Duration), now: &ZonedDateTime) {
+        for index in 0..self.slots.len() {
+            let entry = &self.config.breaks[index];
+            let cycle = match entry.schedule {
+                Schedule::Every { interval, .. } => interval,
+                Schedule::Random { max, .. } => max,
+                Schedule::Once { .. } | Schedule::Manual | Schedule::Hourly { .. } => continue,
+            };
+            let Some(due) = self.slots[index].due else {
+                continue;
+            };
+            let cycle = Duration::from_secs(u64::from(cycle.as_secs()));
+            match credit(entry.natural_break, due, cycle, rested, now.timestamp()) {
+                Credit::Due(moved) => self.slots[index].due = Some(moved),
+                Credit::CountAgain => {
+                    self.slots[index].postpones.next_occurrence();
+                    self.slots[index].skips.next_occurrence();
+                    self.schedule(index, now);
+                }
+            }
         }
     }
 
@@ -231,6 +280,7 @@ impl Engine {
             return;
         };
         effects.push(Effect::EndBreak(ended.id));
+        self.rest_floor = now.timestamp();
         if let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == ended.id) {
             slot.postpones.next_occurrence();
             slot.skips.next_occurrence();

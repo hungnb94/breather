@@ -190,6 +190,7 @@ impl Engine {
         let Some(pause) = self.pause.take() else {
             return;
         };
+        self.rest_floor = now.timestamp();
         for index in 0..self.slots.len() {
             match self.config.breaks[index].schedule {
                 Schedule::Every { .. } | Schedule::Random { .. } => {
