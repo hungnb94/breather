@@ -267,12 +267,9 @@ fn taken_part_in(event: &EKEvent) -> Option<CalendarEvent> {
         Some(CalendarEvent {
             calendar: event.calendar()?.calendarIdentifier().to_string(),
             title: composed(&event.title()),
-            location: event.location().map_or_else(String::new, |s| composed(&s)),
-            notes: event.notes().map_or_else(String::new, |s| composed(&s)),
-            url: event
-                .URL()
-                .and_then(|url| url.absoluteString())
-                .map_or_else(String::new, |s| composed(&s)),
+            location: text_of(event.location()),
+            notes: text_of(event.notes()),
+            url: text_of(event.URL().and_then(|url| url.absoluteString())),
             start: timestamp(&event.startDate())?,
             end: timestamp(&event.endDate())?,
         })
@@ -283,6 +280,11 @@ fn taken_part_in(event: &EKEvent) -> Option<CalendarEvent> {
 /// however it was typed.
 pub fn composed(text: &NSString) -> String {
     text.precomposedStringWithCanonicalMapping().to_string()
+}
+
+/// Empty for a text the event does not have.
+fn text_of(field: Option<Retained<NSString>>) -> String {
+    field.map_or_else(String::new, |text| composed(&text))
 }
 
 fn timestamp(date: &NSDate) -> Option<Timestamp> {
