@@ -111,6 +111,9 @@ fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
     window.setHidesOnDeactivate(false);
+    // An alert can be up when a break is due. The buttons and Cmd+Q must
+    // still reach the break screen.
+    window.setWorksWhenModal(true);
     window.setOpaque(false);
     window.setBackgroundColor(Some(&NSColor::clearColor()));
     window
