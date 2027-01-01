@@ -23,12 +23,16 @@ const SPACE: u16 = 49;
 const DELETE: u16 = 51;
 const ESCAPE: u16 = 53;
 const FORWARD_DELETE: u16 = 117;
+const HOME: u16 = 115;
+const PAGE_UP: u16 = 116;
+const END: u16 = 119;
+const PAGE_DOWN: u16 = 121;
 const LEFT: u16 = 123;
 const RIGHT: u16 = 124;
 const DOWN: u16 = 125;
 const UP: u16 = 126;
 /// The keys that write no letter to name them by.
-const SYMBOL_KEYS: [(u16, &str); 9] = [
+const SYMBOL_KEYS: [(u16, &str); 13] = [
     (RETURN, "↩"),
     (TAB, "⇥"),
     (SPACE, "␣"),
@@ -38,6 +42,10 @@ const SYMBOL_KEYS: [(u16, &str); 9] = [
     (RIGHT, "→"),
     (DOWN, "↓"),
     (UP, "↑"),
+    (HOME, "↖"),
+    (END, "↘"),
+    (PAGE_UP, "⇞"),
+    (PAGE_DOWN, "⇟"),
 ];
 const FUNCTION_KEYS: [(u16, &str); 20] = [
     (122, "F1"),
@@ -86,14 +94,26 @@ fn pressed(key_code: u16, modifiers: Modifiers, typed: &str) -> Pressed {
     if !held && function.is_none() {
         return Pressed::Ignore;
     }
-    let key = function
-        .or_else(|| name_in(&SYMBOL_KEYS, key_code))
-        .map_or_else(|| typed.to_uppercase(), str::to_owned);
+    let key = match function.or_else(|| name_in(&SYMBOL_KEYS, key_code)) {
+        Some(name) => name.to_owned(),
+        None if is_written(typed) => typed.to_uppercase(),
+        None => return Pressed::Ignore,
+    };
     Pressed::Record(Hotkey {
         key_code,
         modifiers,
         key,
     })
+}
+
+/// Whether `typed` can be seen. macOS gives the keys without a letter control
+/// or private-use characters.
+fn is_written(typed: &str) -> bool {
+    let private = '\u{e000}'..='\u{f8ff}';
+    !typed.is_empty()
+        && !typed
+            .chars()
+            .any(|c| c.is_control() || private.contains(&c))
 }
 
 fn name_in(keys: &[(u16, &'static str)], key_code: u16) -> Option<&'static str> {
@@ -387,6 +407,21 @@ mod tests {
         assert_eq!(shown(&recorded(11, OPTION, "b")), "⌥B");
         assert_eq!(shown(&recorded(96, Modifiers::default(), "")), "F5");
         assert_eq!(shown(&recorded(ESCAPE, OPTION, "")), "⌥⎋");
+    }
+
+    #[test]
+    fn a_key_without_a_letter_shows_its_symbol_or_is_ignored() {
+        for (key_code, typed, expected) in [
+            (HOME, "\u{f729}", "⌥↖"),
+            (END, "\u{f72b}", "⌥↘"),
+            (PAGE_UP, "\u{f72c}", "⌥⇞"),
+            (PAGE_DOWN, "\u{f72d}", "⌥⇟"),
+        ] {
+            assert_eq!(shown(&recorded(key_code, OPTION, typed)), expected);
+        }
+        for typed in ["", "\u{f746}", "\u{3}"] {
+            assert_eq!(pressed(114, OPTION, typed), Pressed::Ignore, "{typed:?}");
+        }
     }
 
     #[test]
