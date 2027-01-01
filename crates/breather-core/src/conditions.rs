@@ -58,10 +58,10 @@ impl Snapshot {
     pub fn meets(&self, condition: &Condition, now: Timestamp) -> bool {
         match condition {
             Condition::AppInFront { app } => {
-                !app.bundle_id.is_empty() && self.front_app.as_ref() == Some(&app.bundle_id)
+                app.is_chosen() && self.front_app.as_ref() == Some(&app.bundle_id)
             }
             Condition::AppRunning { app } => {
-                !app.bundle_id.is_empty() && self.running_apps.contains(&app.bundle_id)
+                app.is_chosen() && self.running_apps.contains(&app.bundle_id)
             }
             Condition::FullScreen => self.full_screen,
             Condition::ScreenSaver => self.screen_saver,
@@ -104,8 +104,8 @@ impl Config {
         let mut needs = Needs::default();
         for rule in self.rules.iter().filter(|rule| rule.enabled) {
             match &rule.condition {
-                Condition::AppInFront { app } => needs.front_app |= !app.bundle_id.is_empty(),
-                Condition::AppRunning { app } if !app.bundle_id.is_empty() => {
+                Condition::AppInFront { app } => needs.front_app |= app.is_chosen(),
+                Condition::AppRunning { app } if app.is_chosen() => {
                     needs.apps.push(app.bundle_id.clone());
                 }
                 Condition::FullScreen => needs.full_screen = true,

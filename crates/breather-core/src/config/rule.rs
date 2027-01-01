@@ -74,6 +74,12 @@ pub struct CalendarFilter {
     pub keywords: String,
 }
 
+impl AppRef {
+    pub(crate) fn is_chosen(&self) -> bool {
+        !self.bundle_id.is_empty()
+    }
+}
+
 impl AppliesTo {
     pub fn includes(&self, id: BreakId) -> bool {
         match self {
