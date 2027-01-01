@@ -32,6 +32,7 @@ impl ConfigStore {
             return Ok(Loaded {
                 config,
                 notice: None,
+                first_run: false,
             });
         }
         let backup = self.inspect(BACKUP)?;
@@ -39,6 +40,7 @@ impl ConfigStore {
             return Ok(Loaded {
                 config: Config::default(),
                 notice: None,
+                first_run: true,
             });
         }
 
@@ -52,10 +54,12 @@ impl ConfigStore {
             Found::Good(config) => Loaded {
                 config,
                 notice: Some(LoadNotice::Restored { kept }),
+                first_run: false,
             },
             Found::Missing | Found::Damaged => Loaded {
                 config: Config::default(),
                 notice: Some(LoadNotice::Reset { kept }),
+                first_run: false,
             },
         })
     }
