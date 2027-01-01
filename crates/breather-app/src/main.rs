@@ -151,9 +151,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Alerts may be needed before the configuration says otherwise.
     system::show_dock_icon(false, mtm);
     let store = ConfigStore::new(dir);
-    let Some(loaded) = load(&store, mtm) else {
+    let Some(mut loaded) = load(&store, mtm) else {
         return Ok(());
     };
+    // The user can remove the app from the login items in System Settings.
+    loaded.config.general.launch_at_login &= system::login_item::is_enabled();
 
     let general = &loaded.config.general;
     let language = Language::resolve(general.language, &system::preferred_languages());

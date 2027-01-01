@@ -102,6 +102,11 @@ impl Overlays {
         self.refresh();
     }
 
+    pub fn set_language(&self, language: Language) {
+        self.language.set(language);
+        self.refresh();
+    }
+
     pub fn end(&self) {
         self.view.take();
         for panel in self.panels.take() {

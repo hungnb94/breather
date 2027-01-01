@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use block2::RcBlock;
-use breather_core::config::Config;
+use breather_core::config::{Config, General};
 use breather_core::engine::{Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
@@ -23,9 +23,8 @@ use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
-use crate::system::idle;
 use crate::system::presence::{self, Signal, on_main_queue};
-use crate::system::screens;
+use crate::system::{self, idle, login_item, screens};
 use saver::Saver;
 
 // A smaller step is the wall clock being kept in sync.
@@ -182,7 +181,54 @@ impl Runtime {
     }
 
     pub fn apply_config(self: &Rc<Self>, config: Config) {
+        let before = self.engine.borrow().config().general.clone();
         self.dispatch(Event::ConfigChanged(config));
+        self.apply_general(&before);
+    }
+
+    /// Carries out the changes of the General page outside the break rules.
+    fn apply_general(self: &Rc<Self>, before: &General) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let now = self.engine.borrow().config().general.clone();
+        let settings = self.settings.borrow().clone();
+        if before.language != now.language {
+            self.relocalize(now.language, mtm);
+        }
+        if before.hide_dock_icon != now.hide_dock_icon {
+            let visible = settings.as_ref().filter(|settings| settings.is_visible());
+            system::show_dock_icon(!now.hide_dock_icon, mtm);
+            // Changing the policy can send the window to the back.
+            if let Some(settings) = visible {
+                settings.show();
+            }
+        }
+        if before.launch_at_login != now.launch_at_login
+            && let Err(error) = login_item::set_enabled(now.launch_at_login)
+        {
+            let mut config = self.config();
+            config.general.launch_at_login = before.launch_at_login;
+            self.dispatch(Event::ConfigChanged(config));
+            self.show_notice(&Notice::login_item_failed(&error, self.language.get()));
+        }
+    }
+
+    fn relocalize(&self, choice: Option<Language>, mtm: MainThreadMarker) {
+        let language = Language::resolve(choice, &system::preferred_languages());
+        self.language.set(language);
+        let app = NSApplication::sharedApplication(mtm);
+        crate::install_main_menu(&app, language, mtm);
+        if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+            menu_bar.set_language(language);
+        }
+        if let Some(overlays) = self.overlays.borrow().as_ref() {
+            overlays.set_language(language);
+        }
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.relocalize(language);
+        }
     }
 
     /// Applies `change` to a fresh copy of the configuration, because the

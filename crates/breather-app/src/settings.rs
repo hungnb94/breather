@@ -1,6 +1,7 @@
 mod appearance;
 mod controls;
 mod form;
+mod general;
 mod hours;
 mod natural_break;
 mod schedule;
@@ -56,14 +57,16 @@ define_class!(
 #[derive(Default)]
 struct Views {
     window: OnceCell<Retained<NSWindow>>,
-    table: OnceCell<Retained<NSTableView>>,
-    detail: OnceCell<Retained<NSScrollView>>,
+    table: RefCell<Option<Retained<NSTableView>>>,
+    detail: RefCell<Option<Retained<NSScrollView>>>,
     /// The buttons that need a selected break.
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<Retained<NSButton>>>,
     /// Kept while the control whose action replaced it still runs.
     previous_page: RefCell<Option<Retained<NSView>>>,
+    /// The same for the whole content, replaced when the language changes.
+    previous_content: RefCell<Option<Retained<NSView>>>,
 }
 
 struct Ivars {
@@ -374,7 +377,7 @@ impl Controller {
             selected = Some(0);
         }
         ivars.rows.replace(rows);
-        let Some(table) = ivars.views.table.get() else {
+        let Some(table) = ivars.views.table.borrow().clone() else {
             return;
         };
         ivars.filling.set(true);
@@ -391,7 +394,7 @@ impl Controller {
 
     fn follow_table(&self) {
         let ivars = self.ivars();
-        let Some(table) = ivars.views.table.get() else {
+        let Some(table) = ivars.views.table.borrow().clone() else {
             return;
         };
         let chosen = usize::try_from(table.selectedRow())
@@ -428,7 +431,7 @@ impl Controller {
                 .break_by_id(id)
                 .map(|entry| break_page(&mut form, &config, entry)),
             Selection::General => {
-                form.heading(Key::General);
+                general::section(&mut form, &config);
                 None
             }
         };
@@ -440,7 +443,7 @@ impl Controller {
 
     fn install_page(&self, page: &NSStackView) {
         let views = &self.ivars().views;
-        let Some(scroll) = views.detail.get() else {
+        let Some(scroll) = views.detail.borrow().clone() else {
             return;
         };
         // SAFETY: `initWithFrame:` is the initialiser of `NSView`.
@@ -496,28 +499,36 @@ impl Controller {
         };
         // SAFETY: the controller owns the window, so closing must not release it.
         unsafe { window.setReleasedWhenClosed(false) };
+        window.setAutorecalculatesKeyViewLoop(true);
+        window.center();
+        self.fill_window(&window);
+        let _ = self.ivars().views.window.set(window);
+    }
+
+    /// Builds the title and the content of the window in the current language.
+    fn fill_window(&self, window: &NSWindow) {
+        let mtm = self.mtm();
         window.setTitle(&NSString::from_str(
             self.language().text(Key::SettingsTitle),
         ));
-        window.setAutorecalculatesKeyViewLoop(true);
-        window.center();
-        if let Some(content) = window.contentView() {
-            self.build_sidebar(&content);
-            let detail = NSScrollView::initWithFrame(
-                NSScrollView::alloc(mtm),
-                frame(
-                    SIDEBAR_WIDTH + 24.0,
-                    12.0,
-                    WINDOW.width - SIDEBAR_WIDTH - 36.0,
-                    WINDOW.height - 24.0,
-                ),
-            );
-            detail.setHasVerticalScroller(true);
-            detail.setDrawsBackground(false);
-            content.addSubview(&detail);
-            let _ = self.ivars().views.detail.set(detail);
-        }
-        let _ = self.ivars().views.window.set(window);
+        let content = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, WINDOW));
+        self.build_sidebar(&content);
+        let detail = NSScrollView::initWithFrame(
+            NSScrollView::alloc(mtm),
+            frame(
+                SIDEBAR_WIDTH + 24.0,
+                12.0,
+                WINDOW.width - SIDEBAR_WIDTH - 36.0,
+                WINDOW.height - 24.0,
+            ),
+        );
+        detail.setHasVerticalScroller(true);
+        detail.setDrawsBackground(false);
+        content.addSubview(&detail);
+        let views = &self.ivars().views;
+        views.detail.replace(Some(detail));
+        views.previous_content.replace(window.contentView());
+        window.setContentView(Some(&content));
     }
 
     fn build_sidebar(&self, content: &NSView) {
@@ -571,7 +582,7 @@ impl Controller {
             );
         }
         let views = &self.ivars().views;
-        let _ = views.table.set(table);
+        views.table.replace(Some(table));
         views
             .break_buttons
             .replace(vec![duplicate, delete, up, down]);
@@ -660,6 +671,21 @@ impl Settings {
         controller.build_window();
         controller.reload();
         Self { controller }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        let window = self.controller.ivars().views.window.get();
+        window.is_some_and(|window| window.isVisible())
+    }
+
+    /// Rebuilds the open window in another language.
+    pub fn relocalize(&self, language: Language) {
+        let controller = &self.controller;
+        controller.ivars().language.set(language);
+        if let Some(window) = controller.ivars().views.window.get() {
+            controller.fill_window(window);
+            controller.reload();
+        }
     }
 
     pub fn show(&self) {

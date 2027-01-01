@@ -270,6 +270,14 @@ impl MenuBar {
         }
     }
 
+    pub fn set_language(&self, language: Language) {
+        self.language.set(language);
+        let view = self.view.borrow().clone();
+        if let Some(view) = view {
+            self.show(view);
+        }
+    }
+
     pub fn show(&self, view: MenuView) {
         let model = model(&view, self.language.get());
         self.view.replace(Some(view));

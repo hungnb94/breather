@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod idle;
+pub mod login_item;
 pub mod presence;
 pub mod screens;
 

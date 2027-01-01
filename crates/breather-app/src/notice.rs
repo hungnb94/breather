@@ -46,6 +46,10 @@ impl Notice {
         Self::new(Key::SettingsNotSavedTitle, detail, language)
     }
 
+    pub fn login_item_failed(error: &str, language: Language) -> Self {
+        Self::new(Key::LoginItemFailedTitle, error.to_owned(), language)
+    }
+
     /// Waits for the user and returns the index of the chosen button.
     pub fn ask(&self, buttons: &[&str], mtm: MainThreadMarker) -> usize {
         let alert = NSAlert::new(mtm);

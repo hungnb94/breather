@@ -146,4 +146,9 @@ messages! {
     NaturalCountBack: "Count back up", "Đếm lùi lại", "倒回计时";
     NaturalReset: "Start over after a while", "Đếm lại từ đầu sau một lúc", "一段时间后重新计时";
     ResetAfterMinutes: "Start over after (min)", "Đếm lại sau (phút)", "重新计时前（分钟）";
+    LaunchAtLogin: "Open at login", "Mở khi đăng nhập", "登录时打开";
+    HideDockIcon: "Hide the Dock icon", "Ẩn biểu tượng trên Dock", "隐藏程序坞图标";
+    LanguageChoice: "Language", "Ngôn ngữ", "语言";
+    SystemLanguage: "System language", "Theo hệ thống", "跟随系统";
+    LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";
 }
