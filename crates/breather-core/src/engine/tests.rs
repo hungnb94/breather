@@ -73,8 +73,7 @@ pub(super) fn every(minutes: u32, from: Anchor) -> Schedule {
 /// Breaks named `a`, `b`, ... with ids 1, 2, ..., given minutes between them
 /// and a length in seconds.
 pub(super) fn config_of(breaks: &[(u32, u32)]) -> Config {
-    let mut config = Config::default();
-    config.breaks = breaks
+    let breaks = breaks
         .iter()
         .zip('a'..)
         .zip(1..)
@@ -86,7 +85,10 @@ pub(super) fn config_of(breaks: &[(u32, u32)]) -> Config {
             entry
         })
         .collect();
-    config
+    Config {
+        breaks,
+        ..Config::default()
+    }
 }
 
 fn log(entries: &[(u64, &str)]) -> Vec<(u64, String)> {
@@ -491,7 +493,7 @@ fn a_natural_break_follows_the_choice_of_the_break() {
         next("a", 500)
     );
     assert_eq!(
-        time_left_after_a_rest(NaturalBreak::ResetAfter { minutes: 5 }),
+        time_left_after_a_rest(NaturalBreak::ResetAfter { minutes: 3 }),
         next("a", 600)
     );
 }
