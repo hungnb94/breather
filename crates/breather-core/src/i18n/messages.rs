@@ -85,4 +85,23 @@ messages! {
     CloseWindow: "Close Window", "Đóng cửa sổ", "关闭窗口";
     MoveUp: "Move Up", "Lên", "上移";
     MoveDown: "Move Down", "Xuống", "下移";
+    Schedule: "Schedule", "Lịch", "日程";
+    Duration: "Break length", "Thời lượng nghỉ", "休息时长";
+    MinutesUnit: "min", "phút", "分";
+    SecondsUnit: "s", "giây", "秒";
+    Repeats: "Repeats", "Kiểu lịch", "重复方式";
+    ScheduleEvery: "At a fixed interval", "Lặp đều", "固定间隔";
+    ScheduleRandom: "At a random interval", "Ngẫu nhiên trong khoảng", "随机间隔";
+    ScheduleOnce: "Once", "Một lần", "仅一次";
+    ScheduleManual: "Only manually", "Thủ công", "仅手动";
+    ScheduleHourly: "At set minutes of each hour", "Theo mốc phút trong giờ", "每小时的固定时刻";
+    Interval: "Every", "Mỗi", "每隔";
+    AtLeast: "At least", "Ít nhất", "最短";
+    AtMost: "At most", "Nhiều nhất", "最长";
+    CountFrom: "Count from", "Tính từ", "计时起点";
+    FromBreakStart: "When the break starts", "Lúc bắt đầu nghỉ", "休息开始时";
+    FromBreakEnd: "When the break ends", "Lúc kết thúc nghỉ", "休息结束时";
+    DateAndTime: "Date and time", "Ngày giờ", "日期和时间";
+    MinutesPastHour: "Minutes past the hour", "Các phút trong giờ", "每小时的第几分钟";
+    ManualHint: "This break starts only from the menu.", "Giờ nghỉ này chỉ bắt đầu từ menu.", "此休息只能从菜单启动。";
 }

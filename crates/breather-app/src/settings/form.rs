@@ -1,16 +1,19 @@
 use std::rc::Rc;
 
-use breather_core::config::Config;
+use breather_core::config::{Config, Span};
 use breather_core::i18n::{Key, Language};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, civil};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSControl, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSLayoutAttribute, NSStackView, NSTextAlignment, NSTextField, NSTextFieldDelegate,
+    NSAccessibility, NSButton, NSControl, NSControlStateValueOff, NSControlStateValueOn,
+    NSDatePicker, NSDatePickerElementFlags, NSDatePickerStyle, NSFont, NSLayoutAttribute,
+    NSPopUpButton, NSStackView, NSTextAlignment, NSTextField, NSTextFieldDelegate,
     NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDate, NSRect, NSString};
 
 const LABEL_WIDTH: f64 = 150.0;
 
@@ -156,6 +159,100 @@ impl<'a> Form<'a> {
         field
     }
 
+    /// Minutes and seconds of a length of time.
+    pub fn span(
+        &mut self,
+        label: Key,
+        config: &Config,
+        get: impl Fn(&Config) -> Option<Span> + Copy + 'static,
+        set: impl Fn(Span, &mut Config) + Clone + 'static,
+    ) {
+        let label = self.text_of(label);
+        let mut part = |unit: Key, part: Part| {
+            let unit = self.text_of(unit);
+            let set = set.clone();
+            let field = self.field(
+                &format!("{label} ({unit})"),
+                60.0,
+                move |config| get(config).map(|span| part.of(span).to_string()),
+                config,
+                move |text, config| {
+                    let changed = get(config)
+                        .zip(text.trim().parse().ok())
+                        .and_then(|(span, value)| part.replaced(span, value));
+                    if let Some(span) = changed {
+                        set(span, config);
+                    }
+                },
+            );
+            (
+                field,
+                NSTextField::labelWithString(&NSString::from_str(unit), self.mtm),
+            )
+        };
+        let (minutes, minutes_unit) = part(Key::MinutesUnit, Part::Minutes);
+        let (seconds, seconds_unit) = part(Key::SecondsUnit, Part::Seconds);
+        self.row(label, &[&minutes, &minutes_unit, &seconds, &seconds_unit]);
+    }
+
+    /// A pop-up menu. Choosing rebuilds the page, as other controls may follow.
+    pub fn popup(
+        &mut self,
+        label: Key,
+        titles: &[&str],
+        selected: usize,
+        apply: impl Fn(usize, &mut Config) + 'static,
+    ) {
+        let label = self.text_of(label);
+        let popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(self.mtm),
+            NSRect::ZERO,
+            false,
+        );
+        for title in titles {
+            popup.addItemWithTitle(&NSString::from_str(title));
+        }
+        popup.selectItemAtIndex(selected.cast_signed());
+        let read = move |control: &NSControl, config: &mut Config| {
+            let chosen = control
+                .downcast_ref::<NSPopUpButton>()
+                .and_then(|popup| usize::try_from(popup.indexOfSelectedItem()).ok());
+            if let Some(chosen) = chosen {
+                apply(chosen, config);
+            }
+        };
+        self.bind(&popup, label, Box::new(read), None, true);
+        self.row(label, &[&popup]);
+    }
+
+    /// A date or time picker, which works in seconds since 1970.
+    pub fn date(
+        &mut self,
+        label: Key,
+        elements: NSDatePickerElementFlags,
+        shown: i64,
+        apply: impl Fn(i64, &mut Config) + 'static,
+    ) {
+        let label = self.text_of(label);
+        let picker = NSDatePicker::initWithFrame(NSDatePicker::alloc(self.mtm), NSRect::ZERO);
+        picker.setDatePickerStyle(NSDatePickerStyle::TextFieldAndStepper);
+        picker.setDatePickerElements(elements);
+        picker.setDateValue(&NSDate::dateWithTimeIntervalSince1970(shown as f64));
+        let read = move |control: &NSControl, config: &mut Config| {
+            if let Some(picker) = control.downcast_ref::<NSDatePicker>() {
+                apply(picker.dateValue().timeIntervalSince1970() as i64, config);
+            }
+        };
+        self.bind(&picker, label, Box::new(read), None, false);
+        self.row(label, &[&picker]);
+    }
+
+    /// A line of explanation below the label column.
+    pub fn note(&mut self, key: Key) {
+        let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
+        self.row("", &[&note]);
+    }
+
     fn bind(
         &mut self,
         control: &NSControl,
@@ -180,6 +277,42 @@ impl<'a> Form<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Part {
+    Minutes,
+    Seconds,
+}
+
+impl Part {
+    fn of(self, span: Span) -> u32 {
+        match self {
+            Self::Minutes => span.as_secs() / 60,
+            Self::Seconds => span.as_secs() % 60,
+        }
+    }
+
+    /// `span` with this part set to `value`. `None` for seconds that would
+    /// spill into the minutes, which would change the other field while typing.
+    fn replaced(self, span: Span, value: u32) -> Option<Span> {
+        let secs = match self {
+            Self::Minutes => value.checked_mul(60)?.checked_add(span.as_secs() % 60)?,
+            Self::Seconds if value < 60 => span.as_secs() / 60 * 60 + value,
+            Self::Seconds => return None,
+        };
+        Some(Span::from_secs(secs))
+    }
+}
+
+pub fn seconds_from_civil(at: civil::DateTime, zone: &TimeZone) -> i64 {
+    zone.to_timestamp(at).map_or(0, |at| at.as_second())
+}
+
+/// The local date and time of `seconds` since 1970, to the minute.
+pub fn civil_from_seconds(seconds: i64, zone: &TimeZone) -> Option<civil::DateTime> {
+    let at = Timestamp::from_second(seconds - seconds.rem_euclid(60)).ok()?;
+    Some(zone.to_datetime(at))
+}
+
 pub fn column(mtm: MainThreadMarker) -> Retained<NSStackView> {
     let column = NSStackView::new(mtm);
     column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -200,4 +333,30 @@ pub fn set_checked(checkbox: &NSButton, on: bool) {
     } else {
         NSControlStateValueOff
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minutes_and_seconds_change_separately() {
+        let span = Span::from_secs(75);
+
+        assert_eq!((Part::Minutes.of(span), Part::Seconds.of(span)), (1, 15));
+        assert_eq!(Part::Minutes.replaced(span, 10), Some(Span::from_secs(615)));
+        assert_eq!(Part::Seconds.replaced(span, 0), Some(Span::from_secs(60)));
+        assert_eq!(Part::Seconds.replaced(span, 60), None);
+        assert_eq!(Part::Minutes.replaced(span, u32::MAX), None);
+    }
+
+    #[test]
+    fn a_picked_time_is_local_and_whole_minutes() {
+        let zone = TimeZone::fixed(jiff::tz::offset(7));
+        let at = civil::date(2027, 1, 4).at(10, 30, 0, 0);
+
+        let seconds = seconds_from_civil(at, &zone);
+
+        assert_eq!(civil_from_seconds(seconds + 42, &zone), Some(at));
+    }
 }

@@ -1,4 +1,5 @@
 mod form;
+mod schedule;
 mod sidebar;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -614,13 +615,15 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Reta
         },
     );
     form.row(name, &[&field]);
-    form.checkbox(
+    let enabled = form.checkbox(
         form.text_of(Key::Enabled),
         entry.enabled,
         move |on, config| {
             config.set_break_enabled(id, on);
         },
-    )
+    );
+    schedule::section(form, config, entry);
+    enabled
 }
 
 /// The Settings window.
