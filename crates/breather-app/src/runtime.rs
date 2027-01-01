@@ -1,3 +1,5 @@
+mod app_time;
+mod log;
 mod queue;
 mod saver;
 mod themes;
@@ -8,8 +10,6 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use breather_core::activity::app_time::Meter;
-use breather_core::activity::write_csv;
 use breather_core::config::{
     Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
     HotkeyAction, RuleId,
@@ -18,8 +18,8 @@ use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::library::Library;
 use breather_core::url::{self, Request};
+use jiff::SignedDuration;
 use jiff::civil::Date;
-use jiff::{SignedDuration, ZonedDateTime};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
@@ -34,10 +34,12 @@ use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
 use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
-use crate::system::presence::Observer;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
-use crate::system::{self, front_app, idle, login_item, screens};
+use crate::system::{self, idle, login_item, screens};
+use app_time::{AppTimer, LONGEST_UNCOUNTED};
+pub use log::ReadLog;
+use log::{FromLog, LOG_READ};
 use queue::EventQueue;
 use saver::Saver;
 pub use saver::{Logged, Stores};
@@ -50,26 +52,6 @@ const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
 const SAVE_FAILED: &str = "io.github.hungnb94.breather.saveFailed";
-const LOG_READ: &str = "io.github.hungnb94.breather.logRead";
-
-/// What is logged, or why it cannot be read.
-pub type ReadLog = Result<Logged, String>;
-
-/// The count of the time in apps, while it is switched on.
-struct AppTimer {
-    meter: Meter,
-    _front: Observer,
-}
-
-/// How long a timer waits at most while app time is counted and nothing else
-/// is due.
-const LONGEST_UNCOUNTED: Duration = Duration::from_secs(15);
-
-enum FromLog {
-    Read(ReadLog),
-    /// Why the log could not be exported.
-    NotExported(String),
-}
 
 /// Posting from the writer would wait for the main thread, which waits for the
 /// writer when the app quits.
@@ -326,60 +308,6 @@ impl Runtime {
         self.dispatch(event);
     }
 
-    /// Starts or ends counting the time in apps, as the configuration says.
-    fn follow_app_time(self: &Rc<Self>, mtm: MainThreadMarker) {
-        let wanted = self.engine.borrow().config().general.activity.apps;
-        let counting = self.app_timer.borrow().is_some();
-        if wanted == counting {
-            return;
-        }
-        if !wanted {
-            self.save_app_time();
-            self.app_timer.take();
-            return;
-        }
-        let runtime = Rc::downgrade(self);
-        let front = front_app::observe(mtm, move || {
-            if let Some(runtime) = runtime.upgrade() {
-                let app = front_app::current();
-                runtime.meter_app_time(|meter, at, idle| meter.switch(at, idle, app));
-            }
-        });
-        let meter = Meter::new(&clock::now(), front_app::current());
-        self.app_timer.replace(Some(AppTimer {
-            meter,
-            _front: front,
-        }));
-    }
-
-    /// Lets the meter take in a change, and saves what is due.
-    fn meter_app_time(&self, change: impl FnOnce(&mut Meter, &ZonedDateTime, Duration)) {
-        let mut timer = self.app_timer.borrow_mut();
-        let Some(timer) = timer.as_mut() else {
-            return;
-        };
-        let now = clock::now();
-        change(&mut timer.meter, &now, idle::since_last_input());
-        let due = timer.meter.take_due(&now);
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            saver.add_app_time(due);
-        }
-    }
-
-    /// Has all the time counted so far saved.
-    fn save_app_time(&self) {
-        let mut timer = self.app_timer.borrow_mut();
-        let Some(timer) = timer.as_mut() else {
-            return;
-        };
-        let now = clock::now();
-        timer.meter.count(&now, idle::since_last_input());
-        let spent = timer.meter.take(&now);
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            saver.add_app_time(spent);
-        }
-    }
-
     /// Tells the engine what changed of the facts the rules ask about.
     fn read_conditions(self: &Rc<Self>) {
         let changes = self
@@ -389,66 +317,6 @@ impl Runtime {
             .and_then(Conditions::changes);
         if let Some(snapshot) = changes {
             self.dispatch(Event::Conditions(snapshot));
-        }
-    }
-
-    fn take_log_answers(&self) {
-        let answers: Vec<_> = self.logs.1.try_iter().collect();
-        for answer in answers {
-            match answer {
-                FromLog::Read(log) => {
-                    let settings = self.settings.borrow().clone();
-                    if let Some(settings) = settings {
-                        settings.log_read(log);
-                    }
-                }
-                FromLog::NotExported(error) => {
-                    self.show_notice(&Notice {
-                        title: self.language.get().text(Key::NotExportedTitle).to_owned(),
-                        detail: error,
-                    });
-                }
-            }
-        }
-    }
-
-    /// Writes the log as a CSV file at `path`, on the writer thread.
-    pub fn export_log(&self, path: PathBuf) {
-        let sender = self.logs.0.clone();
-        let language = self.language.get();
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            saver.read_log(move |log| {
-                let written = log.and_then(|log| {
-                    write_csv(&path, &log.records, language).map_err(|error| error.to_string())
-                });
-                if let Err(error) = written
-                    && sender.send(FromLog::NotExported(error)).is_ok()
-                {
-                    system::post_on_main(LOG_READ);
-                }
-            });
-        }
-    }
-
-    /// Has the log read, which Settings hears of once it is.
-    pub fn read_log(&self) {
-        self.save_app_time();
-        let sender = self.logs.0.clone();
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            saver.read_log(move |log| {
-                if sender.send(FromLog::Read(log)).is_ok() {
-                    system::post_on_main(LOG_READ);
-                }
-            });
-        }
-    }
-
-    pub fn clear_log(&self) {
-        if let Some(timer) = self.app_timer.borrow_mut().as_mut() {
-            timer.meter.discard();
-        }
-        if let Some(saver) = self.saver.borrow().as_ref() {
-            saver.clear_log();
         }
     }
 
@@ -644,16 +512,6 @@ impl Runtime {
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
         });
-    }
-
-    /// Drops the old records at the start of the app and on each new day.
-    fn prune_daily(&self) {
-        let today = clock::now().date();
-        if self.pruned_on.replace(Some(today)) != Some(today)
-            && let Some(saver) = self.saver.borrow().as_ref()
-        {
-            saver.prune_log(today);
-        }
     }
 
     /// Hands the engine what rule scripts said and lets it act at once.
