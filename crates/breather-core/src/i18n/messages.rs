@@ -156,4 +156,6 @@ messages! {
     LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";
     SoundMissing: "Sound not found: {name}", "Không tìm thấy âm thanh: {name}", "找不到声音：{name}";
     SoundRefused: "The sound could not be played: {name}", "Không phát được âm thanh: {name}", "无法播放声音：{name}";
+    NoVolumeControl: "The sound output has no volume control", "Thiết bị âm thanh không chỉnh được âm lượng", "声音输出设备无法调节音量";
+    VolumeFailed: "The volume could not be changed (error {code})", "Không đổi được âm lượng (lỗi {code})", "无法更改音量（错误 {code}）";
 }

@@ -3,6 +3,7 @@
 
 mod failure;
 mod sound;
+mod volume;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use objc2::MainThreadMarker;
 
 pub use failure::Failure;
 use sound::Sounds;
+use volume::Volume;
 
 /// One action of one break.
 pub type ActionKey = (BreakId, ActionId);
@@ -22,6 +24,7 @@ pub type ActionKey = (BreakId, ActionId);
 #[derive(Default)]
 pub struct Actions {
     sounds: Sounds,
+    volume: Volume,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
 }
@@ -38,9 +41,9 @@ impl Actions {
                 self.sounds.stop_all(fade, mtm);
                 Ok(())
             }
-            ActionKind::SetVolume { .. }
-            | ActionKind::RestoreVolume
-            | ActionKind::Speak { .. }
+            ActionKind::SetVolume { percent } => self.volume.set(*percent),
+            ActionKind::RestoreVolume => self.volume.restore(),
+            ActionKind::Speak { .. }
             | ActionKind::Notify { .. }
             | ActionKind::Flash
             | ActionKind::Script { .. }
