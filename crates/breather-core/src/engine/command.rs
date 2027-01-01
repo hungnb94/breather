@@ -143,9 +143,7 @@ impl Engine {
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
-        slot.due = slot
-            .due
-            .and_then(|due| due.checked_add(delay).ok());
+        slot.due = slot.due.and_then(|due| due.checked_add(delay).ok());
     }
 
     /// Treats the next break as taken at its due time.
