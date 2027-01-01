@@ -3,6 +3,7 @@ mod saver;
 mod themes;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -59,6 +60,7 @@ pub struct Runtime {
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
     themes: Themes,
+    web_rules: PathBuf,
     save_failures: Receiver<String>,
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
@@ -82,6 +84,7 @@ impl Runtime {
     pub fn new(engine: Engine, stores: Stores, library: Library, language: Language) -> Rc<Self> {
         let (failed, save_failures) = mpsc::channel();
         let themes = Themes::new(stores.themes.clone(), library);
+        let web_rules = stores.web_rules.clone();
         let saver = Saver::start(stores, move |error| {
             if failed.send(error).is_ok() {
                 announce_save_failure();
@@ -94,6 +97,7 @@ impl Runtime {
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
             themes,
+            web_rules,
             save_failures,
             menu_bar: RefCell::default(),
             language: Cell::new(language),
@@ -300,7 +304,8 @@ impl Runtime {
     }
 
     pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
-        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), mtm);
+        let web_rules = self.web_rules.clone();
+        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), web_rules, mtm);
         self.overlays.replace(Some(overlays));
     }
 

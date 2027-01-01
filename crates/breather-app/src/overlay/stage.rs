@@ -12,6 +12,7 @@ use objc2_quartz_core::CALayer;
 
 use super::loads::{Loaded, Loads};
 use super::picture::{Arrival, Picture};
+use super::web_page::{Source, WebPage};
 use super::{breathing, clock_face};
 
 /// The part of the screen, from the top, in whose middle a theme draws, so
@@ -35,10 +36,18 @@ define_class!(
     }
 );
 
+/// What of a theme arrives later, or can still fail.
+enum Content {
+    Drawn,
+    Picture(Picture),
+    Page(WebPage),
+}
+
 pub struct Stage {
     view: Retained<StageView>,
-    /// The picture that is not there yet.
-    awaited: Option<Picture>,
+    content: Content,
+    /// Whether the theme is there to be seen.
+    ready: bool,
 }
 
 impl Stage {
@@ -51,7 +60,7 @@ impl Stage {
         loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Option<Self> {
-        if matches!(scene, Scene::Simple | Scene::Page { .. } | Scene::Site(_)) {
+        if matches!(scene, Scene::Simple | Scene::Site(_)) {
             return None;
         }
         let this = StageView::alloc(mtm).set_ivars(());
@@ -61,13 +70,22 @@ impl Stage {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        let mut awaited = None;
+        let mut content = Content::Drawn;
         match scene {
-            Scene::Simple | Scene::Page { .. } | Scene::Site(_) => {}
+            Scene::Simple | Scene::Site(_) => {}
+            Scene::Page { folder, file } => {
+                let source = Source::Folder {
+                    folder: folder.clone(),
+                    file: file.clone(),
+                };
+                let page = WebPage::new(source, frame, loads, mtm);
+                view.addSubview(page.view());
+                content = Content::Page(page);
+            }
             Scene::Picture { path, fit } => {
                 let (shown, picture) = Picture::new(path, *fit, frame, scale, loads, mtm);
                 view.addSubview(&shown);
-                awaited = Some(picture);
+                content = Content::Picture(picture);
             }
             Scene::Sentence(sentence) => {
                 let label = sentence_label(sentence, frame.size.width, mtm);
@@ -83,24 +101,35 @@ impl Stage {
             Scene::Clock => center_in_band(&view, &clock_face::view(mtm)),
             Scene::Breathing => center_in_band(&view, &breathing::view(language, mtm)),
         }
-        Some(Self { view, awaited })
+        let ready = matches!(content, Content::Drawn);
+        Some(Self {
+            view,
+            content,
+            ready,
+        })
     }
 
     /// Whether the theme is there to be seen.
     pub fn ready(&self) -> bool {
-        self.awaited.is_none()
+        self.ready
     }
 
-    /// Shows the picture it waits for.
+    /// Brings in what it waits for. `Shown` is said once; `Failed` also of a
+    /// page that was shown before.
     pub fn take(&mut self, loaded: &Loaded) -> Arrival {
-        let Some(picture) = &self.awaited else {
-            return Arrival::Other;
+        let arrival = match &self.content {
+            Content::Drawn => Arrival::Other,
+            Content::Picture(picture) => picture.take(loaded),
+            Content::Page(page) => page.take(loaded),
         };
-        let arrival = picture.take(loaded);
-        if matches!(arrival, Arrival::Shown) {
-            self.awaited = None;
+        match arrival {
+            Arrival::Shown if self.ready => Arrival::Other,
+            Arrival::Shown => {
+                self.ready = true;
+                Arrival::Shown
+            }
+            Arrival::Other | Arrival::Failed => arrival,
         }
-        arrival
     }
 
     pub fn view(&self) -> &NSView {

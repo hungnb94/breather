@@ -7,9 +7,10 @@ use breather_core::theme::library::{PictureFit, Theme, ThemeKind};
 use breather_core::theme::{REMINDERS, ThemeId, reminder_sentences};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::NSButton;
+use objc2_app_kit::{NSButton, NSTextField};
+use objc2_foundation::NSString;
 
-use super::file_picker::pick_pictures;
+use super::file_picker::{pick_page, pick_pictures};
 use super::form::Form;
 use super::theme_choice::{BUILT_IN, name_of};
 use crate::notice::Notice;
@@ -60,7 +61,12 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
         let (files, fit) = (Vec::new(), PictureFit::Whole);
         runtime.create_theme(name, ThemeKind::Pictures { files, fit });
     });
-    form.row("", &[&add_text, &add_pictures]);
+    let title = form.text_of(Key::NewPageTheme);
+    let add_page = action(form, title, title, runtime, move |runtime| {
+        let (folder, file) = (String::new(), String::new());
+        runtime.create_theme(name, ThemeKind::Html { folder, file });
+    });
+    form.row("", &[&add_text, &add_pictures, &add_page]);
 }
 
 fn preview_button(
@@ -105,7 +111,8 @@ fn own(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
     match &theme.kind {
         ThemeKind::Text { sentences } => sentence_rows(form, theme, sentences, runtime),
         ThemeKind::Pictures { files, fit } => picture_rows(form, theme, files, *fit, runtime),
-        ThemeKind::Html { .. } | ThemeKind::Web { .. } => {}
+        ThemeKind::Html { file, .. } => page_rows(form, theme, file, runtime),
+        ThemeKind::Web { .. } => {}
     }
     buttons(form, theme, &shown, runtime);
 }
@@ -283,6 +290,27 @@ fn picture_rows(
         },
     );
     form.row(label, &[&popup]);
+}
+
+fn page_rows(form: &mut Form<'_>, theme: &Theme, file: &str, runtime: &Weak<Runtime>) {
+    let name = name_of(theme, form.language);
+    let title = form.text_of(Key::ChoosePage);
+    let (id, mtm) = (theme.id.clone(), form.mtm);
+    let choose = action(
+        form,
+        title,
+        &format!("{name}: {title}"),
+        runtime,
+        move |runtime| {
+            if let Some(source) = pick_page(mtm) {
+                runtime.set_page(&id, source);
+            }
+        },
+    );
+    let chosen = NSTextField::labelWithString(&NSString::from_str(file), form.mtm);
+    let label = form.text_of(Key::PageFile);
+    form.row(label, &[&chosen, &choose]);
+    form.wrapping_note(Key::PageCopyNote);
 }
 
 fn buttons(form: &mut Form<'_>, theme: &Theme, name: &str, runtime: &Weak<Runtime>) {

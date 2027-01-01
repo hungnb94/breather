@@ -7,8 +7,10 @@ mod picture;
 mod preview;
 mod prompt;
 mod stage;
+mod web_page;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
 use std::rc::Weak;
 
 use breather_core::config::ScreenScope;
@@ -130,7 +132,12 @@ pub struct Overlays {
 }
 
 impl Overlays {
-    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+    pub fn new(
+        runtime: Weak<Runtime>,
+        language: Language,
+        web_rules: PathBuf,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = OverlayTarget::alloc(mtm).set_ivars(runtime);
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let target = unsafe { msg_send![super(this), init] };
@@ -143,7 +150,7 @@ impl Overlays {
             panels: RefCell::default(),
             asked: RefCell::default(),
             preview: RefCell::default(),
-            loads: Loads::default(),
+            loads: Loads::new(web_rules),
             prompt: OnceCell::new(),
         }
     }
@@ -238,7 +245,7 @@ impl Overlays {
 
     pub fn end(&self) {
         self.view.take();
-        for panel in self.panels.take() {
+        for mut panel in self.panels.take() {
             panel.close();
         }
     }
@@ -280,7 +287,7 @@ impl Overlays {
                         panel.move_to(overlay);
                     }
                 }
-                OverlayChange::Close { display } => panels.retain(|panel| {
+                OverlayChange::Close { display } => panels.retain_mut(|panel| {
                     let keep = panel.overlay().display != display;
                     if !keep {
                         panel.close();

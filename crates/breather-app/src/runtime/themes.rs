@@ -31,6 +31,11 @@ enum Copied {
         failure: Option<ImportError>,
     },
     Theme(Result<Theme, ImportError>),
+    /// The folder the page got in the theme's folder, and its name there.
+    Page {
+        id: ThemeId,
+        page: Result<(String, String), ImportError>,
+    },
 }
 
 /// The theme and why it could not be moved to the Trash, if it could not.
@@ -152,6 +157,14 @@ impl Runtime {
         });
     }
 
+    pub fn set_page(&self, id: &ThemeId, source: PathBuf) {
+        let id = id.clone();
+        self.copy(move |store| {
+            let page = store.import_page(&id, &source);
+            Copied::Page { id, page }
+        });
+    }
+
     pub(super) fn take_copies(self: &Rc<Self>) {
         let copies: Vec<_> = self.themes.copies.try_iter().collect();
         for copied in copies {
@@ -169,6 +182,20 @@ impl Runtime {
                     None
                 }
                 Copied::Theme(Err(error)) => Some(error),
+                Copied::Page {
+                    id,
+                    page: Ok((pages, page)),
+                } => {
+                    self.change_theme(&id, |theme| {
+                        if let ThemeKind::Html { folder, file } = &mut theme.kind {
+                            (*folder, *file) = (pages, page);
+                        }
+                    });
+                    None
+                }
+                Copied::Page {
+                    page: Err(error), ..
+                } => Some(error),
             };
             let settings = self.settings.borrow().clone();
             if let Some(settings) = settings {

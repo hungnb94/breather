@@ -291,6 +291,11 @@ messages! {
     NewPictureTheme: "New Picture Theme", "Theme ảnh mới", "新建图片主题";
     PictureNumber: "Picture {number}", "Ảnh {number}", "图片 {number}";
     AddPictures: "Add Pictures…", "Thêm ảnh…", "添加图片…";
+    NewPageTheme: "New HTML Theme", "Theme HTML mới", "新建 HTML 主题";
+    PageFile: "Page", "Trang", "页面";
+    ChoosePage: "Choose Page…", "Chọn trang…", "选择页面…";
+    PageCopyNote: "A single .html file is copied alone. A folder with index.html is copied whole. The page cannot use the network.", "Một tệp .html được chép riêng. Thư mục có index.html được chép cả thư mục. Trang không dùng được mạng.", "单个 .html 文件只复制它本身。含有 index.html 的文件夹会整个复制。页面无法使用网络。";
+    PreviewPageFailed: "The page could not be shown, so Simple is used.", "Không hiện được trang, nên dùng Đơn giản.", "无法显示该页面，因此使用“简洁”。";
     PictureSize: "Picture size", "Cỡ ảnh", "图片大小";
     PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
     PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";

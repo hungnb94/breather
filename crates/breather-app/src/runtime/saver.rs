@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,6 +17,8 @@ pub struct Stores {
     pub config: ConfigStore,
     pub usage: UsageStore,
     pub themes: ThemeStore,
+    /// Where WebKit keeps the compiled rules of web pages.
+    pub web_rules: PathBuf,
 }
 
 impl Stores {
@@ -25,6 +27,7 @@ impl Stores {
             config: ConfigStore::new(dir),
             usage: UsageStore::new(dir),
             themes: ThemeStore::new(dir),
+            web_rules: dir.join("web-rules"),
         }
     }
 }

@@ -26,6 +26,19 @@ pub fn pick_pictures(mtm: MainThreadMarker) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Asks the user for a page file, or a folder with one. `None` when they
+/// cancel.
+pub fn pick_page(mtm: MainThreadMarker) -> Option<PathBuf> {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(false);
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    Some(PathBuf::from(panel.URL()?.path()?.to_string()))
+}
+
 /// Asks the user for an app. `None` when they cancel or choose a file that is
 /// none.
 pub fn pick_app(mtm: MainThreadMarker) -> Option<AppRef> {

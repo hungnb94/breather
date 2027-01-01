@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ptr::NonNull;
 use std::time::Duration;
 
@@ -105,20 +106,39 @@ fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
     plate
 }
 
+/// What `frame_controls` added, to take away again.
+pub(super) struct Framed {
+    plate: Retained<NSBox>,
+    bottom: Retained<NSLayoutConstraint>,
+}
+
+impl Framed {
+    fn remove(self, column: &NSStackView) {
+        self.bottom.setActive(false);
+        self.plate.removeFromSuperview();
+        column.setAppearance(None);
+    }
+}
+
 /// Puts the controls at the bottom on a plate, with light texts whatever the
 /// theme and the background are.
-pub(super) fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainThreadMarker) {
+pub(super) fn frame_controls(
+    content: &NSView,
+    column: &NSStackView,
+    mtm: MainThreadMarker,
+) -> Framed {
     // SAFETY: the name is a constant that AppKit initialises before any code
     // of the process runs.
     let dark = unsafe { NSAppearanceNameDarkAqua };
     column.setAppearance(NSAppearance::appearanceNamed(dark).as_deref());
     let plate = plate(mtm);
     content.addSubview_positioned_relativeTo(&plate, NSWindowOrderingMode::Below, Some(column));
+    let bottom = column.bottomAnchor().constraintEqualToAnchor_constant(
+        &content.bottomAnchor(),
+        -(PLATE_FROM_BOTTOM + PLATE_PADDING),
+    );
+    bottom.setActive(true);
     for pin in [
-        column.bottomAnchor().constraintEqualToAnchor_constant(
-            &content.bottomAnchor(),
-            -(PLATE_FROM_BOTTOM + PLATE_PADDING),
-        ),
         plate
             .topAnchor()
             .constraintEqualToAnchor_constant(&column.topAnchor(), -PLATE_PADDING),
@@ -134,6 +154,7 @@ pub(super) fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainTh
     ] {
         pin.setActive(true);
     }
+    Framed { plate, bottom }
 }
 
 /// An empty borderless panel above everything, on every space.
@@ -177,8 +198,9 @@ pub struct Panel {
     /// `None` for the Simple theme, and once a theme has failed.
     stage: Option<Stage>,
     column: Retained<NSStackView>,
-    /// Holds the controls in the middle; `None` once they are on the plate.
+    /// Holds the controls in the middle, while they are not on the plate.
     centered: Option<Retained<NSLayoutConstraint>>,
+    framed: Option<Framed>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
@@ -228,6 +250,7 @@ impl Panel {
             ),
             column: NSStackView::new(mtm),
             centered: None,
+            framed: None,
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
@@ -286,16 +309,27 @@ impl Panel {
 
     /// Moves the controls to the plate at the bottom.
     fn frame(&mut self, mtm: MainThreadMarker) {
-        if let Some(centered) = self.centered.take()
+        if self.framed.is_none()
+            && let Some(centered) = &self.centered
             && let Some(content) = self.window.contentView()
         {
             centered.setActive(false);
-            frame_controls(&content, &self.column, mtm);
+            self.framed = Some(frame_controls(&content, &self.column, mtm));
         }
     }
 
-    /// Brings in the picture the theme waits for, or leaves the screen Simple
-    /// when there is none to bring.
+    /// Takes the controls off the plate, back to the middle.
+    fn unframe(&mut self) {
+        if let Some(framed) = self.framed.take()
+            && let Some(centered) = &self.centered
+        {
+            framed.remove(&self.column);
+            centered.setActive(true);
+        }
+    }
+
+    /// Brings in what the theme waits for, or makes the screen Simple when
+    /// that cannot be shown.
     pub fn take_loaded(&mut self, loaded: &Loaded, mtm: MainThreadMarker) {
         let Some(stage) = &mut self.stage else {
             return;
@@ -306,6 +340,7 @@ impl Panel {
             Arrival::Failed => {
                 stage.view().removeFromSuperview();
                 self.stage = None;
+                self.unframe();
             }
         }
     }
@@ -378,8 +413,10 @@ impl Panel {
     }
 
     /// Fades the overlay out. Clicks and keys reach the other apps at once.
-    /// The window goes away on a timer, whether or not the fade ran.
-    pub fn close(&self) {
+    /// The window goes away on a timer, whether or not the fade ran, and the
+    /// theme's view is released with it.
+    pub fn close(&mut self) {
+        let stage = self.stage.take();
         let on_screen = self
             .window
             .occlusionState()
@@ -392,8 +429,10 @@ impl Panel {
         self.window.orderFrontRegardless();
         animate_alpha(&self.window, 0.0, fade);
         let window = self.window.clone();
+        let stage = Cell::new(stage);
         timer::schedule(self.window.mtm(), fade, Repeat::Once, move |_| {
             window.orderOut(None);
+            drop(stage.take());
         });
     }
 }

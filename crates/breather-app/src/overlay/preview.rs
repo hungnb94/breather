@@ -78,6 +78,8 @@ pub struct Preview {
     stage: Option<Stage>,
     hint: Retained<NSStackView>,
     language: Language,
+    /// Said when what the theme waits for cannot be shown.
+    failure: Key,
 }
 
 impl Preview {
@@ -127,10 +129,14 @@ impl Preview {
             stage,
             hint,
             language,
+            failure: match scene {
+                Scene::Page { .. } => Key::PreviewPageFailed,
+                _ => Key::PreviewNothingToShow,
+            },
         }
     }
 
-    /// Brings in the picture the theme waits for, or says that there is none.
+    /// Brings in what the theme waits for, or says that it cannot be shown.
     pub fn take_loaded(&mut self, loaded: &Loaded, mtm: MainThreadMarker) {
         let Some(stage) = &mut self.stage else {
             return;
@@ -138,7 +144,7 @@ impl Preview {
         if matches!(stage.take(loaded), Arrival::Failed) {
             stage.view().removeFromSuperview();
             self.stage = None;
-            let note = self.language.text(Key::PreviewNothingToShow);
+            let note = self.language.text(self.failure);
             let label = NSTextField::labelWithString(&NSString::from_str(note), mtm);
             self.hint.insertArrangedSubview_atIndex(&label, 0);
         }

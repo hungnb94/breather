@@ -53,7 +53,8 @@ pub enum ThemeKind {
         files: Vec<String>,
         fit: PictureFit,
     },
-    /// A page copied into a folder of the theme's folder.
+    /// A page copied into a folder of the theme's folder. Both are empty
+    /// until one is chosen.
     Html {
         folder: String,
         file: String,
@@ -173,7 +174,7 @@ impl Library {
             ThemeKind::Html {
                 folder: pages,
                 file,
-            } => Some(Scene::Page {
+            } => (!file.is_empty()).then(|| Scene::Page {
                 folder: folder.join(pages),
                 file: file.clone(),
             }),
@@ -331,8 +332,10 @@ impl ThemeStore {
         if let Some((from, to)) = folders {
             let files = match &theme.kind {
                 ThemeKind::Pictures { files, .. } => files.clone(),
-                ThemeKind::Html { folder, .. } => vec![folder.clone()],
-                ThemeKind::Text { .. } | ThemeKind::Web { .. } => Vec::new(),
+                ThemeKind::Html { folder, .. } if !folder.is_empty() => vec![folder.clone()],
+                ThemeKind::Html { .. } | ThemeKind::Text { .. } | ThemeKind::Web { .. } => {
+                    Vec::new()
+                }
             };
             let copied = files.iter().try_for_each(|file| {
                 // A file that has gone missing is missing in the copy too.
@@ -447,7 +450,9 @@ fn stays_inside(kind: &ThemeKind) -> bool {
     let plain = |name: &String| !matches!(name.as_str(), "" | "." | "..") && !name.contains('/');
     match kind {
         ThemeKind::Pictures { files, .. } => files.iter().all(plain),
-        ThemeKind::Html { folder, file } => plain(folder) && plain(file),
+        ThemeKind::Html { folder, file } => {
+            (folder.is_empty() && file.is_empty()) || (plain(folder) && plain(file))
+        }
         ThemeKind::Text { .. } | ThemeKind::Web { .. } => true,
     }
 }
@@ -672,6 +677,26 @@ mod tests {
                 Language::English
             ),
             Scene::Clock
+        );
+    }
+
+    #[test]
+    fn a_page_theme_with_no_page_yet_is_kept_copied_and_shows_as_simple() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ThemeStore::new(dir.path());
+        let kind = ThemeKind::Html {
+            folder: String::new(),
+            file: String::new(),
+        };
+        let theme = store.create("Page", kind).unwrap();
+
+        let copy = store.duplicate(&theme, "Copy").unwrap();
+        let library = store.load().unwrap();
+
+        assert_eq!(library.themes(), [theme.clone(), copy]);
+        assert_eq!(
+            library.scene(&look(&theme.id, 0), Language::English),
+            Scene::Simple
         );
     }
 

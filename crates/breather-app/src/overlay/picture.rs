@@ -22,7 +22,7 @@ use objc2_image_io::{
 };
 use objc2_quartz_core::{CALayer, kCAGravityResizeAspect, kCAGravityResizeAspectFill};
 
-use super::loads::{Loaded, Loads};
+use super::loads::{Content, Loaded, Loads};
 use super::stage::hosting_view;
 
 pub struct Image(CFRetained<CGImage>);
@@ -74,7 +74,7 @@ impl Picture {
         let reporter = loads.reporter();
         let ticket = reporter.ticket();
         let path = path.to_owned();
-        thread::spawn(move || reporter.send(decode(&path, pixels, fit)));
+        thread::spawn(move || reporter.send(Content::Picture(decode(&path, pixels, fit))));
         (view, Self { ticket, layer })
     }
 
@@ -82,7 +82,7 @@ impl Picture {
         if loaded.ticket != self.ticket {
             return Arrival::Other;
         }
-        let Some(Image(image)) = &loaded.image else {
+        let Content::Picture(Some(Image(image))) = &loaded.content else {
             return Arrival::Failed;
         };
         let image: &CGImage = image;
