@@ -43,6 +43,7 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
             let ivars = self.ivars();
+            ivars.runtime.restore_login_item();
             if let Some(notice) = ivars.notice.take() {
                 ivars.runtime.show_notice(&notice);
             }
@@ -160,12 +161,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Alerts may be needed before the configuration says otherwise.
     system::show_dock_icon(false, mtm);
     let store = ConfigStore::new(dir);
-    let Some(mut loaded) = load(&store, mtm) else {
+    let Some(loaded) = load(&store, mtm) else {
         return Ok(());
     };
-    // The user can remove the app from the login items in System Settings.
-    loaded.config.general.launch_at_login &= system::login_item::is_enabled();
-
     let general = &loaded.config.general;
     let language = Language::resolve(general.language, &system::preferred_languages());
     system::show_dock_icon(!general.hide_dock_icon, mtm);

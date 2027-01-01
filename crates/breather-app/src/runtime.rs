@@ -227,6 +227,16 @@ impl Runtime {
         }
     }
 
+    /// Registers the login item again where the stored choice asks for it,
+    /// which a newly installed build can lose. The choice is never changed.
+    pub fn restore_login_item(&self) {
+        if self.engine.borrow().config().general.launch_at_login
+            && let Err(error) = login_item::set_enabled(true)
+        {
+            self.show_notice(&Notice::login_item_failed(&error, self.language.get()));
+        }
+    }
+
     fn relocalize(&self, choice: Option<Language>, mtm: MainThreadMarker) {
         let language = Language::resolve(choice, &system::preferred_languages());
         self.language.set(language);
