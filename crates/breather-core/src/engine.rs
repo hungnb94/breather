@@ -228,22 +228,32 @@ impl Engine {
 
     fn credit_rest(&mut self, rested: (Duration, Duration), now: &ZonedDateTime) {
         for index in 0..self.slots.len() {
-            let entry = &self.config.breaks[index];
-            let cycle = match entry.schedule {
+            let cycle = match self.config.breaks[index].schedule {
                 Schedule::Every { interval, .. } => interval,
                 Schedule::Random { max, .. } => max,
                 Schedule::Once { .. } | Schedule::Manual | Schedule::Hourly { .. } => continue,
             };
-            let Some(due) = self.slots[index].due else {
-                continue;
-            };
-            let cycle = Duration::from_secs(u64::from(cycle.as_secs()));
-            match credit(entry.natural_break, due, cycle, rested, now.timestamp()) {
-                Credit::Due(moved) => self.slots[index].due = Some(moved),
-                Credit::CountAgain => {
-                    self.slots[index].next_occurrence();
-                    self.schedule(index, now);
-                }
+            self.credit_countdown(index, cycle, rested, now);
+        }
+    }
+
+    fn credit_countdown(
+        &mut self,
+        index: usize,
+        cycle: Span,
+        rested: (Duration, Duration),
+        now: &ZonedDateTime,
+    ) {
+        let Some(due) = self.slots[index].due else {
+            return;
+        };
+        let mode = self.config.breaks[index].natural_break;
+        let cycle = Duration::from_secs(u64::from(cycle.as_secs()));
+        match credit(mode, due, cycle, rested, now.timestamp()) {
+            Credit::Due(moved) => self.slots[index].due = Some(moved),
+            Credit::CountAgain => {
+                self.slots[index].next_occurrence();
+                self.schedule(index, now);
             }
         }
     }
