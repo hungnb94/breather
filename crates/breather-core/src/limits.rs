@@ -27,6 +27,11 @@ impl Usage {
         self.day = Some((day, count_in(self.day, day).saturating_add(1)));
     }
 
+    /// How often it was used on the local day of `now`.
+    pub fn today(&self, now: &ZonedDateTime) -> u32 {
+        count_in(self.day, now.date())
+    }
+
     /// The break was taken or skipped, so its per-break count starts over.
     pub fn next_occurrence(&mut self) {
         self.occurrence = 0;
@@ -75,6 +80,16 @@ mod tests {
         usage.next_occurrence();
         assert!(!usage.allows(&limit, &ten), "per day");
         assert!(usage.allows(&limit, &tomorrow));
+    }
+
+    #[test]
+    fn todays_count_starts_over_at_midnight() {
+        let mut usage = Usage::default();
+        usage.record(&at("2027-01-04T09:00:00[UTC]"));
+        usage.record(&at("2027-01-04T23:00:00[UTC]"));
+
+        assert_eq!(usage.today(&at("2027-01-04T23:59:00[UTC]")), 2);
+        assert_eq!(usage.today(&at("2027-01-05T00:00:00[UTC]")), 0);
     }
 
     #[test]

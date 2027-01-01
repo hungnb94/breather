@@ -91,6 +91,14 @@ pub enum Effect {
     EndPrompt,
 }
 
+/// How often the break was put off, skipped and run in full today.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub postponed: u32,
+    pub skipped: u32,
+    pub completed: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BreakView {
     pub id: BreakId,
@@ -102,6 +110,8 @@ pub struct BreakView {
     pub skip: Button,
     pub end_early: Button,
     pub lock_remaining: Duration,
+    /// `None` unless the break shows them.
+    pub counts: Option<Counts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +140,8 @@ struct Slot {
     skipped: Option<Timestamp>,
     postpones: Usage,
     skips: Usage,
+    /// The runs that took their full time.
+    completions: Usage,
     /// The rest going on, as it counts for this break.
     rest: Option<Rest>,
     /// A rest cannot reach back before this: a break or a pause ended here.
@@ -454,14 +466,18 @@ impl Engine {
             return;
         };
         if let Some(replaced) = self.running_index() {
-            self.replace(replaced, effects);
+            self.replace(replaced, now, effects);
         }
         self.start(winner, now, effects);
     }
 
     /// Takes the running break off screen to make room for one above it.
-    fn replace(&mut self, index: usize, effects: &mut Vec<Effect>) {
+    fn replace(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         effects.push(Effect::EndBreak(self.slots[index].id));
+        // Only one that stayed on screen has had its time when it is replaced.
+        if self.awaits_end(now.timestamp()) {
+            self.slots[index].completions.record(now);
+        }
         self.run_actions(index, Timing::End, effects);
         self.silence_loops(index, effects);
         self.defer(index);
@@ -526,6 +542,9 @@ impl Engine {
             slot.rest_floor = now.timestamp();
         }
         if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
+            if how == Timing::End && now.timestamp() >= ended.ends {
+                self.slots[index].completions.record(now);
+            }
             self.run_actions(index, how, effects);
             self.silence_loops(index, effects);
             self.slots[index].next_occurrence();
@@ -674,6 +693,11 @@ impl Engine {
             ),
             end_early,
             lock_remaining,
+            counts: entry.show_counts.then(|| Counts {
+                postponed: slot.postpones.today(now),
+                skipped: slot.skips.today(now),
+                completed: slot.completions.today(now),
+            }),
         })
     }
 }
@@ -691,6 +715,7 @@ impl Slot {
             skipped: None,
             postpones: Usage::default(),
             skips: Usage::default(),
+            completions: Usage::default(),
             rest: None,
             rest_floor: now,
         }

@@ -21,6 +21,7 @@ use prompt::Prompt;
 struct PanelText {
     countdown: String,
     lock: Option<String>,
+    counts: Option<String>,
 }
 
 impl PanelText {
@@ -34,6 +35,16 @@ impl PanelText {
         Self {
             countdown: clock(view.remaining),
             lock,
+            counts: view.counts.map(|counts| {
+                language.format(
+                    Key::TodayCounts,
+                    &[
+                        ("completed", &counts.completed.to_string()),
+                        ("postponed", &counts.postponed.to_string()),
+                        ("skipped", &counts.skipped.to_string()),
+                    ],
+                )
+            }),
         }
     }
 }
@@ -211,7 +222,7 @@ mod tests {
     use std::time::Duration;
 
     use breather_core::config::{BreakConfig, BreakId};
-    use breather_core::engine::Button;
+    use breather_core::engine::{Button, Counts};
 
     fn view(remaining: u64, lock: u64) -> BreakView {
         let entry = BreakConfig::micro(BreakId(1));
@@ -225,6 +236,7 @@ mod tests {
             skip: Button::Disabled,
             end_early: Button::Hidden,
             lock_remaining: Duration::from_secs(lock),
+            counts: None,
         }
     }
 
@@ -237,5 +249,23 @@ mod tests {
         assert_eq!(locked.lock.as_deref(), Some("Buttons unlock in 0:05"));
         assert_eq!(open.countdown, "0:09");
         assert_eq!(open.lock, None);
+        assert_eq!(open.counts, None);
+    }
+
+    #[test]
+    fn todays_counts_are_said_when_the_break_shows_them() {
+        let mut shown = view(9, 0);
+        shown.counts = Some(Counts {
+            postponed: 2,
+            skipped: 1,
+            completed: 3,
+        });
+
+        let text = PanelText::new(&shown, Language::English);
+
+        assert_eq!(
+            text.counts.as_deref(),
+            Some("Today: 3 completed, 2 postponed, 1 skipped")
+        );
     }
 }

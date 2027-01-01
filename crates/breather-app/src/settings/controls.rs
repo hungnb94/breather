@@ -87,6 +87,10 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     form.checkbox(label, entry.stay_until_ended, move |on, config| {
         edit_break(config, id, |entry| entry.stay_until_ended = on);
     });
+    let label = form.text_of(Key::ShowCounts);
+    form.checkbox(label, entry.show_counts, move |on, config| {
+        edit_break(config, id, |entry| entry.show_counts = on);
+    });
 
     number_field(
         form,

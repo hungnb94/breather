@@ -1658,3 +1658,27 @@ fn a_break_that_stays_survives_sleep_without_spinning_the_timer() {
     assert!(matches!(status(&harness), Status::OnBreak { .. }));
     assert_eq!(harness.engine.next_wakeup(&harness.now), None);
 }
+
+#[test]
+fn only_a_break_that_ran_its_full_time_counts_as_completed() {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].show_counts = true;
+    config.breaks[0].controls.allow_end_early = true;
+    let mut harness = Harness::new(config);
+    harness.run(100);
+
+    for pressed in [Command::EndEarly, Command::Skip, Command::Postpone] {
+        command(&mut harness, Command::StartNext);
+        command(&mut harness, pressed);
+    }
+    let view = running_view(&command(&mut harness, Command::StartNext));
+
+    assert_eq!(
+        view.counts,
+        Some(Counts {
+            postponed: 1,
+            skipped: 1,
+            completed: 1,
+        })
+    );
+}

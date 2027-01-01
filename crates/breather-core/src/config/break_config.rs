@@ -214,6 +214,9 @@ pub struct BreakConfig {
     /// pressed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stay_until_ended: bool,
+    /// The break screen says how the break went today.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_counts: bool,
 }
 
 impl BreakConfig {
@@ -250,6 +253,7 @@ impl BreakConfig {
             actions: Vec::new(),
             start: StartMode::Now,
             stay_until_ended: false,
+            show_counts: false,
         }
     }
 

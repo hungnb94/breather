@@ -260,4 +260,6 @@ messages! {
     StartsIn: "Starts in {time}", "Bắt đầu sau {time}", "{time} 后开始";
     AskingToStart: "Waiting for your answer", "Đang chờ bạn trả lời", "正在等待你的回应";
     StayUntilEnded: "Keep the break screen until End Break is pressed", "Giữ màn nghỉ tới khi bấm Kết thúc", "休息画面保留到点按“结束休息”为止";
+    ShowCounts: "Show today’s counts on the break screen", "Hiện số lần trong ngày trên màn nghỉ", "在休息画面显示今日次数";
+    TodayCounts: "Today: {completed} completed, {postponed} postponed, {skipped} skipped", "Hôm nay: {completed} lần hoàn thành, {postponed} lần hoãn, {skipped} lần bỏ qua", "今天：完成 {completed} 次，推迟 {postponed} 次，跳过 {skipped} 次";
 }
