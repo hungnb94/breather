@@ -5,12 +5,14 @@ mod failure;
 mod flash;
 mod notifications;
 mod report;
+mod script;
 mod sound;
 mod speech;
 mod volume;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::process::Command;
 use std::time::Duration;
 
 use breather_core::config::{ActionId, ActionKind, BreakId, Config};
@@ -67,9 +69,21 @@ impl Actions {
                 self.flash.pulse(mtm);
                 Ok(())
             }
-            ActionKind::Script { .. } | ActionKind::Shortcut { .. } => Ok(()),
+            ActionKind::Script { path } => self.launch(script::script(path), run, key),
+            ActionKind::Shortcut { name } => self.launch(script::shortcut(name), run, key),
         };
         self.record(key, result);
+    }
+
+    fn launch(
+        &self,
+        command: Result<Command, Failure>,
+        run: &ActionRun,
+        key: ActionKey,
+    ) -> Result<(), Failure> {
+        let reporter = self.reports.reporter(key);
+        let (name, timing) = (&run.break_name, run.action.timing);
+        script::start(command?, name, timing, script::LIMIT, reporter)
     }
 
     fn record(&self, key: ActionKey, result: Result<(), Failure>) {

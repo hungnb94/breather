@@ -14,6 +14,17 @@ pub enum Failure {
     NotInBundle,
     /// What macOS said, as when notifications are not allowed.
     Notification(String),
+    FileMissing(String),
+    /// Neither a script of a known kind nor an executable file.
+    NotExecutable(String),
+    NoShortcut,
+    NotStarted(String),
+    /// A process ended with an error; `detail` is its last line about it.
+    Exit {
+        status: String,
+        detail: String,
+    },
+    TimedOut,
 }
 
 impl Failure {
@@ -30,6 +41,19 @@ impl Failure {
             Self::Notification(error) => {
                 language.format(Key::NotificationFailed, &[("error", error)])
             }
+            Self::FileMissing(path) => language.format(Key::FileMissing, &[("path", path)]),
+            Self::NotExecutable(path) => language.format(Key::NotExecutable, &[("path", path)]),
+            Self::NoShortcut => language.text(Key::NoShortcut).to_owned(),
+            Self::NotStarted(error) => language.format(Key::NotStarted, &[("error", error)]),
+            Self::Exit { status, detail } => {
+                let failed = language.format(Key::ProcessFailed, &[("status", status)]);
+                if detail.is_empty() {
+                    failed
+                } else {
+                    format!("{failed}: {detail}")
+                }
+            }
+            Self::TimedOut => language.text(Key::TimedOut).to_owned(),
         }
     }
 }

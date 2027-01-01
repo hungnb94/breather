@@ -161,4 +161,10 @@ messages! {
     NothingToSay: "There is no text to speak", "Chưa có câu để đọc", "没有可朗读的内容";
     NotInBundle: "Notifications work only when Breather runs from its app bundle", "Thông báo chỉ hoạt động khi Breather chạy từ gói ứng dụng", "仅当 Breather 从应用包运行时才能发送通知";
     NotificationFailed: "The notification was not shown: {error}", "Không hiện được thông báo: {error}", "未能显示通知：{error}";
+    FileMissing: "File not found: {path}", "Không tìm thấy tệp: {path}", "找不到文件：{path}";
+    NotExecutable: "This file cannot be run: {path}", "Không chạy được tệp này: {path}", "无法运行此文件：{path}";
+    NoShortcut: "Enter the name of a shortcut", "Hãy nhập tên phím tắt trong Shortcuts", "请输入快捷指令名称";
+    NotStarted: "It could not be started: {error}", "Không khởi chạy được: {error}", "无法启动：{error}";
+    ProcessFailed: "It ended with an error ({status})", "Kết thúc với lỗi ({status})", "运行出错（{status}）";
+    TimedOut: "Stopped after 60 seconds", "Đã dừng sau 60 giây", "60 秒后已停止";
 }
