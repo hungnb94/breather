@@ -89,7 +89,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
 
 fn fade_field(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, fade: Fade) {
     let label = form.text_of(label);
-    let field = form.field(
+    let field = form.number(
         label,
         60.0,
         move |config| {

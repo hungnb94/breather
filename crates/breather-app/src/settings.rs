@@ -14,14 +14,14 @@ use breather_core::config::{BreakConfig, BreakId, Config};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
     NSControlTextEditingDelegate, NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo,
     NSEventModifierFlags, NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView,
     NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
-    NSWindow, NSWindowStyleMask,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -29,7 +29,7 @@ use objc2_foundation::{
 
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, Form, set_checked};
+use form::{Binding, Edit, Form, Typing, set_checked};
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
@@ -77,6 +77,7 @@ struct Ivars {
     selection: Cell<Selection>,
     rows: RefCell<Vec<Row>>,
     bindings: RefCell<Vec<Rc<Binding>>>,
+    typing: Typing,
     /// Set while the table is filled, which is not a choice of the user.
     filling: Cell<bool>,
     views: Views,
@@ -98,6 +99,14 @@ define_class!(
 
     // SAFETY: every method is optional.
     unsafe impl NSTextFieldDelegate for Controller {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            self.flush();
+        }
+    }
 
     // SAFETY: the signature matches the protocol's.
     unsafe impl NSTableViewDataSource for Controller {
@@ -165,19 +174,23 @@ define_class!(
     impl Controller {
         #[unsafe(method(changed:))]
         fn changed(&self, sender: &NSControl) {
-            self.apply(sender);
+            self.flush();
+            if let Some(edit) = self.edit_of(sender) {
+                self.apply(&edit);
+            }
         }
 
         #[unsafe(method(controlTextDidChange:))]
         fn text_changed(&self, notification: &NSNotification) {
             if let Some(control) = control_of(notification) {
-                self.apply(&control);
+                self.typed(&control);
             }
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
         fn editing_ended(&self, notification: &NSNotification) {
             if let Some(control) = control_of(notification) {
+                self.flush();
                 self.restore(&control);
             }
         }
@@ -314,16 +327,49 @@ impl Controller {
         self.ivars().bindings.borrow().get(tag).cloned()
     }
 
-    fn apply(&self, control: &NSControl) {
-        let Some(runtime) = self.ivars().runtime.upgrade() else {
+    fn edit_of(&self, control: &NSControl) -> Option<Edit> {
+        Some(Edit {
+            control: control.retain(),
+            binding: self.binding(control)?,
+        })
+    }
+
+    /// A key was typed into a text field.
+    fn typed(&self, control: &NSControl) {
+        let Some(edit) = self.edit_of(control) else {
             return;
         };
-        let Some(binding) = self.binding(control) else {
+        if !edit.binding.waits() {
+            self.apply(&edit);
+            return;
+        }
+        let controller = self.retain();
+        let other = self
+            .ivars()
+            .typing
+            .wait(control, edit.binding, self.mtm(), move || {
+                controller.flush()
+            });
+        if let Some(other) = other {
+            self.apply(&other);
+        }
+    }
+
+    /// Applies the number that still waits for the typing to stop.
+    fn flush(&self) {
+        if let Some(edit) = self.ivars().typing.take() {
+            self.apply(&edit);
+        }
+    }
+
+    fn apply(&self, edit: &Edit) {
+        let Some(runtime) = self.ivars().runtime.upgrade() else {
             return;
         };
         let before = runtime.config();
         let mut config = before.clone();
-        binding.apply(control, &mut config);
+        edit.binding.apply(&edit.control, &mut config);
+        let binding = &edit.binding;
         let (changed, rebuild) = outcome(&before, config, binding.is_text(), binding.rebuilds());
         if let Some(config) = changed {
             runtime.apply_config(config);
@@ -347,6 +393,7 @@ impl Controller {
         let Some(runtime) = self.ivars().runtime.upgrade() else {
             return;
         };
+        self.flush();
         let mut config = runtime.config();
         let Some(selection) = change(&mut config) else {
             return;
@@ -430,6 +477,7 @@ impl Controller {
     }
 
     fn show_page(&self) {
+        self.flush();
         let Some(config) = self.config() else {
             return;
         };
@@ -514,6 +562,7 @@ impl Controller {
         // SAFETY: the controller owns the window, so closing must not release it.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setAutorecalculatesKeyViewLoop(true);
+        window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.center();
         self.fill_window(&window);
         let _ = self.ivars().views.window.set(window);
@@ -699,6 +748,7 @@ impl Settings {
             selection: Cell::new(Selection::General),
             rows: RefCell::default(),
             bindings: RefCell::default(),
+            typing: Typing::default(),
             filling: Cell::new(false),
             views: Views::default(),
         });
@@ -739,6 +789,11 @@ impl Settings {
         }
         NSApplication::sharedApplication(controller.mtm()).activate();
         window.makeKeyAndOrderFront(None);
+    }
+
+    /// Applies what is still being typed. Call before the app quits.
+    pub fn flush(&self) {
+        self.controller.flush();
     }
 
     /// Brings the sidebar and the Enabled checkbox up to date, without touching

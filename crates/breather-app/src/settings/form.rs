@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use breather_core::config::{BreakConfig, BreakId, Config, Rgb, Span};
 use breather_core::i18n::{Key, Language};
@@ -6,16 +8,105 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
     NSTextAlignment, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{NSDate, NSRect, NSString};
+use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
+
+use crate::system::timer::{self, Repeat};
 
 const LABEL_WIDTH: f64 = 150.0;
+/// A number takes effect once nothing was typed for this long. With the delay
+/// of the writer it is on disk within a second of the last key.
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
+
+/// When the text of a field takes effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    AsTyped,
+    /// A number passes through other numbers while it is typed.
+    AfterPause,
+}
+
+/// The value typed last and not applied yet.
+struct Debounce<T>(Option<T>);
+
+impl<T> Default for Debounce<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: PartialEq> Debounce<T> {
+    /// Makes `value` wait. Returns another field's value that was waiting,
+    /// which has to be applied now.
+    fn typed(&mut self, value: T) -> Option<T> {
+        self.0
+            .replace(value)
+            .filter(|before| self.0.as_ref() != Some(before))
+    }
+
+    fn take(&mut self) -> Option<T> {
+        self.0.take()
+    }
+}
+
+/// A control and what its value does.
+pub struct Edit {
+    pub control: Retained<NSControl>,
+    pub binding: Rc<Binding>,
+}
+
+impl PartialEq for Edit {
+    fn eq(&self, other: &Self) -> bool {
+        Retained::as_ptr(&self.control) == Retained::as_ptr(&other.control)
+    }
+}
+
+/// The number field that waits for the typing to stop.
+#[derive(Default)]
+pub struct Typing {
+    waiting: RefCell<Debounce<Edit>>,
+    timer: RefCell<Option<Retained<NSTimer>>>,
+}
+
+impl Typing {
+    /// Makes `control` wait and calls `pause_over` once the typing stops.
+    /// Returns another field's edit, which has to be applied now.
+    pub fn wait(
+        &self,
+        control: &NSControl,
+        binding: Rc<Binding>,
+        mtm: MainThreadMarker,
+        pause_over: impl Fn() + 'static,
+    ) -> Option<Edit> {
+        let edit = Edit {
+            control: control.retain(),
+            binding,
+        };
+        let other = self.waiting.borrow_mut().typed(edit);
+        self.stop_timer();
+        let timer = timer::schedule(mtm, TYPING_PAUSE, Repeat::Once, move |_| pause_over());
+        self.timer.replace(Some(timer));
+        other
+    }
+
+    /// The edit to apply without waiting any longer.
+    pub fn take(&self) -> Option<Edit> {
+        self.stop_timer();
+        self.waiting.borrow_mut().take()
+    }
+
+    fn stop_timer(&self) {
+        if let Some(timer) = self.timer.take() {
+            timer.invalidate();
+        }
+    }
+}
 
 /// The value a text field goes back to when editing ends.
 type Show = Box<dyn Fn(&Config) -> Option<String>>;
@@ -27,6 +118,7 @@ type Apply = Box<dyn Fn(&NSControl, &mut Config)>;
 pub struct Binding {
     apply: Apply,
     show: Option<Show>,
+    takes: Takes,
     rebuild: bool,
 }
 
@@ -44,6 +136,11 @@ impl Binding {
         self.show.is_some()
     }
 
+    /// Whether the value waits for the typing to stop.
+    pub fn waits(&self) -> bool {
+        self.takes == Takes::AfterPause
+    }
+
     /// Whether the page has other controls after this one changed.
     pub fn rebuilds(&self) -> bool {
         self.rebuild
@@ -59,7 +156,7 @@ pub struct Form<'a> {
     target: &'a AnyObject,
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
-    bindings: Vec<Rc<Binding>>,
+    bindings: Vec<Binding>,
 }
 
 impl<'a> Form<'a> {
@@ -82,7 +179,7 @@ impl<'a> Form<'a> {
 
     /// The page and the bindings, indexed by the tag of their controls.
     pub fn finish(self) -> (Retained<NSStackView>, Vec<Rc<Binding>>) {
-        (self.page, self.bindings)
+        (self.page, self.bindings.into_iter().map(Rc::new).collect())
     }
 
     pub fn text_of(&self, key: Key) -> &'static str {
@@ -174,6 +271,30 @@ impl<'a> Form<'a> {
         config: &Config,
         apply: impl Fn(&str, &mut Config) + 'static,
     ) -> Retained<NSTextField> {
+        self.text_field(label, width, show, config, apply, Takes::AsTyped)
+    }
+
+    /// Like `field`, for numbers: it saves once the typing stops.
+    pub fn number(
+        &mut self,
+        label: &str,
+        width: f64,
+        show: impl Fn(&Config) -> Option<String> + 'static,
+        config: &Config,
+        apply: impl Fn(&str, &mut Config) + 'static,
+    ) -> Retained<NSTextField> {
+        self.text_field(label, width, show, config, apply, Takes::AfterPause)
+    }
+
+    fn text_field(
+        &mut self,
+        label: &str,
+        width: f64,
+        show: impl Fn(&Config) -> Option<String> + 'static,
+        config: &Config,
+        apply: impl Fn(&str, &mut Config) + 'static,
+        takes: Takes,
+    ) -> Retained<NSTextField> {
         let value = show(config).unwrap_or_default();
         let field = NSTextField::textFieldWithString(&NSString::from_str(&value), self.mtm);
         fix_width(&field, width);
@@ -182,7 +303,9 @@ impl<'a> Form<'a> {
         let read = move |control: &NSControl, config: &mut Config| {
             apply(&control.stringValue().to_string(), config);
         };
-        self.bind(&field, label, Box::new(read), Some(Box::new(show)), false);
+        let show: Show = Box::new(show);
+        let binding = self.bind(&field, label, Box::new(read), Some(show), false);
+        binding.takes = takes;
         // Only typing saves, so that an unchanged field never writes.
         // SAFETY: removing the action has no requirements.
         unsafe { field.setAction(None) };
@@ -201,7 +324,7 @@ impl<'a> Form<'a> {
         let mut part = |unit: Key, part: Part| {
             let unit = self.text_of(unit);
             let set = set.clone();
-            let field = self.field(
+            let field = self.number(
                 &format!("{label} ({unit})"),
                 60.0,
                 move |config| get(config).map(|span| part.of(span).to_string()),
@@ -339,7 +462,7 @@ impl<'a> Form<'a> {
         apply: Apply,
         show: Option<Show>,
         rebuild: bool,
-    ) {
+    ) -> &mut Binding {
         control.setTag(self.bindings.len().cast_signed());
         // SAFETY: `changed:` takes the sending control, and the target outlives
         // the page.
@@ -348,11 +471,14 @@ impl<'a> Form<'a> {
             control.setAction(Some(sel!(changed:)));
         }
         control.setAccessibilityLabel(Some(&NSString::from_str(label)));
-        self.bindings.push(Rc::new(Binding {
+        self.bindings.push(Binding {
             apply,
             show,
+            takes: Takes::AsTyped,
             rebuild,
-        }));
+        });
+        let last = self.bindings.len() - 1;
+        &mut self.bindings[last]
     }
 }
 
@@ -435,6 +561,17 @@ pub fn set_checked(checkbox: &NSButton, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_waits_until_the_typing_stops_or_another_field_takes_over() {
+        let mut typing = Debounce::default();
+
+        assert_eq!(typing.typed(1), None);
+        assert_eq!(typing.typed(1), None);
+        assert_eq!(typing.typed(2), Some(1));
+        assert_eq!(typing.take(), Some(2));
+        assert_eq!(typing.take(), None);
+    }
 
     #[test]
     fn minutes_and_seconds_change_separately() {

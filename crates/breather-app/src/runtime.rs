@@ -296,6 +296,10 @@ impl Runtime {
 
     /// Writes any pending change. Call before the process exits.
     pub fn shut_down(&self) {
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.flush();
+        }
         drop(self.saver.take());
         self.report_save_failures();
     }

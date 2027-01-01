@@ -141,7 +141,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         Schedule::Hourly { .. } => {
             let label = form.text_of(Key::MinutesPastHour);
             let owner = entry.clone();
-            let field = form.field(
+            let field = form.number(
                 label,
                 160.0,
                 move |config| match &config.break_by_id(id)?.schedule {

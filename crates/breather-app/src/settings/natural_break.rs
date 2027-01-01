@@ -87,7 +87,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
             Schedule::Hourly { .. } => Key::RestedMinutes,
             _ => Key::ResetAfterMinutes,
         });
-        let field = form.field(
+        let field = form.number(
             label,
             60.0,
             move |config| match config.break_by_id(id)?.natural_break {
