@@ -35,6 +35,21 @@ const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
 const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
 
+/// Posts `SAVE_FAILED` on the main thread without waiting for it. Posting from
+/// the writer would wait for the main thread, which waits for the writer when
+/// the app quits.
+fn announce_save_failure() {
+    let post = RcBlock::new(|| {
+        // SAFETY: there is no object and no user info.
+        unsafe {
+            NSNotificationCenter::defaultCenter()
+                .postNotificationName_object(ns_string!(SAVE_FAILED), None);
+        }
+    });
+    // SAFETY: the block captures nothing, so it can run on any thread.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&post) };
+}
+
 /// Feeds the engine with events and carries out the effects it returns.
 pub struct Runtime {
     engine: RefCell<Engine>,
@@ -60,11 +75,7 @@ impl Runtime {
         let (failed, save_failures) = mpsc::channel();
         let saver = Saver::start(store, move |error| {
             if failed.send(error).is_ok() {
-                // SAFETY: there is no object and no user info.
-                unsafe {
-                    NSNotificationCenter::defaultCenter()
-                        .postNotificationName_object(ns_string!(SAVE_FAILED), None);
-                }
+                announce_save_failure();
             }
         });
         saver.save(engine.config().clone());
