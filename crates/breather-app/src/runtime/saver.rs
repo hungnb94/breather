@@ -16,9 +16,12 @@ pub struct Saver {
 }
 
 impl Saver {
-    pub fn start(store: ConfigStore) -> Self {
+    /// `on_failure` is called on the writer thread when saving stops working,
+    /// once until it works again.
+    pub fn start(store: ConfigStore, on_failure: impl Fn(String) + Send + 'static) -> Self {
         let (sender, changes) = mpsc::channel::<Config>();
         let writer = thread::spawn(move || {
+            let mut failing = false;
             while let Ok(mut latest) = changes.recv() {
                 let deadline = Instant::now() + SAVE_DELAY;
                 loop {
@@ -31,9 +34,13 @@ impl Saver {
                         break;
                     }
                 }
-                if let Err(error) = store.save(&latest) {
-                    eprintln!("the configuration was not saved: {error}");
+                let saved = store.save(&latest);
+                if let Err(error) = &saved
+                    && !failing
+                {
+                    on_failure(error.to_string());
                 }
+                failing = saved.is_err();
             }
         });
         Self {
@@ -78,7 +85,7 @@ mod tests {
     #[test]
     fn dropping_the_saver_writes_the_newest_change() {
         let dir = tempfile::tempdir().unwrap();
-        let saver = Saver::start(ConfigStore::new(dir.path()));
+        let saver = Saver::start(ConfigStore::new(dir.path()), |_| {});
 
         saver.save(named("first"));
         saver.save(named("second"));
@@ -91,7 +98,7 @@ mod tests {
     #[test]
     fn a_change_is_written_without_waiting_for_quit() {
         let dir = tempfile::tempdir().unwrap();
-        let saver = Saver::start(ConfigStore::new(dir.path()));
+        let saver = Saver::start(ConfigStore::new(dir.path()), |_| {});
 
         saver.save(named("kept"));
 
@@ -101,5 +108,21 @@ mod tests {
         }
         let loaded = ConfigStore::new(dir.path()).load().unwrap();
         assert_eq!(loaded.config, named("kept"));
+    }
+
+    #[test]
+    fn a_save_that_fails_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("taken");
+        std::fs::write(&file, b"").unwrap();
+        let (sender, failures) = mpsc::channel();
+        let saver = Saver::start(ConfigStore::new(&file), move |error| {
+            sender.send(error).unwrap();
+        });
+
+        saver.save(named("lost"));
+        drop(saver);
+
+        assert_eq!(failures.try_iter().count(), 1);
     }
 }

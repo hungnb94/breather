@@ -52,4 +52,15 @@ messages! {
     Skip: "Skip", "Bỏ qua", "跳过";
     EndBreak: "End Break", "Kết thúc", "结束休息";
     ButtonsUnlockIn: "Buttons unlock in {time}", "Nút mở khóa sau {time}", "{time} 后可使用按钮";
+    Ok: "OK", "OK", "好";
+    Retry: "Try Again", "Thử lại", "重试";
+    SettingsRestoredTitle: "Your settings were restored from the backup", "Đã khôi phục cài đặt từ bản sao lưu", "已从备份恢复设置";
+    SettingsRestored: "The configuration file was missing or damaged.", "Tệp cấu hình bị thiếu hoặc hỏng.", "配置文件缺失或已损坏。";
+    SettingsResetTitle: "Your settings could not be recovered", "Không khôi phục được cài đặt", "无法恢复设置";
+    SettingsReset: "Neither the configuration file nor its backup could be used, so Breather starts with the default breaks.", "Không dùng được cả tệp cấu hình lẫn bản sao lưu, nên Breather khởi động với các giờ nghỉ mặc định.", "配置文件及其备份均无法使用，Breather 将使用默认休息启动。";
+    DamagedFilesKept: "The damaged files were kept:\n{files}", "Các tệp hỏng được giữ lại:\n{files}", "损坏的文件已保留：\n{files}";
+    SettingsUnreadableTitle: "Your settings cannot be read", "Không đọc được cài đặt", "无法读取设置";
+    SettingsUnreadable: "Nothing was changed on disk.\n\n{error}", "Không có gì trên đĩa bị thay đổi.\n\n{error}", "磁盘上的内容未作任何更改。\n\n{error}";
+    SettingsNotSavedTitle: "Your settings were not saved", "Cài đặt chưa được lưu", "设置未保存";
+    SettingsNotSaved: "Recent changes may be lost when Breather quits.\n\n{error}", "Các thay đổi gần đây có thể mất khi thoát Breather.\n\n{error}", "退出 Breather 后，最近的更改可能会丢失。\n\n{error}";
 }

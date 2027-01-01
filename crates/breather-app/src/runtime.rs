@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -15,13 +16,14 @@ use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string};
 
 use crate::menu_bar::{Action, MenuBar};
+use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::system::clock::{self, Mark};
 use crate::system::idle;
-use crate::system::presence::{self, Signal};
+use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::screens;
 use saver::Saver;
 
@@ -31,6 +33,8 @@ const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 // A floor, so that a due time that cannot be resolved does not spin the CPU.
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
+const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
+
 /// Feeds the engine with events and carries out the effects it returns.
 pub struct Runtime {
     engine: RefCell<Engine>,
@@ -38,6 +42,7 @@ pub struct Runtime {
     dispatching: Cell<bool>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
+    save_failures: Receiver<String>,
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
     overlays: RefCell<Option<Overlays>>,
@@ -50,7 +55,16 @@ impl Runtime {
     /// Writes the configuration once, which creates it on a first run and
     /// replaces a file that was recovered.
     pub fn new(engine: Engine, store: ConfigStore, language: Language) -> Rc<Self> {
-        let saver = Saver::start(store);
+        let (failed, save_failures) = mpsc::channel();
+        let saver = Saver::start(store, move |error| {
+            if failed.send(error).is_ok() {
+                // SAFETY: there is no object and no user info.
+                unsafe {
+                    NSNotificationCenter::defaultCenter()
+                        .postNotificationName_object(ns_string!(SAVE_FAILED), None);
+                }
+            }
+        });
         saver.save(engine.config().clone());
         Rc::new(Self {
             engine: RefCell::new(engine),
@@ -58,6 +72,7 @@ impl Runtime {
             dispatching: Cell::new(false),
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
+            save_failures,
             menu_bar: RefCell::default(),
             language: Cell::new(language),
             overlays: RefCell::default(),
@@ -74,6 +89,16 @@ impl Runtime {
                 runtime.signal(signal);
             }
         });
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(SAVE_FAILED),
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.report_save_failures();
+                }
+            },
+        );
         let runtime = Rc::downgrade(self);
         screens::observe_changes(move || {
             if let Some(runtime) = runtime.upgrade()
@@ -184,6 +209,20 @@ impl Runtime {
     /// Writes any pending change. Call before the process exits.
     pub fn shut_down(&self) {
         drop(self.saver.take());
+        self.report_save_failures();
+    }
+
+    pub fn show_notice(&self, notice: &Notice) {
+        if let Some(mtm) = MainThreadMarker::new() {
+            notice.tell(self.language.get(), mtm);
+        }
+    }
+
+    fn report_save_failures(&self) {
+        while let Ok(error) = self.save_failures.try_recv() {
+            eprintln!("the configuration was not saved: {error}");
+            self.show_notice(&Notice::not_saved(&error, self.language.get()));
+        }
     }
 
     fn next_event(&self) -> Option<Event> {
