@@ -124,6 +124,7 @@ pub struct Panel {
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
+    counts: Retained<NSTextField>,
     postpone: Retained<NSButton>,
     skip: Retained<NSButton>,
     end_early: Retained<NSButton>,
@@ -158,6 +159,7 @@ impl Panel {
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
+            counts: label(13.0, mtm),
             postpone: button(sel!(postpone:)),
             skip: button(sel!(skip:)),
             end_early: button(sel!(endEarly:)),
@@ -178,7 +180,13 @@ impl Panel {
         column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         column.setAlignment(NSLayoutAttribute::CenterX);
         column.setSpacing(24.0);
-        let rows: [&NSView; 4] = [&self.name, &self.countdown, &buttons, &self.lock];
+        let rows: [&NSView; 5] = [
+            &self.name,
+            &self.countdown,
+            &buttons,
+            &self.lock,
+            &self.counts,
+        ];
         for row in rows {
             column.addArrangedSubview(row);
         }
@@ -251,6 +259,8 @@ impl Panel {
         set(&self.name, &view.name);
         set(&self.countdown, &text.countdown);
         set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        set(&self.counts, text.counts.as_deref().unwrap_or_default());
+        self.counts.setHidden(text.counts.is_none());
         for (button, key, state) in [
             (&self.postpone, Key::Postpone, view.postpone),
             (&self.skip, Key::Skip, view.skip),

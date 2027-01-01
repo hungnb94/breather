@@ -27,6 +27,11 @@ impl Rest {
         self.since = self.since.checked_add(by).unwrap_or(self.since);
     }
 
+    /// Up to here the rest has been handed out.
+    pub fn credited_until(&self) -> Timestamp {
+        self.since.checked_add(self.credited).unwrap_or(self.since)
+    }
+
     /// Moves the rest's end to `end` and returns the part not yet applied,
     /// with the total so far.
     pub fn extend_to(&mut self, end: Timestamp) -> (Duration, Duration) {

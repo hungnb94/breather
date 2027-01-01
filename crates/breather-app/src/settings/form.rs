@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use breather_core::config::{BreakConfig, BreakId, Config, Rgb, Span};
+use breather_core::config::{BreakConfig, BreakId, Config, Rgb, RuleId, Span};
 use breather_core::i18n::{Key, Language};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
@@ -18,6 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
 
 use crate::actions::ActionKey;
+use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
 
 const LABEL_WIDTH: f64 = 150.0;
@@ -168,13 +169,22 @@ impl FailureLine {
     }
 }
 
+/// Whose failure a line shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureSource {
+    Action(ActionKey),
+    Rule(RuleId),
+}
+
 /// A built page and the parts of it that change later.
 pub struct Page {
     pub view: Retained<NSStackView>,
     /// Indexed by the tag of their controls.
     pub bindings: Vec<Rc<Binding>>,
-    /// Where the last failure of each action shows.
-    pub failures: Vec<(ActionKey, FailureLine)>,
+    /// Where the last failure of each action and rule shows.
+    pub failures: Vec<(FailureSource, FailureLine)>,
+    /// What the page shows of the calendars, if it does.
+    pub calendar: Option<calendar::Status>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -187,7 +197,8 @@ pub struct Form<'a> {
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
     bindings: Vec<Binding>,
-    failures: Vec<(ActionKey, FailureLine)>,
+    failures: Vec<(FailureSource, FailureLine)>,
+    pub calendar: Option<calendar::Status>,
 }
 
 impl<'a> Form<'a> {
@@ -206,6 +217,7 @@ impl<'a> Form<'a> {
             page,
             bindings: Vec::new(),
             failures: Vec::new(),
+            calendar: None,
         }
     }
 
@@ -214,6 +226,7 @@ impl<'a> Form<'a> {
             view: self.page,
             bindings: self.bindings.into_iter().map(Rc::new).collect(),
             failures: self.failures,
+            calendar: self.calendar,
         }
     }
 
@@ -234,9 +247,9 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(&title);
     }
 
-    pub fn failure(&mut self, action: ActionKey, message: Option<String>) {
+    pub fn failure(&mut self, source: FailureSource, message: Option<String>) {
         let line = self.failure_line(message);
-        self.failures.push((action, line));
+        self.failures.push((source, line));
     }
 
     pub fn failure_line(&mut self, message: Option<String>) -> FailureLine {
@@ -544,6 +557,14 @@ impl<'a> Form<'a> {
 
     pub fn note(&mut self, key: Key) {
         let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
+        self.row("", &[&note]);
+    }
+
+    /// A note that breaks into lines, for one too long for a line.
+    pub fn wrapping_note(&mut self, key: Key) {
+        let text = NSString::from_str(self.text_of(key));
+        let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
+        fix_width(&note, FAILURE_WIDTH);
         self.row("", &[&note]);
     }
 

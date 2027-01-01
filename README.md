@@ -3,10 +3,13 @@
 Breather is a macOS menu bar app that reminds you to take breaks. It is
 written in Rust and uses the standard AppKit controls.
 
-- Any number of breaks with their own length, schedule, days and hours.
+- Any number of breaks with their own length, schedule, days and hours, also
+  timed by calendar events.
+- Rules that skip, postpone or rest a break while something is going on.
 - A break screen with a countdown on every display, with optional Postpone,
   Skip and End Break buttons and limits on them.
-- Time away from the keyboard, sleep, screen sleep and a locked screen count\n  as rest.
+- Time away from the keyboard, sleep, screen sleep and a locked screen count
+  as rest.
 - Actions around a break: sounds, volume, speech, notifications, screen
   flash, scripts and shortcuts.
 - Global keyboard shortcuts and `breather://` URLs.
@@ -38,6 +41,84 @@ It needs macOS 26 or later.
 This builds a release, signs it ad hoc and puts `Breather.app` in
 `/Applications`. Open it from there. To update, run the same command again,
 then quit Breather and open it again. Your settings are kept.
+
+## Rules
+
+The Rules page of Settings holds rules that act when a break comes due. A
+rule has a condition, what to do while it holds, and the breaks it applies
+to: every break or chosen ones.
+
+| Condition | Holds while |
+|---|---|
+| An app is in front | The chosen app is the one in use. |
+| An app is running | The chosen app is open, also one that only has a menu bar item. |
+| An app is full screen | An app fills a screen in full screen mode or with a borderless window. |
+| The screen saver is on | The screen saver runs. Breather learns of it when it starts, so one already running when Breather opens is not seen. |
+| A calendar event | A matching event is going on. |
+| A script succeeds | The script exits with 0. |
+
+| Then | What happens to a break that comes due |
+|---|---|
+| Skip the break | This one is passed over. |
+| Postpone the break | It moves on by the set minutes, and again if the rule still holds then. |
+| Count as a rest | The time counts as a rest, as the break's "Natural breaks" choice says. A break that ignores natural rests is not affected. A one-time or calendar break waits until the condition ends. |
+
+When several rules hold, the upper one wins. Skipping and postponing by rule
+use none of your limits and run no actions. A break you start yourself is
+never held back, and a break already on screen is not stopped by a rule. The
+menu says why the next break is held.
+
+A rule's script is a `.sh`, `.scpt`, `.applescript` or executable file. It
+has these limits:
+
+- It runs only when a break it applies to is due. With "Count as a rest" it
+  is asked again every minute while it keeps succeeding.
+- It has 5 seconds. One that takes longer, fails or cannot be run does not
+  match, and the break waits no longer than that. Settings shows why a script
+  could not be run.
+- It gets `BREATHER_EVENT=rule` and no break name, as one answer serves every
+  break.
+- It is stopped when Breather quits.
+
+## Calendar
+
+A break can be timed "By calendar events", due when a matching event starts
+or ends, and a rule can hold during one. Choose the calendars, or none for
+all of them, and keywords separated by commas. An event matches when its
+title, location, notes or URL holds one of them, in any case; without
+keywords every event matches. All-day events, canceled events and invitations
+you declined are left out. Breather looks 48 hours ahead and follows changes
+to the events. A start or end that passes while the Mac sleeps or is locked
+is not made up later.
+
+macOS asks for full access to your calendars when you first choose such a
+condition or schedule, never when Breather starts. Without access Breather
+runs as usual, no event matches, and Settings says why, with a button to
+System Settings (Privacy & Security, Calendars). Breather only reads the
+events and writes nothing of them to a file or a log. The settings file holds
+your keywords and the identifiers of the chosen calendars.
+
+## How a break starts and ends
+
+Each break chooses on its page how it starts when due:
+
+- **Right away**, the default.
+- **Wait until you pause**: after 15 seconds without input, and after 60
+  seconds at the latest.
+- **Ask first**: a small panel offers Start, Postpone and Skip, and the break
+  starts by itself after the set seconds. The panel never takes the keyboard.
+  Postpone and Skip count against your limits.
+
+A break you start yourself starts at once. Further choices, all off at first:
+
+- Keep the break screen after the time is up, until you press End Break.
+  Cmd+Q still quits.
+- Show how often the break was completed, postponed and skipped today. A
+  break is completed when it had its full time. The counts start over when
+  Breather restarts.
+- Skip the break when one above it in the list is due within some minutes.
+- Count the break again after one above it ends. This is for breaks that
+  repeat at a fixed or random interval.
 
 ## Actions
 
@@ -99,7 +180,8 @@ set up run as they would for the same command from the menu.
 The configuration is stored in
 `~/Library/Application Support/Breather/config.json`, with a copy in
 `config.json.bak`. If the file is damaged, Breather keeps it under another
-name, loads the copy and tells you.
+name, loads the copy and tells you. A configuration of an older version is
+upgraded with every value kept.
 
 To remove Breather, switch off "Open at login" in Settings, quit the app, and
 delete `/Applications/Breather.app` and the folder above.

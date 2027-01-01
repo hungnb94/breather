@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::time::Duration;
 
-use breather_core::config::{ActionId, ActionKind, BreakId, Config};
-use breather_core::engine::ActionRun;
+use breather_core::config::{ActionId, ActionKind, BreakId, Config, RuleId};
+use breather_core::engine::{ActionRun, SCRIPT_LIMIT};
 use breather_core::i18n::Language;
 use objc2::MainThreadMarker;
 
@@ -24,7 +24,8 @@ pub use failure::Failure;
 use flash::Flash;
 use notifications::Notifications;
 use report::Reports;
-use script::Processes;
+pub use script::ScriptAnswer;
+use script::{Answers, Processes};
 use sound::Sounds;
 use speech::Speech;
 use volume::Volume;
@@ -33,7 +34,10 @@ use volume::Volume;
 pub type ActionKey = (BreakId, ActionId);
 
 /// Posted on the main thread when an action failed after `run` returned.
-pub const FAILED_LATER: &str = "local.breather.Breather.actionFailed";
+pub const FAILED_LATER: &str = "io.github.hungnb94.breather.actionFailed";
+
+/// Posted on the main thread when the script of a rule has answered.
+pub const SCRIPT_CHECKED: &str = "io.github.hungnb94.breather.scriptChecked";
 
 #[derive(Default)]
 pub struct Actions {
@@ -44,8 +48,11 @@ pub struct Actions {
     reports: Reports,
     flash: Flash,
     processes: Processes,
+    answers: Answers,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
+    /// The scripts of rules that could not be run, with their paths.
+    rule_failures: RefCell<HashMap<RuleId, (String, Failure)>>,
 }
 
 impl Actions {
@@ -87,6 +94,43 @@ impl Actions {
         let (name, timing) = (&run.break_name, run.action.timing);
         self.processes
             .start(command?, name, timing, script::LIMIT, reporter)
+    }
+
+    /// Runs the script of a rule; its answer comes out of `script_answers`.
+    pub fn check_script(&self, rule: RuleId, check: u64, path: &str) {
+        let answer = self.answers.answer_to(rule, check);
+        let started = match script::script(path) {
+            Ok(command) => self.processes.check(command, SCRIPT_LIMIT, answer),
+            Err(failure) => {
+                answer(false);
+                Err(failure)
+            }
+        };
+        let mut failures = self.rule_failures.borrow_mut();
+        match started {
+            Ok(()) => {
+                failures.remove(&rule);
+            }
+            Err(failure) => {
+                eprintln!(
+                    "a rule script cannot run: {}",
+                    failure.message(Language::English)
+                );
+                failures.insert(rule, (path.to_owned(), failure));
+            }
+        }
+    }
+
+    /// Why the script at `path` of the rule could not be run, if it is still
+    /// the one that was tried.
+    pub fn rule_failure(&self, rule: RuleId, path: &str) -> Option<Failure> {
+        let failures = self.rule_failures.borrow();
+        let (tried, failure) = failures.get(&rule)?;
+        (tried == path).then(|| failure.clone())
+    }
+
+    pub fn script_answers(&self) -> impl Iterator<Item = ScriptAnswer> + '_ {
+        self.answers.take()
     }
 
     fn record(&self, key: ActionKey, result: Result<(), Failure>) {
@@ -142,5 +186,25 @@ impl Actions {
 
     pub fn stop_sounds(&self, mtm: MainThreadMarker) {
         self.sounds.stop_all(Duration::ZERO, mtm);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_script_that_cannot_run_is_remembered_for_its_path() {
+        let actions = Actions::default();
+        let rule = RuleId(1);
+        let missing = "/nowhere/on-call.sh";
+
+        actions.check_script(rule, 1, missing);
+
+        assert_eq!(
+            actions.rule_failure(rule, missing),
+            Some(Failure::FileMissing(missing.to_owned()))
+        );
+        assert_eq!(actions.rule_failure(rule, "/other.sh"), None);
     }
 }

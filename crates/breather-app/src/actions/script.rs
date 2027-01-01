@@ -5,15 +5,17 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use breather_core::config::Timing;
+use breather_core::config::{RuleId, Timing};
 
-use super::Failure;
 use super::failure::Ended;
 use super::report::Reporter;
+use super::{Failure, SCRIPT_CHECKED};
+use crate::system;
 
 pub const LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
@@ -74,6 +76,49 @@ fn event(timing: Timing) -> &'static str {
     }
 }
 
+/// What the script of a rule said to one of its runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptAnswer {
+    pub rule: RuleId,
+    pub check: u64,
+    pub matched: bool,
+}
+
+/// The answers of rule scripts, which come from their threads.
+pub struct Answers {
+    sender: Sender<ScriptAnswer>,
+    receiver: Receiver<ScriptAnswer>,
+}
+
+impl Default for Answers {
+    fn default() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self { sender, receiver }
+    }
+}
+
+impl Answers {
+    /// Takes whether the run matched, and announces it on the main thread.
+    pub fn answer_to(&self, rule: RuleId, check: u64) -> impl FnOnce(bool) + Send + 'static {
+        let sender = self.sender.clone();
+        move |matched| {
+            let answer = ScriptAnswer {
+                rule,
+                check,
+                matched,
+            };
+            // Nobody listens any more once the app is quitting.
+            if sender.send(answer).is_ok() {
+                system::post_on_main(SCRIPT_CHECKED);
+            }
+        }
+    }
+
+    pub fn take(&self) -> impl Iterator<Item = ScriptAnswer> + '_ {
+        self.receiver.try_iter()
+    }
+}
+
 /// The process groups that still run.
 #[derive(Clone, Default)]
 pub struct Processes(Arc<Mutex<Vec<i32>>>);
@@ -90,17 +135,13 @@ impl Processes {
         limit: Duration,
         reporter: Reporter,
     ) -> Result<(), Failure> {
-        let child = command
+        command
             .env("BREATHER_BREAK", break_name)
             .env("BREATHER_EVENT", event(timing))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            // A group of its own, so that what it starts can be stopped with it.
-            .process_group(0)
-            .spawn()
+            .stderr(Stdio::piped());
+        let child = self
+            .spawn(&mut command)
             .map_err(|error| Failure::NotStarted(error.to_string()))?;
-        self.lock().push(group_of(&child));
         let processes = self.clone();
         thread::spawn(move || {
             if let Err(failure) = wait(child, limit, &processes) {
@@ -108,6 +149,46 @@ impl Processes {
             }
         });
         Ok(())
+    }
+
+    /// Runs the script of a rule and hands `answer` whether it exited with 0
+    /// within `limit`. One script answers for every break, so it gets no name.
+    /// An error says why it could not be started; `answer` then gets `false`.
+    pub fn check(
+        &self,
+        mut command: Command,
+        limit: Duration,
+        answer: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<(), Failure> {
+        command
+            .env("BREATHER_EVENT", "rule")
+            .env_remove("BREATHER_BREAK")
+            .stderr(Stdio::null());
+        let mut child = match self.spawn(&mut command) {
+            Ok(child) => child,
+            Err(error) => {
+                answer(false);
+                return Err(Failure::NotStarted(error.to_string()));
+            }
+        };
+        let processes = self.clone();
+        thread::spawn(move || {
+            let status = finished(&mut child, limit, &processes);
+            answer(status.is_ok_and(|status| status.success()));
+        });
+        Ok(())
+    }
+
+    /// Starts `command` in a group of its own, so that what it starts can be
+    /// stopped with it.
+    fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        self.lock().push(group_of(&child));
+        Ok(child)
     }
 
     pub fn stop_all(&self) {
@@ -151,21 +232,7 @@ fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), 
             let _ = said.send(kept);
         });
     }
-    let started = Instant::now();
-    let status = loop {
-        match processes.reap(&mut child) {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => thread::sleep(POLL),
-            Ok(None) => {
-                killpg(group_of(&child), SIGKILL);
-                // Reaps the process; it was told to die.
-                let _ = child.wait();
-                processes.lock().retain(|&group| group != group_of(&child));
-                return Err(Failure::TimedOut);
-            }
-            Err(error) => return Err(Failure::NotStarted(error.to_string())),
-        }
-    };
+    let status = finished(&mut child, limit, processes)?;
     if status.success() {
         return Ok(());
     }
@@ -176,6 +243,30 @@ fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), 
         ended: ended(status),
         detail: detail.unwrap_or_default().to_owned(),
     })
+}
+
+/// The status `child` ends with. It is stopped, with what it started, once
+/// `limit` is over.
+fn finished(
+    child: &mut Child,
+    limit: Duration,
+    processes: &Processes,
+) -> Result<ExitStatus, Failure> {
+    let started = Instant::now();
+    loop {
+        match processes.reap(child) {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() < limit => thread::sleep(POLL),
+            Ok(None) => {
+                killpg(group_of(child), SIGKILL);
+                // Reaps the process; it was told to die.
+                let _ = child.wait();
+                processes.lock().retain(|&group| group != group_of(child));
+                return Err(Failure::TimedOut);
+            }
+            Err(error) => return Err(Failure::NotStarted(error.to_string())),
+        }
+    }
 }
 
 fn ended(status: ExitStatus) -> Ended {
@@ -293,6 +384,30 @@ mod tests {
 
         assert_eq!(stopped, Err(Failure::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_rule_script_matches_only_when_it_exits_with_0_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for (body, limit, matched) in [
+            ("test \"$BREATHER_EVENT\" = rule", LIMIT, true),
+            ("exit 1", LIMIT, false),
+            ("sleep 30", Duration::from_millis(200), false),
+        ] {
+            let path = written(dir.path(), "rule.sh", body, 0o644);
+            let command = script(path.to_str().unwrap()).unwrap();
+            let (answer, answered) = mpsc::channel();
+            let processes = Processes::default();
+
+            let started = processes.check(command, limit, move |matched| {
+                answer.send(matched).unwrap();
+            });
+            assert_eq!(started, Ok(()));
+
+            let answered = answered.recv_timeout(Duration::from_secs(10));
+            assert_eq!(answered, Ok(matched), "{body}");
+            assert!(processes.lock().is_empty());
+        }
     }
 
     #[test]

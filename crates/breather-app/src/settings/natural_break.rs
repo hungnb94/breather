@@ -15,7 +15,7 @@ fn offered(schedule: &Schedule) -> &'static [usize] {
     match schedule {
         Schedule::Every { .. } | Schedule::Random { .. } => &[0, 1, 2, 3],
         Schedule::Hourly { .. } => &[0, 3],
-        Schedule::Once { .. } | Schedule::Manual => &[],
+        Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => &[],
     }
 }
 

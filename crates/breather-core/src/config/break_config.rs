@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use jiff::{SignedDuration, civil};
 use serde::{Deserialize, Serialize};
 
-use super::{Action, ConfigError, Field};
+use super::{Action, CalendarFilter, ConfigError, Field};
 use crate::schedule::ActiveHours;
 
 const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
@@ -11,8 +11,9 @@ const INTERVAL_SECS: RangeInclusive<u32> = 1..=7 * 24 * 3600;
 // A fully transparent overlay would block every click while showing nothing.
 const OPACITY_PERCENT: RangeInclusive<u8> = 10..=100;
 const MAX_FADE_MS: u32 = 10_000;
-const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
+pub(super) const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
 const MAX_LOCK_SECS: u32 = 24 * 3600;
+const ASK_SECS: RangeInclusive<u32> = 1..=3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BreakId(pub u64);
@@ -76,11 +77,34 @@ pub enum Anchor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Schedule {
-    Every { interval: Span, from: Anchor },
-    Random { min: Span, max: Span, from: Anchor },
-    Once { at: civil::DateTime },
+    Every {
+        interval: Span,
+        from: Anchor,
+    },
+    Random {
+        min: Span,
+        max: Span,
+        from: Anchor,
+    },
+    Once {
+        at: civil::DateTime,
+    },
     Manual,
-    Hourly { minutes: Vec<Minute> },
+    Hourly {
+        minutes: Vec<Minute>,
+    },
+    /// When an event that the filter matches starts or ends.
+    Calendar {
+        filter: CalendarFilter,
+        at: EventEdge,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventEdge {
+    Start,
+    End,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +171,29 @@ pub struct Controls {
     pub lock_seconds: u32,
 }
 
+// `skip_serializing_if` passes a reference.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// How a break that has come due starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StartMode {
+    #[default]
+    Now,
+    /// Once the user pauses, or after a minute at the latest.
+    WhenIdle,
+    /// A small panel asks first; the break starts by itself after `secs`.
+    Ask { secs: u32 },
+}
+
+impl StartMode {
+    fn is_now(&self) -> bool {
+        *self == Self::Now
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BreakConfig {
     pub id: BreakId,
@@ -161,6 +208,22 @@ pub struct BreakConfig {
     /// Run in this order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
+    #[serde(default, skip_serializing_if = "StartMode::is_now")]
+    pub start: StartMode,
+    /// The break screen stays when the time is up, until End Break is
+    /// pressed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stay_until_ended: bool,
+    /// The break screen says how the break went today.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_counts: bool,
+    /// Passed over when a break above it in the list is due within this many
+    /// minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_before_upper: Option<u32>,
+    /// Counts again once a break above it has ended.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restart_after_upper: bool,
 }
 
 impl BreakConfig {
@@ -195,6 +258,11 @@ impl BreakConfig {
             },
             natural_break: NaturalBreak::ResetAfter { minutes: 10 },
             actions: Vec::new(),
+            start: StartMode::Now,
+            stay_until_ended: false,
+            show_counts: false,
+            skip_before_upper: None,
+            restart_after_upper: false,
         }
     }
 
@@ -220,7 +288,7 @@ impl BreakConfig {
             Schedule::Every { interval, .. } => interval_ok(interval),
             Schedule::Random { min, max, .. } => interval_ok(min) && interval_ok(max) && min <= max,
             Schedule::Hourly { minutes } => !minutes.is_empty(),
-            Schedule::Once { .. } | Schedule::Manual => true,
+            Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. } => true,
         };
         let natural_break_ok = match self.natural_break {
             NaturalBreak::ResetAfter { minutes } => DELAY_MINUTES.contains(&minutes),
@@ -254,6 +322,15 @@ impl BreakConfig {
             ),
             (Field::NaturalBreak, natural_break_ok),
             (Field::Action, actions_ok),
+            (
+                Field::SkipBeforeUpper,
+                self.skip_before_upper
+                    .is_none_or(|minutes| DELAY_MINUTES.contains(&minutes)),
+            ),
+            (
+                Field::Start,
+                !matches!(self.start, StartMode::Ask { secs } if !ASK_SECS.contains(&secs)),
+            ),
         ];
         match checks.iter().find(|(_, ok)| !ok) {
             Some(&(field, _)) => Err(ConfigError::OutOfRange { id: self.id, field }),

@@ -1,13 +1,17 @@
 mod actions;
 mod appearance;
+mod calendar_filter;
 mod controls;
+mod file_picker;
 mod form;
 mod general;
 mod hours;
 mod natural_break;
 mod recorder;
+mod rules;
 mod schedule;
 mod sidebar;
+mod start_mode;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -29,10 +33,10 @@ use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 
-use crate::actions::ActionKey;
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, FailureLine, Form, Page, Typing, set_checked};
+use crate::system::calendar;
+use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_checked};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
 
@@ -40,7 +44,7 @@ const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
 /// Carries the id of a dragged break.
-const DRAGGED_BREAK: &str = "local.breather.Breather.break";
+const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
 define_class!(
     // SAFETY: `NSView` may be subclassed and `FlippedView` does not implement
@@ -69,7 +73,7 @@ struct Views {
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
-    failures: RefCell<Vec<(ActionKey, FailureLine)>>,
+    failures: RefCell<Vec<(FailureSource, FailureLine)>>,
     /// Whose page is shown.
     shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
@@ -85,6 +89,8 @@ struct Ivars {
     rows: RefCell<Vec<Row>>,
     bindings: RefCell<Vec<Rc<Binding>>>,
     typing: Typing,
+    /// What the page shows of the calendars, if it does.
+    calendar: RefCell<Option<calendar::Status>>,
     /// Set while the table is filled, which is not a choice of the user.
     filling: Cell<bool>,
     views: Views,
@@ -115,6 +121,12 @@ define_class!(
             self.stop_recording();
         }
 
+        // The user may come back from granting access in System Settings.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            self.follow_calendar();
+        }
+
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.stop_recording();
@@ -136,8 +148,9 @@ define_class!(
             row: isize,
             _operation: NSTableViewDropOperation,
         ) -> NSDragOperation {
-            // Between two rows, and never below General.
-            let breaks = self.ivars().rows.borrow().len().saturating_sub(1);
+            // Between two breaks, and never below the pages under them.
+            let rows = self.ivars().rows.borrow().len();
+            let breaks = rows.saturating_sub(sidebar::FIXED_ROWS);
             let row = row.clamp(0, breaks.cast_signed());
             table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
             NSDragOperation::Move
@@ -276,7 +289,7 @@ impl Controller {
         self.ivars().language.get()
     }
 
-    /// Only breaks can be dragged, not General.
+    /// Only breaks can be dragged, not the pages under them.
     fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
         let rows = self.ivars().rows.borrow();
         let Selection::Break(id) = rows.get(usize::try_from(row).ok()?)?.selection else {
@@ -520,6 +533,10 @@ impl Controller {
             Selection::Break(id) => config
                 .break_by_id(id)
                 .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
+            Selection::Rules => {
+                rules::section(&mut form, &config, &self.ivars().runtime);
+                None
+            }
             Selection::General => {
                 general::section(&mut form, &config);
                 recorder::section(&mut form, &self.ivars().runtime);
@@ -530,13 +547,25 @@ impl Controller {
             view,
             bindings,
             failures,
+            calendar,
         } = form.finish();
+        self.ivars().calendar.replace(calendar);
         self.ivars().bindings.replace(bindings);
         let views = &self.ivars().views;
         views.enabled.replace(enabled);
         views.failures.replace(failures);
         let same = views.shown.replace(Some(selection)) == Some(selection);
         self.install_page(&view, same);
+    }
+
+    /// Builds the page again if what it shows of the calendars has changed.
+    fn follow_calendar(&self) {
+        let shown = self.ivars().calendar.borrow().clone();
+        if let (Some(shown), Some(runtime)) = (shown, self.ivars().runtime.upgrade())
+            && runtime.calendar_status() != shown
+        {
+            self.show_page();
+        }
     }
 
     /// With `keep_position` the new page is scrolled like the old one, as it
@@ -779,8 +808,9 @@ fn break_page(
             config.set_break_enabled(id, on);
         },
     );
-    schedule::section(form, config, entry);
+    schedule::section(form, config, entry, runtime);
     hours::section(form, entry);
+    start_mode::section(form, config, entry);
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);
@@ -801,6 +831,7 @@ impl Settings {
             rows: RefCell::default(),
             bindings: RefCell::default(),
             typing: Typing::default(),
+            calendar: RefCell::default(),
             filling: Cell::new(false),
             views: Views::default(),
         });
@@ -843,16 +874,22 @@ impl Settings {
         window.makeKeyAndOrderFront(None);
     }
 
-    /// Brings the failure lines of the actions up to date.
+    pub fn calendar_changed(&self) {
+        self.controller.follow_calendar();
+    }
+
+    /// Brings the failure lines of the actions and rules up to date.
     pub fn show_failures(&self) {
         let ivars = self.controller.ivars();
         let Some(runtime) = ivars.runtime.upgrade() else {
             return;
         };
-        for (action, line) in ivars.views.failures.borrow().iter() {
-            let message = runtime
-                .action_failure(*action)
-                .map(|failure| failure.message(ivars.language.get()));
+        for (source, line) in ivars.views.failures.borrow().iter() {
+            let failure = match *source {
+                FailureSource::Action(action) => runtime.action_failure(action),
+                FailureSource::Rule(id) => runtime.rule_failure(id),
+            };
+            let message = failure.map(|failure| failure.message(ivars.language.get()));
             line.show(message);
         }
     }

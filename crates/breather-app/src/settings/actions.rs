@@ -6,12 +6,12 @@ use breather_core::config::{
     Action, ActionId, ActionKind, BreakConfig, BreakId, Config, SoundSource, Timing,
 };
 use breather_core::i18n::{Key, Language};
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSTextField, NSView};
+use objc2_app_kit::{NSTextField, NSView};
 use objc2_foundation::NSString;
 
 use super::appearance::{format_seconds, parse_seconds};
-use super::form::{Form, edit_break};
+use super::file_picker::pick_file;
+use super::form::{FailureSource, Form, edit_break};
 use crate::runtime::Runtime;
 
 const KINDS: [Key; 9] = [
@@ -215,7 +215,10 @@ fn one(
     let failure = runtime
         .upgrade()
         .and_then(|runtime| runtime.action_failure((id, action_id)));
-    form.failure((id, action_id), failure.map(|f| f.message(form.language)));
+    form.failure(
+        FailureSource::Action((id, action_id)),
+        failure.map(|f| f.message(form.language)),
+    );
 }
 
 fn timing_row(form: &mut Form<'_>, config: &Config, id: BreakId, action: &Action, name: &str) {
@@ -269,18 +272,6 @@ fn sound_names(folder: &Path) -> Vec<String> {
         .collect();
     names.sort_unstable();
     names
-}
-
-/// Asks the user for a file. `None` when they cancel.
-fn pick_file(mtm: MainThreadMarker) -> Option<String> {
-    let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseFiles(true);
-    panel.setCanChooseDirectories(false);
-    panel.setAllowsMultipleSelection(false);
-    if panel.runModal() != NSModalResponseOK {
-        return None;
-    }
-    Some(panel.URL()?.path()?.to_string())
 }
 
 /// A text of one kind of action.

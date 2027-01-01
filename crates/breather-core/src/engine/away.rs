@@ -12,10 +12,11 @@ const LARGEST_CORRECTION: SignedDuration = SignedDuration::from_secs(3600);
 impl Engine {
     pub(super) fn go_away(&mut self, now: &ZonedDateTime) {
         self.away_since.get_or_insert(now.timestamp());
+        self.forget_scripts();
     }
 
-    /// The whole absence is a rest. An hourly mark that passed during it is
-    /// missed, while a one-time break stays due for the user who is back.
+    /// The whole absence is a rest. An hourly or event mark that passed during
+    /// it is missed, while a one-time break stays due for the user who is back.
     pub(super) fn wake(&mut self, now: &ZonedDateTime, slept: Duration, effects: &mut Vec<Effect>) {
         let now_at = now.timestamp();
         let absent = self
@@ -26,8 +27,9 @@ impl Engine {
         self.finish_if_over(now, effects);
         self.end_expired_pause(now);
         self.follow_rest(now, absent);
-        self.rest = None;
-        self.rest_floor = now_at;
+        for slot in &mut self.slots {
+            slot.end_rest(now_at);
+        }
         self.look_up_fixed_times(now, |_, schedule, due| {
             due <= now_at && !matches!(schedule, Schedule::Once { .. })
         });
@@ -45,6 +47,17 @@ impl Engine {
                 slot.due = slot.due.map(moved);
                 slot.counted_at = moved(slot.counted_at);
             }
+            if let Some(rest) = &mut slot.rest {
+                rest.shift(shift);
+            }
+            slot.rest_floor = moved(slot.rest_floor);
+            slot.asking_since = slot.asking_since.map(moved);
+        }
+        for check in &mut self.checks {
+            check.shift(shift);
+        }
+        if let Some(waiting) = &mut self.waiting {
+            waiting.shift(shift);
         }
         if let Some(running) = &mut self.running {
             running.started = moved(running.started);
@@ -54,10 +67,6 @@ impl Engine {
             pause.since = moved(pause.since);
             pause.until = pause.until.map(moved);
         }
-        if let Some(rest) = &mut self.rest {
-            rest.shift(shift);
-        }
-        self.rest_floor = moved(self.rest_floor);
         self.away_since = self.away_since.map(moved);
         let now_at = now.timestamp();
         let away = self.away_since.is_some();
@@ -78,7 +87,10 @@ impl Engine {
     ) {
         for index in 0..self.slots.len() {
             let schedule = &self.config.breaks[index].schedule;
-            let fixed = matches!(schedule, Schedule::Once { .. } | Schedule::Hourly { .. });
+            let fixed = matches!(
+                schedule,
+                Schedule::Once { .. } | Schedule::Hourly { .. } | Schedule::Calendar { .. }
+            );
             let slot = &self.slots[index];
             if fixed && slot.due.is_some_and(|due| stale(slot, schedule, due)) {
                 self.schedule(index, now);

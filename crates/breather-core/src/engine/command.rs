@@ -153,7 +153,11 @@ impl Engine {
         Span::from_minutes(self.config.breaks[index].controls.postpone_minutes).duration()
     }
 
+    /// The break that waits to start, or else the one due first.
     pub(super) fn next_index(&self) -> Option<usize> {
+        if let Some(waiting) = self.waiting_index() {
+            return Some(waiting);
+        }
         self.slots
             .iter()
             .enumerate()
@@ -180,14 +184,23 @@ impl Engine {
             return;
         }
         let delay = self.postpone_delay(index);
+        let from = self.counted_up_to(now);
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
-        slot.due = slot.due.and_then(|due| due.checked_add(delay).ok());
+        slot.due = slot
+            .due
+            .and_then(|due| due.max(from).checked_add(delay).ok());
         self.run_actions(index, Timing::Postponed, effects);
+    }
+
+    /// The moment the countdowns have reached. A due time before it belongs to
+    /// a held break, which is moved on from here.
+    fn counted_up_to(&self, now: &ZonedDateTime) -> Timestamp {
+        self.pause.map_or(now.timestamp(), |pause| pause.since)
     }
 
     /// Treats the next break as taken at its due time.
@@ -198,7 +211,8 @@ impl Engine {
         if !self.may_skip(index, now) {
             return;
         }
-        let Some(due) = self.slots[index].due else {
+        let from = self.counted_up_to(now);
+        let Some(due) = self.slots[index].due.map(|due| due.max(from)) else {
             return;
         };
         let slot = &mut self.slots[index];
@@ -206,15 +220,14 @@ impl Engine {
         slot.next_occurrence();
         slot.postponed = None;
         let entry = &mut self.config.breaks[index];
-        if matches!(entry.schedule, Schedule::Hourly { .. }) {
-            slot.skipped = Some(due);
-        }
+        slot.remember_skipped(&entry.schedule, Some(due));
         let skipped = due.to_zoned_datetime(now.time_zone().clone());
         slot.due = next_due_within(
             &entry.schedule,
             &entry.active_hours,
             &skipped,
             &mut self.rng,
+            &self.conditions.events,
         );
         if matches!(entry.schedule, Schedule::Once { .. }) {
             entry.enabled = false;
@@ -248,10 +261,9 @@ impl Engine {
         let Some(pause) = self.pause.take() else {
             return;
         };
-        self.rest_floor = now.timestamp();
-        self.rest = None;
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
+            slot.end_rest(now.timestamp());
             if slot.counts_down(&self.config.breaks[index].schedule) {
                 let frozen = now
                     .timestamp()

@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use breather_core::config::{
-    Action as BreakAction, ActionKind, BreakConfig, Config, General, Hotkey, HotkeyAction,
+    Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
+    HotkeyAction, RuleId,
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
@@ -17,14 +18,16 @@ use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
+use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_string};
 
-use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure};
+use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
+use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
+use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
@@ -38,7 +41,7 @@ const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
 // A floor, so that a due time that cannot be resolved does not spin the CPU.
 const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
-const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
+const SAVE_FAILED: &str = "io.github.hungnb94.breather.saveFailed";
 
 /// Posting from the writer would wait for the main thread, which waits for the
 /// writer when the app quits.
@@ -65,6 +68,8 @@ pub struct Runtime {
     hotkeys: OnceCell<GlobalHotkeys>,
     /// The configured shortcuts that could not be taken.
     refused_hotkeys: RefCell<Vec<HotkeyAction>>,
+    /// Set once the system is watched.
+    conditions: RefCell<Option<Conditions>>,
 }
 
 impl Runtime {
@@ -93,40 +98,44 @@ impl Runtime {
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
             refused_hotkeys: RefCell::default(),
+            conditions: RefCell::default(),
         })
     }
 
-    /// Follows sleep, wake, clock and screen changes from now on.
+    /// Follows sleep, wake, clock and screen changes, and what the rules ask
+    /// about, from now on.
     pub fn watch_system(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let runtime = Rc::downgrade(self);
+        let mut conditions = Conditions::new(mtm, move || {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.tick();
+            }
+        });
+        conditions.watch(self.engine.borrow().config().needs());
+        self.conditions.replace(Some(conditions));
         let runtime = Rc::downgrade(self);
         presence::observe(mtm, move |signal| {
             if let Some(runtime) = runtime.upgrade() {
                 runtime.signal(signal);
             }
         });
-        let runtime = Rc::downgrade(self);
-        on_main_queue(
-            mtm,
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(SAVE_FAILED),
-            move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.report_save_failures();
-                }
-            },
-        );
-        let runtime = Rc::downgrade(self);
-        on_main_queue(
-            mtm,
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(FAILED_LATER),
-            move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.actions.collect_reports();
-                    runtime.show_failures();
-                }
-            },
-        );
+        self.when_posted(mtm, ns_string!(SAVE_FAILED), |runtime| {
+            runtime.report_save_failures();
+        });
+        self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
+            runtime.actions.collect_reports();
+            runtime.show_failures();
+        });
+        self.when_posted(mtm, ns_string!(SCRIPT_CHECKED), |runtime| {
+            runtime.take_script_answers();
+        });
+        self.when_posted(mtm, ns_string!(CALENDAR_READ), |runtime| {
+            runtime.tick();
+            let settings = runtime.settings.borrow().clone();
+            if let Some(settings) = settings {
+                settings.calendar_changed();
+            }
+        });
         let runtime = Rc::downgrade(self);
         screens::observe_changes(mtm, move || {
             if let Some(runtime) = runtime.upgrade()
@@ -135,6 +144,26 @@ impl Runtime {
                 overlays.refresh();
             }
         });
+    }
+
+    /// Runs `action` each time the app posts `name` to itself.
+    fn when_posted(
+        self: &Rc<Self>,
+        mtm: MainThreadMarker,
+        name: &NSNotificationName,
+        action: impl Fn(&Rc<Self>) + 'static,
+    ) {
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            name,
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    action(&runtime);
+                }
+            },
+        );
     }
 
     /// Takes the global shortcuts of the configuration from now on.
@@ -223,7 +252,27 @@ impl Runtime {
                 shift: self.clock_mark.replace(now).clock_shift(&now),
             },
         };
+        // Events may have come in during a sleep, and a new time or zone moves
+        // the window they are read in.
+        if signal != Signal::Away
+            && let Some(conditions) = self.conditions.borrow_mut().as_mut()
+        {
+            conditions.refresh_calendar();
+        }
+        self.read_conditions();
         self.dispatch(event);
+    }
+
+    /// Tells the engine what changed of the facts the rules ask about.
+    fn read_conditions(self: &Rc<Self>) {
+        let changes = self
+            .conditions
+            .borrow_mut()
+            .as_mut()
+            .and_then(Conditions::changes);
+        if let Some(snapshot) = changes {
+            self.dispatch(Event::Conditions(snapshot));
+        }
     }
 
     /// Shows the menu bar item; it fills on the next dispatch.
@@ -275,9 +324,42 @@ impl Runtime {
     }
 
     pub fn apply_config(self: &Rc<Self>, config: Config) {
+        let needed = self.engine.borrow().config().needs().calendar;
         let before = self.engine.borrow().config().general.clone();
         self.dispatch(Event::ConfigChanged(config));
         self.apply_general(&before);
+        // The rules may ask about something new.
+        self.tick();
+        // Only a choice made just now asks, never the start of the app.
+        if !needed && self.engine.borrow().config().needs().calendar {
+            self.ask_for_calendar();
+        }
+    }
+
+    pub fn ask_for_calendar(&self) {
+        if let Some(conditions) = self.conditions.borrow_mut().as_mut() {
+            conditions.ask_for_calendar();
+        }
+    }
+
+    pub fn calendar_status(&self) -> calendar::Status {
+        let conditions = self.conditions.borrow();
+        calendar::Status {
+            access: calendar::access(),
+            calendars: conditions
+                .as_ref()
+                .map_or_else(Vec::new, |conditions| conditions.calendars().to_vec()),
+        }
+    }
+
+    /// Why the script of a rule could not be run the last time.
+    pub fn rule_failure(&self, id: RuleId) -> Option<Failure> {
+        let engine = self.engine.borrow();
+        let rule = engine.config().rule_by_id(id)?;
+        match &rule.condition {
+            Condition::Script { path } => self.actions.rule_failure(id, path),
+            _ => None,
+        }
     }
 
     /// Carries out the changes of the General page outside the break rules.
@@ -375,9 +457,26 @@ impl Runtime {
 
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
+        self.read_conditions();
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
         });
+    }
+
+    /// Hands the engine what rule scripts said and lets it act at once.
+    fn take_script_answers(self: &Rc<Self>) {
+        let answers: Vec<_> = self.actions.script_answers().collect();
+        if answers.is_empty() {
+            return;
+        }
+        for answer in answers {
+            self.dispatch(Event::ScriptAnswered {
+                rule: answer.rule,
+                check: answer.check,
+                matched: answer.matched,
+            });
+        }
+        self.tick();
     }
 
     /// Writes any pending change. Call before the process exits.
@@ -411,6 +510,9 @@ impl Runtime {
         match effect {
             Effect::Save(config) => {
                 self.actions.follow(&config);
+                if let Some(conditions) = self.conditions.borrow_mut().as_mut() {
+                    conditions.watch(config.needs());
+                }
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save(config);
                 }
@@ -434,8 +536,22 @@ impl Runtime {
                     overlays.end();
                 }
             }
+            Effect::AskToStart(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.ask(view);
+                }
+            }
+            Effect::EndPrompt => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.end_question();
+                }
+            }
             Effect::RunAction(run) => self.run_break_action(&run),
             Effect::SilenceLoops(id) => self.actions.silence_loops(id),
+            Effect::CheckScript { rule, check, path } => {
+                self.actions.check_script(rule, check, &path);
+                self.show_failures();
+            }
         }
     }
 

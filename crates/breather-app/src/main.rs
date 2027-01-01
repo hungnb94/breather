@@ -2,6 +2,7 @@ mod actions;
 mod menu_bar;
 mod notice;
 mod overlay;
+mod rule_text;
 mod runtime;
 mod settings;
 mod system;

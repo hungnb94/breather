@@ -1,18 +1,27 @@
-use breather_core::config::{Anchor, BreakConfig, Config, Minute, Schedule, Span};
+use std::rc::Weak;
+
+use breather_core::config::{
+    Anchor, BreakConfig, CalendarFilter, Config, EventEdge, Minute, Schedule, Span,
+};
 use breather_core::i18n::Key;
 use jiff::civil;
 use objc2_app_kit::NSDatePickerElementFlags;
 
+use super::calendar_filter::{self, Owner};
+use super::controls::parse_optional_count;
 use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
+use crate::runtime::Runtime;
 use crate::system::clock;
 
-const KINDS: [Key; 5] = [
+const KINDS: [Key; 6] = [
     Key::ScheduleEvery,
     Key::ScheduleRandom,
     Key::ScheduleOnce,
     Key::ScheduleManual,
     Key::ScheduleHourly,
+    Key::ScheduleCalendar,
 ];
+const EDGES: [EventEdge; 2] = [EventEdge::Start, EventEdge::End];
 const ANCHORS: [Anchor; 2] = [Anchor::BreakStart, Anchor::BreakEnd];
 
 /// The position of the schedule's kind in `KINDS`.
@@ -23,6 +32,7 @@ fn kind_of(schedule: &Schedule) -> usize {
         Schedule::Once { .. } => 2,
         Schedule::Manual => 3,
         Schedule::Hourly { .. } => 4,
+        Schedule::Calendar { .. } => 5,
     }
 }
 
@@ -47,6 +57,10 @@ fn switched(current: &Schedule, kind: usize, soon: civil::DateTime) -> Schedule 
         2 => Schedule::Once { at: soon },
         4 => Schedule::Hourly {
             minutes: vec![Minute::default()],
+        },
+        5 => Schedule::Calendar {
+            filter: CalendarFilter::default(),
+            at: EventEdge::Start,
         },
         _ => Schedule::Manual,
     }
@@ -87,7 +101,7 @@ fn set_schedule(config: &mut Config, entry: &BreakConfig, schedule: Schedule) {
     edit_break(config, entry.id, |entry| entry.schedule = schedule);
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
     let id = entry.id;
     form.heading(Key::Schedule);
     form.span(
@@ -158,6 +172,46 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
             form.row(label, &[&field]);
         }
         Schedule::Manual => form.note(Key::ManualHint),
+        Schedule::Calendar { at, .. } => {
+            edge_popup(form, entry, *at);
+            let name = form.text_of(Key::Schedule);
+            calendar_filter::rows(form, config, Owner::Break(id), name, runtime);
+        }
+    }
+    // The first break has none above it.
+    if config.breaks.first().is_some_and(|first| first.id != id) {
+        upper_rows(form, config, entry);
+    }
+}
+
+/// How the break goes by the breaks above it.
+fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    let id = entry.id;
+    let label = form.text_of(Key::SkipBeforeUpper);
+    let field = form.number(
+        label,
+        60.0,
+        move |config| {
+            let within = config.break_by_id(id)?.skip_before_upper;
+            Some(within.map_or_else(String::new, |minutes| minutes.to_string()))
+        },
+        config,
+        move |text, config| {
+            if let Some(within) = parse_optional_count(text) {
+                edit_break(config, id, |entry| entry.skip_before_upper = within);
+            }
+        },
+    );
+    form.row(label, &[&field]);
+    form.wrapping_note(Key::SkipBeforeUpperNote);
+    if matches!(
+        entry.schedule,
+        Schedule::Every { .. } | Schedule::Random { .. }
+    ) {
+        let label = form.text_of(Key::RestartAfterUpper);
+        form.checkbox(label, entry.restart_after_upper, move |on, config| {
+            edit_break(config, id, |entry| entry.restart_after_upper = on);
+        });
     }
 }
 
@@ -232,6 +286,30 @@ fn anchor_popup(form: &mut Form<'_>, entry: &BreakConfig, from: Anchor) {
             }
         });
     });
+}
+
+fn edge_popup(form: &mut Form<'_>, entry: &BreakConfig, at: EventEdge) {
+    let id = entry.id;
+    let titles = [
+        form.text_of(Key::WhenEventStarts),
+        form.text_of(Key::WhenEventEnds),
+    ];
+    let selected = usize::from(at == EventEdge::End);
+    form.popup(
+        Key::BreakComesDue,
+        &titles,
+        selected,
+        move |index, config| {
+            let Some(chosen) = EDGES.get(index) else {
+                return;
+            };
+            edit_break(config, id, |entry| {
+                if let Schedule::Calendar { at, .. } = &mut entry.schedule {
+                    *at = *chosen;
+                }
+            });
+        },
+    );
 }
 
 #[cfg(test)]

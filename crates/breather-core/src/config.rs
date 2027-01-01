@@ -2,6 +2,7 @@ mod action;
 mod break_config;
 mod break_list;
 mod hotkey;
+mod rule;
 
 use std::fmt;
 
@@ -11,18 +12,22 @@ use crate::i18n::Language;
 
 pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
 pub use break_config::{
-    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, Limit, Minute,
-    NaturalBreak, Rgb, Schedule, ScreenScope, Span,
+    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, EventEdge,
+    Limit, Minute, NaturalBreak, Rgb, Schedule, ScreenScope, Span, StartMode,
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
+pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub version: u32,
     pub breaks: Vec<BreakConfig>,
     pub general: General,
+    /// The upper rule wins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,12 +50,16 @@ pub enum Field {
     LockSeconds,
     NaturalBreak,
     Action,
+    Start,
+    SkipBeforeUpper,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
     DuplicateId(BreakId),
     OutOfRange { id: BreakId, field: Field },
+    DuplicateRuleId(RuleId),
+    RuleOutOfRange(RuleId),
 }
 
 impl fmt::Display for ConfigError {
@@ -60,6 +69,8 @@ impl fmt::Display for ConfigError {
             Self::OutOfRange { id, field } => {
                 write!(f, "break {}: {field:?} is out of range", id.0)
             }
+            Self::DuplicateRuleId(id) => write!(f, "two rules share the id {}", id.0),
+            Self::RuleOutOfRange(id) => write!(f, "rule {} is out of range", id.0),
         }
     }
 }
@@ -86,6 +97,7 @@ impl Default for Config {
                 BreakConfig::micro(BreakId(2)),
             ],
             general: General::default(),
+            rules: Vec::new(),
         }
     }
 }
@@ -93,16 +105,27 @@ impl Default for Config {
 impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         for (index, entry) in self.breaks.iter().enumerate() {
-            if self.breaks[..index]
-                .iter()
-                .any(|other| other.id == entry.id)
-            {
+            if repeats_an_id(&self.breaks, index, |b| b.id) {
                 return Err(ConfigError::DuplicateId(entry.id));
             }
             entry.validate()?;
         }
+        for (index, rule) in self.rules.iter().enumerate() {
+            if repeats_an_id(&self.rules, index, |r| r.id) {
+                return Err(ConfigError::DuplicateRuleId(rule.id));
+            }
+            if !rule.is_valid() {
+                return Err(ConfigError::RuleOutOfRange(rule.id));
+            }
+        }
         Ok(())
     }
+}
+
+/// Whether the item at `index` has the id of one above it.
+fn repeats_an_id<T, Id: PartialEq>(items: &[T], index: usize, id: impl Fn(&T) -> Id) -> bool {
+    let wanted = id(&items[index]);
+    items[..index].iter().any(|other| id(other) == wanted)
 }
 
 #[cfg(test)]
@@ -187,6 +210,14 @@ mod tests {
         assert_eq!(
             rejected_field(|b| b.controls.lock_seconds = 86_401),
             Some(Field::LockSeconds)
+        );
+        assert_eq!(
+            rejected_field(|b| b.start = StartMode::Ask { secs: 0 }),
+            Some(Field::Start)
+        );
+        assert_eq!(
+            rejected_field(|b| b.skip_before_upper = Some(0)),
+            Some(Field::SkipBeforeUpper)
         );
         assert_eq!(
             rejected_field(|b| b.natural_break = NaturalBreak::ResetAfter { minutes: 0 }),

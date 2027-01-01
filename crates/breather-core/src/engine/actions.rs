@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Effect, Engine, until};
 use crate::config::{Action, ActionId, BreakId, Timing};
@@ -65,12 +65,15 @@ impl Engine {
     }
 
     /// The warnings that still have to run. A break below the running one will
-    /// lose its turn, so it is not announced.
-    fn pending_warnings(&self) -> impl Iterator<Item = Warning<'_>> {
+    /// lose its turn and one a rule keeps off screen will not show, so neither
+    /// is announced.
+    fn pending_warnings<'a>(&'a self, now: &'a ZonedDateTime) -> impl Iterator<Item = Warning<'a>> {
         let running = self.running_index();
         self.warnings().filter(move |warning| {
             running.is_none_or(|running| warning.index < running)
                 && !self.warned.contains(&self.key(warning))
+                && !self.ruled_out(warning.index, now)
+                && !self.gives_way(warning.index, warning.due, now)
         })
     }
 
@@ -79,8 +82,8 @@ impl Engine {
     }
 
     /// When the next warning has to run.
-    pub(super) fn next_warning(&self) -> Option<Timestamp> {
-        self.pending_warnings()
+    pub(super) fn next_warning(&self, now: &ZonedDateTime) -> Option<Timestamp> {
+        self.pending_warnings(now)
             .filter_map(|warning| {
                 let lead = jiff::SignedDuration::try_from(warning.lead).ok()?;
                 warning.due.checked_sub(lead).ok()
@@ -91,7 +94,8 @@ impl Engine {
     /// Runs the warnings whose time has come, once for each time a break comes
     /// due. One whose break was moved away again is forgotten, so that it runs
     /// anew, and its sound is silenced. While away, all are forgotten.
-    pub(super) fn warn(&mut self, now: Timestamp, effects: &mut Vec<Effect>) {
+    pub(super) fn warn(&mut self, zoned: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        let now = zoned.timestamp();
         if self.away_since.is_some() {
             self.withdraw_warnings(|_| false, effects);
             return;
@@ -99,7 +103,11 @@ impl Engine {
         let paused = self.pause.is_some();
         let still_ahead: Vec<_> = self
             .warnings()
-            .filter(|warning| !paused && until(now, warning.due) <= warning.lead)
+            .filter(|warning| {
+                !paused
+                    && until(now, warning.due) <= warning.lead
+                    && !self.rests_by_rule(warning.index, zoned)
+            })
             .map(|warning| self.key(&warning))
             .collect();
         self.withdraw_warnings(|key| still_ahead.contains(key), effects);
@@ -107,7 +115,7 @@ impl Engine {
             return;
         }
         let mut fired = Vec::new();
-        for warning in self.pending_warnings() {
+        for warning in self.pending_warnings(zoned) {
             let left = until(now, warning.due);
             if !left.is_zero() && left <= warning.lead {
                 effects.push(self.run(warning.index, warning.action));

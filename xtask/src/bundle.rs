@@ -6,7 +6,7 @@ use std::process::Command;
 
 pub const BUNDLE_NAME: &str = "Breather.app";
 const EXECUTABLE: &str = "Breather";
-const BUNDLE_ID: &str = "local.breather.Breather";
+const BUNDLE_ID: &str = "io.github.hungnb94.breather";
 const URL_SCHEME: &str = "breather";
 const MINIMUM_MACOS: &str = "26.0";
 
@@ -42,14 +42,58 @@ pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>
     fs::create_dir_all(&executables)?;
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
+    for reasons in &REASONS {
+        let folder = contents.join(format!("Resources/{}.lproj", reasons.language));
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("InfoPlist.strings"), info_strings(reasons))?;
+    }
     run(Command::new("codesign")
         .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
         .arg(&app))?;
     Ok(app)
 }
 
+/// Why each permission is asked for, as macOS shows it to the user.
+struct Reasons {
+    language: &'static str,
+    calendar: &'static str,
+    apple_events: &'static str,
+}
+
+/// The first is the one of the development region.
+const REASONS: [Reasons; 3] = [
+    Reasons {
+        language: "en",
+        calendar: "Breather reads your calendar events to time breaks around them. Nothing is changed or stored.",
+        apple_events: "Breather runs the scripts you add to a break, which may control other apps.",
+    },
+    Reasons {
+        language: "vi",
+        calendar: "Breather đọc sự kiện trong lịch để sắp xếp giờ nghỉ theo đó. Không thay đổi hay lưu lại gì.",
+        apple_events: "Breather chạy các script bạn thêm vào giờ nghỉ, và script có thể điều khiển ứng dụng khác.",
+    },
+    Reasons {
+        language: "zh-Hans",
+        calendar: "Breather 读取日历事件，以便据此安排休息。不会更改或保存任何内容。",
+        apple_events: "Breather 会运行你添加到休息中的脚本，这些脚本可能会控制其他 App。",
+    },
+];
+
+fn info_strings(reasons: &Reasons) -> String {
+    format!(
+        "\"NSAppleEventsUsageDescription\" = \"{}\";\n\
+         \"NSCalendarsFullAccessUsageDescription\" = \"{}\";\n",
+        reasons.apple_events, reasons.calendar
+    )
+}
+
 fn info_plist() -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let Reasons {
+        calendar: calendar_reason,
+        apple_events: apple_events_reason,
+        ..
+    } = REASONS[0];
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,7 +135,9 @@ fn info_plist() -> String {
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Breather runs the scripts you add to a break, which may control other apps.</string>
+    <string>{apple_events_reason}</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>{calendar_reason}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -123,6 +169,30 @@ mod tests {
     #[test]
     fn the_app_says_why_its_scripts_control_other_apps() {
         assert!(info_plist().contains("<key>NSAppleEventsUsageDescription</key>"));
+    }
+
+    #[test]
+    fn every_language_says_why_scripts_control_other_apps() {
+        for reasons in &REASONS {
+            assert!(info_strings(reasons).contains("\"NSAppleEventsUsageDescription\""));
+        }
+    }
+
+    #[test]
+    fn the_app_says_why_it_reads_calendars_in_every_language() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let app = bundle(&std::env::current_exe().unwrap(), dir.path()).unwrap();
+
+        assert!(info_plist().contains("<key>NSCalendarsFullAccessUsageDescription</key>"));
+        for language in ["en", "vi", "zh-Hans"] {
+            let strings = app.join(format!(
+                "Contents/Resources/{language}.lproj/InfoPlist.strings"
+            ));
+            let written = fs::read_to_string(&strings).unwrap();
+            assert!(written.contains("NSCalendarsFullAccessUsageDescription"));
+            run(Command::new("plutil").args(["-lint", "-s"]).arg(strings)).unwrap();
+        }
     }
 
     #[test]

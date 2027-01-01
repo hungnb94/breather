@@ -26,6 +26,20 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "CGEventSource",
     "CGEventTypes",
+    "CGSession",
+    "CGWindow",
+] }
+objc2-event-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "EKCalendar",
+    "EKCalendarItem",
+    "EKEvent",
+    "EKEventStore",
+    "EKObject",
+    "EKParticipant",
+    "EKSource",
+    "EKTypes",
 ] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
     "std",
@@ -81,6 +95,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSLayoutConstraint",
     "NSOpenPanel",
     "NSPanel",
+    "NSParagraphStyle",
     "NSSavePanel",
     "NSScreen",
     "NSSound",

@@ -3,7 +3,7 @@ use std::time::Duration;
 use jiff::ZonedDateTime;
 
 use super::{Engine, until};
-use crate::config::BreakId;
+use crate::config::{BreakId, Condition, RuleOutcome, Schedule};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -25,6 +25,24 @@ pub enum Status {
     NothingScheduled,
 }
 
+/// Why the next break does not simply start when its time has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hold {
+    /// A rule that holds now acts on it.
+    Rule {
+        condition: Condition,
+        outcome: RuleOutcome,
+    },
+    /// It is due and waits for the scripts of rules to answer.
+    CheckingScript,
+    /// The time without input counts as a rest for it.
+    Resting,
+    /// It starts when the user pauses, or after this long.
+    WaitingForIdle { at_most: Duration },
+    /// A panel asks whether it may start.
+    Asking,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuView {
     pub status: Status,
@@ -32,6 +50,7 @@ pub struct MenuView {
     pub startable: Vec<(BreakId, String)>,
     pub can_postpone_next: bool,
     pub can_skip_next: bool,
+    pub hold: Option<Hold>,
 }
 
 impl Engine {
@@ -48,7 +67,33 @@ impl Engine {
                 .collect(),
             can_postpone_next: next.is_some_and(|index| self.may_postpone(index, now)),
             can_skip_next: next.is_some_and(|index| self.may_skip(index, now)),
+            hold: next
+                .filter(|_| self.pause.is_none())
+                .and_then(|index| self.hold_on(index, now)),
         }
+    }
+
+    fn hold_on(&self, index: usize, now: &ZonedDateTime) -> Option<Hold> {
+        let slot = &self.slots[index];
+        if let Some(wait) = self.wait_of(index, now.timestamp()) {
+            return Some(wait);
+        }
+        if slot.is_due(now.timestamp()) && self.awaits_script(index, now) {
+            return Some(Hold::CheckingScript);
+        }
+        if self.ruled_out(index, now) {
+            let rule = self.matching_rule(index, now)?;
+            return Some(Hold::Rule {
+                condition: rule.condition.clone(),
+                outcome: rule.outcome,
+            });
+        }
+        let entry = &self.config.breaks[index];
+        let rest_counts = !matches!(
+            entry.schedule,
+            Schedule::Once { .. } | Schedule::Manual | Schedule::Calendar { .. }
+        ) && super::rules::can_rest(entry);
+        (slot.rest.is_some() && rest_counts).then_some(Hold::Resting)
     }
 
     fn status(&self, now: &ZonedDateTime) -> Status {

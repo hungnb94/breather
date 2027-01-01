@@ -1,7 +1,11 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::config::{HotkeyAction, Minute, NaturalBreak};
+use crate::conditions::{CalendarEvent, Snapshot};
+use crate::config::{
+    Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
+    Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
+};
 use crate::url::Request;
 
 pub(super) struct Harness {
@@ -980,4 +984,836 @@ fn a_url_skip_is_held_to_the_limit() {
     assert_eq!(asked, Command::Skip);
     assert_eq!(command(&mut harness, asked), []);
     assert!(matches!(status(&harness), Status::OnBreak { .. }));
+}
+
+/// Adds a rule that holds while an app runs full screen.
+fn on_full_screen(config: &mut Config, outcome: RuleOutcome) -> RuleId {
+    let id = config.add_rule(Condition::FullScreen);
+    config.rule_mut(id).unwrap().outcome = outcome;
+    id
+}
+
+fn full_screen(harness: &mut Harness, full_screen: bool) {
+    harness.send(Event::Conditions(Snapshot {
+        full_screen,
+        ..Snapshot::default()
+    }));
+}
+
+#[test]
+fn a_skip_rule_passes_the_break_without_using_a_skip() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.skip_limit = Limit {
+        per_day: Some(1),
+        ..Limit::default()
+    };
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::Skipped,
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    assert_eq!(harness.tick(), []);
+    assert_eq!(status(&harness), next("a", 600));
+    assert!(harness.menu.as_ref().unwrap().can_skip_next);
+}
+
+#[test]
+fn a_postpone_rule_moves_the_break_for_as_long_as_it_holds() {
+    let mut config = config_of(&[(10, 30)]);
+    on_full_screen(&mut config, RuleOutcome::Postpone { minutes: 3 });
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(780), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(180), log(&[(180, "show a")]));
+}
+
+#[test]
+fn the_upper_rule_wins_and_a_rule_covers_only_its_breaks() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let postpone = on_full_screen(&mut config, RuleOutcome::Postpone { minutes: 1 });
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    config.rule_mut(postpone).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    assert_eq!(harness.tick(), []);
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_ruled_out_break_does_not_cost_the_one_below_its_turn() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let skip = on_full_screen(&mut config, RuleOutcome::Skip);
+    config.rule_mut(skip).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(600), log(&[(600, "show b")]));
+}
+
+#[test]
+fn a_disabled_rule_and_a_start_of_the_users_are_not_held_back() {
+    let mut config = config_of(&[(10, 30)]);
+    let skip = on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config.clone());
+    full_screen(&mut harness, true);
+
+    let effects = command(&mut harness, Command::StartNext);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+
+    config.rule_mut(skip).unwrap().enabled = false;
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_skip_rule_switches_a_one_time_break_off() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Once {
+        at: "2027-01-04T09:10:00".parse().unwrap(),
+    };
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    harness.tick();
+
+    assert!(!harness.engine.config().breaks[0].enabled);
+}
+
+#[test]
+fn a_ruled_out_break_is_not_announced() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::BeforeStart { secs: 60 },
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(500);
+
+    assert_eq!(
+        harness.engine.next_wakeup(&harness.now).unwrap().as_secs(),
+        15
+    );
+    harness.skip_ahead(50);
+    assert_eq!(harness.tick(), []);
+}
+
+/// One break of ten minutes under a rest rule.
+fn resting(mode: NaturalBreak) -> Harness {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = mode;
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    Harness::new(config)
+}
+
+#[test]
+fn a_rest_rule_moves_the_countdown_while_it_holds() {
+    let mut harness = resting(NaturalBreak::Pause);
+    full_screen(&mut harness, true);
+    harness.run(300);
+    full_screen(&mut harness, false);
+
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_rest_rule_holds_a_due_break_until_it_ends() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 5 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(110), log(&[]));
+    assert_eq!(
+        harness.engine.next_wakeup(&harness.now),
+        Some(Duration::from_secs(15))
+    );
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_long_enough_rest_by_rule_counts_the_break_again() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 5 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(410), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(601), log(&[(601, "show a")]));
+}
+
+#[test]
+fn a_rest_rule_does_nothing_for_a_break_that_ignores_rests() {
+    let mut harness = resting(NaturalBreak::Ignore);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_one_time_break_waits_for_the_rest_rule_to_end() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Once {
+        at: "2027-01-04T09:10:00".parse().unwrap(),
+    };
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(900), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn time_under_a_rule_is_not_counted_again_as_time_without_input() {
+    let mut harness = resting(NaturalBreak::Pause);
+    full_screen(&mut harness, true);
+    harness.run(100);
+    full_screen(&mut harness, false);
+    for (step, idle) in [(1, 20), (20, 41)] {
+        harness.skip_ahead(step);
+        harness.send(Event::Tick {
+            idle: Duration::from_secs(idle),
+        });
+    }
+
+    // 99 s under the rule and the 21 s without input that followed it.
+    assert_eq!(status(&harness), next("a", 599));
+}
+
+#[test]
+fn a_held_break_is_postponed_from_now() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 60 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+    harness.run(100);
+
+    command(&mut harness, Command::PostponeNext);
+
+    assert_eq!(status(&harness), next("a", 300));
+}
+
+#[test]
+fn a_rest_rule_silences_the_announcement_of_the_break() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::BeforeStart { secs: 60 },
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let mut harness = Harness::new(config);
+    harness.run(550);
+
+    let effects = harness.send(Event::Conditions(Snapshot {
+        full_screen: true,
+        ..Snapshot::default()
+    }));
+
+    assert_eq!(effects, [Effect::SilenceLoops(BreakId(1))]);
+}
+
+fn script_rule(config: &mut Config, path: &str, outcome: RuleOutcome) -> RuleId {
+    let id = config.add_rule(Condition::Script {
+        path: path.to_owned(),
+    });
+    config.rule_mut(id).unwrap().outcome = outcome;
+    id
+}
+
+/// The rules and run numbers of the scripts asked for.
+fn asked(effects: &[Effect]) -> Vec<(RuleId, u64)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::CheckScript { rule, check, .. } => Some((*rule, *check)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer(harness: &mut Harness, (rule, check): (RuleId, u64), matched: bool) -> Vec<Effect> {
+    harness.send(Event::ScriptAnswered {
+        rule,
+        check,
+        matched,
+    });
+    harness.tick()
+}
+
+/// A break of ten minutes that has just come due and asked its script.
+fn asking(outcome: RuleOutcome) -> (Harness, (RuleId, u64)) {
+    let mut config = config_of(&[(10, 30)]);
+    let rule = script_rule(&mut config, "/tmp/check.sh", outcome);
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(600);
+    let effects = harness.tick();
+    assert_eq!(asked(&effects), [(rule, 1)]);
+    assert_eq!(effects.len(), 1);
+    (harness, (rule, 1))
+}
+
+#[test]
+fn a_break_waits_for_its_script_and_follows_the_answer() {
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+    assert!(harness.engine.next_wakeup(&harness.now).unwrap() <= SCRIPT_LIMIT);
+    assert_eq!(harness.tick(), []);
+
+    assert_eq!(answer(&mut harness, run, true), []);
+    assert_eq!(status(&harness), next("a", 600));
+
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+    let effects = answer(&mut harness, run, false);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+}
+
+#[test]
+fn a_silent_script_does_not_match_and_its_late_answer_is_dropped() {
+    let (mut harness, run) = asking(RuleOutcome::Skip);
+
+    assert_eq!(harness.run(5), log(&[(5, "show a")]));
+    assert!(matches!(
+        &answer(&mut harness, run, true)[..],
+        [] | [Effect::UpdateBreak(_)]
+    ));
+}
+
+#[test]
+fn breaks_due_together_share_one_run_of_each_script() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let first = script_rule(&mut config, "/tmp/one.sh", RuleOutcome::Skip);
+    let second = script_rule(&mut config, "/tmp/two.sh", RuleOutcome::Skip);
+    on_full_screen(&mut config, RuleOutcome::Skip);
+    script_rule(&mut config, "/tmp/below.sh", RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(600);
+
+    // Only those above the rule that already holds, all at once.
+    assert_eq!(asked(&harness.tick()), [(first, 1), (second, 2)]);
+    assert_eq!(asked(&answer(&mut harness, (first, 1), false)), []);
+    assert_eq!(asked(&answer(&mut harness, (second, 2), false)), []);
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_break_below_one_that_is_asking_keeps_its_turn() {
+    let mut config = config_of(&[(10, 30), (10, 5)]);
+    let rule = script_rule(&mut config, "/tmp/check.sh", RuleOutcome::Skip);
+    config.rule_mut(rule).unwrap().breaks = AppliesTo::Only {
+        breaks: vec![BreakId(1)],
+    };
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(600);
+    harness.tick();
+
+    let effects = answer(&mut harness, (rule, 1), true);
+
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(view)) if view.name == "b"));
+}
+
+#[test]
+fn a_rest_by_script_is_asked_again_every_minute_until_it_ends() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    assert_eq!(answer(&mut harness, run, true), []);
+
+    let mut runs = Vec::new();
+    for second in 1..=64 {
+        harness.skip_ahead(1);
+        let effects = harness.tick();
+        runs.extend(asked(&effects).into_iter().map(|run| (second, run)));
+    }
+    assert_eq!(runs, [(60, (run.0, 2))]);
+
+    // The default choice counts again only after ten minutes of rest.
+    let effects = answer(&mut harness, (run.0, 2), false);
+    assert!(matches!(effects.first(), Some(Effect::ShowBreak(_))));
+}
+
+#[test]
+fn a_pause_or_an_absence_drops_the_question() {
+    for interrupt in [Event::Command(Command::Pause(None)), Event::Away] {
+        let (mut harness, run) = asking(RuleOutcome::Skip);
+        harness.send(interrupt);
+        harness.tick();
+
+        assert_eq!(answer(&mut harness, run, true), []);
+        assert_eq!(harness.engine.script_deadline(), None);
+    }
+}
+
+fn hold(harness: &Harness) -> Option<Hold> {
+    harness.menu.as_ref().unwrap().hold.clone()
+}
+
+#[test]
+fn the_menu_names_the_rule_that_acts_on_the_next_break() {
+    let mut harness = resting(NaturalBreak::Pause);
+    harness.tick();
+    assert_eq!(hold(&harness), None);
+
+    full_screen(&mut harness, true);
+
+    assert_eq!(
+        hold(&harness),
+        Some(Hold::Rule {
+            condition: Condition::FullScreen,
+            outcome: RuleOutcome::Rest,
+        })
+    );
+}
+
+#[test]
+fn the_menu_says_that_a_script_is_being_asked() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    assert_eq!(hold(&harness), Some(Hold::CheckingScript));
+
+    answer(&mut harness, run, true);
+
+    assert!(matches!(hold(&harness), Some(Hold::Rule { .. })));
+}
+
+#[test]
+fn the_menu_says_that_the_user_is_resting() {
+    for (mode, expected) in [
+        (NaturalBreak::Pause, Some(Hold::Resting)),
+        (NaturalBreak::Ignore, None),
+    ] {
+        let mut harness = resting(mode);
+        harness.skip_ahead(60);
+
+        harness.send(Event::Tick {
+            idle: Duration::from_secs(40),
+        });
+
+        assert_eq!(hold(&harness), expected, "{mode:?}");
+    }
+}
+
+fn calendar_break(at: EventEdge) -> Config {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Calendar {
+        filter: CalendarFilter::default(),
+        at,
+    };
+    config
+}
+
+/// Tells the engine of one event, given in seconds from now.
+fn hear_of_event(harness: &mut Harness, start: i64, end: i64) {
+    let now = harness.now.timestamp();
+    let at = |secs| now + SignedDuration::from_secs(secs);
+    let event = CalendarEvent {
+        calendar: "work".to_owned(),
+        title: "call".to_owned(),
+        location: String::new(),
+        notes: String::new(),
+        url: String::new(),
+        start: at(start),
+        end: at(end),
+    };
+    harness.send(Event::Conditions(Snapshot {
+        events: vec![event],
+        ..Snapshot::default()
+    }));
+}
+
+#[test]
+fn a_calendar_break_follows_its_event_when_it_moves() {
+    let mut harness = Harness::new(calendar_break(EventEdge::End));
+    harness.tick();
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    hear_of_event(&mut harness, 60, 300);
+    assert_eq!(status(&harness), next("a", 300));
+    hear_of_event(&mut harness, 60, 120);
+
+    assert_eq!(harness.run(400), log(&[(120, "show a"), (150, "end 1")]));
+}
+
+#[test]
+fn a_skipped_event_does_not_come_due_again() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+
+    command(&mut harness, Command::SkipNext);
+    hear_of_event(&mut harness, 60, 400);
+
+    assert_eq!(harness.run(100), log(&[]));
+}
+
+#[test]
+fn a_postponed_calendar_break_keeps_its_time_when_the_event_changes() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+    command(&mut harness, Command::PostponeNext);
+
+    hear_of_event(&mut harness, 30, 300);
+
+    assert_eq!(status(&harness), next("a", 360));
+}
+
+#[test]
+fn an_event_that_starts_during_sleep_does_not_fire_late() {
+    let mut harness = Harness::new(calendar_break(EventEdge::Start));
+    hear_of_event(&mut harness, 60, 300);
+
+    sleep(&mut harness, 600);
+
+    assert_eq!(harness.run(100), log(&[]));
+}
+
+fn waiting_config(breaks: &[(u32, u32)]) -> Config {
+    let mut config = config_of(breaks);
+    config.breaks[0].start = StartMode::WhenIdle;
+    config
+}
+
+fn idle(harness: &mut Harness, secs: u64) -> Vec<Effect> {
+    harness.skip_ahead(1);
+    harness.send(Event::Tick {
+        idle: Duration::from_secs(secs),
+    })
+}
+
+fn menu_hold(harness: &Harness) -> Option<Hold> {
+    harness.menu.as_ref().and_then(|menu| menu.hold.clone())
+}
+
+#[test]
+fn a_waiting_break_starts_once_the_user_pauses() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(60);
+
+    assert_eq!(
+        menu_hold(&harness),
+        Some(Hold::WaitingForIdle {
+            at_most: Duration::from_secs(60)
+        })
+    );
+    assert!(idle(&mut harness, 14).is_empty());
+    assert!(matches!(
+        idle(&mut harness, 15).first(),
+        Some(Effect::ShowBreak(_))
+    ));
+    assert_eq!(menu_hold(&harness), None);
+}
+
+#[test]
+fn a_waiting_break_starts_after_a_minute_at_the_latest() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+
+    assert_eq!(harness.run(130), log(&[(120, "show a")]));
+}
+
+#[test]
+fn a_break_below_a_waiting_one_keeps_its_turn_until_that_one_starts() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30), (1, 10)]));
+    harness.run(70);
+
+    command(&mut harness, Command::SkipNext);
+
+    assert_eq!(harness.run(1), log(&[(1, "show b")]));
+}
+
+#[test]
+fn skipping_a_waiting_break_ends_the_wait() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(70);
+
+    command(&mut harness, Command::SkipNext);
+
+    assert_eq!(menu_hold(&harness), None);
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_pause_ends_the_wait_and_a_new_one_counts_in_full() {
+    let mut harness = Harness::new(waiting_config(&[(1, 30)]));
+    harness.run(90);
+
+    command(&mut harness, Command::Pause(None));
+    command(&mut harness, Command::Resume);
+
+    assert_eq!(harness.run(70), log(&[(61, "show a")]));
+}
+
+fn asking_config(limit: Limit) -> Config {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].start = StartMode::Ask { secs: 20 };
+    config.breaks[0].controls.skip_limit = limit;
+    config
+}
+
+#[test]
+fn an_asked_break_starts_by_itself_after_its_seconds() {
+    let mut harness = Harness::new(asking_config(Limit::default()));
+    harness.run(59);
+    harness.skip_ahead(1);
+
+    let effects = harness.tick();
+
+    assert!(matches!(
+        &effects[..],
+        [Effect::AskToStart(view)] if view.remaining == Duration::from_secs(20)
+            && view.skip == Button::Enabled
+    ));
+    assert_eq!(menu_hold(&harness), Some(Hold::Asking));
+    assert_eq!(harness.run(20), log(&[(20, "show a")]));
+}
+
+#[test]
+fn answering_the_question_closes_it() {
+    for (answer, shows) in [
+        (Command::StartNext, true),
+        (Command::PostponeNext, false),
+        (Command::SkipNext, false),
+    ] {
+        let mut harness = Harness::new(asking_config(Limit::default()));
+        harness.run(60);
+
+        let effects = command(&mut harness, answer);
+
+        assert!(effects.contains(&Effect::EndPrompt), "{answer:?}");
+        let shown = effects.iter().any(|e| matches!(e, Effect::ShowBreak(_)));
+        assert_eq!(shown, shows, "{answer:?}");
+    }
+}
+
+#[test]
+fn a_used_up_skip_is_greyed_and_going_away_closes_the_question() {
+    let mut harness = Harness::new(asking_config(Limit {
+        per_day: Some(0),
+        ..Limit::default()
+    }));
+    harness.run(59);
+    harness.skip_ahead(1);
+
+    let asked = harness.tick();
+
+    assert!(matches!(
+        &asked[..],
+        [Effect::AskToStart(view)] if view.skip == Button::Disabled
+    ));
+    assert_eq!(harness.send(Event::Away), [Effect::EndPrompt]);
+}
+
+fn staying(allow_end_early: bool) -> Harness {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].stay_until_ended = true;
+    config.breaks[0].controls.allow_end_early = allow_end_early;
+    config.breaks[0].controls.lock_seconds = 300;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+    harness
+}
+
+#[test]
+fn a_break_that_stays_is_left_only_with_end_break() {
+    let mut harness = staying(false);
+    harness.skip_ahead(1);
+    let running = running_view(&harness.tick());
+    assert_eq!(running.end_early, Button::Disabled);
+    assert!(command(&mut harness, Command::EndEarly).is_empty());
+
+    assert_eq!(harness.run(100), log(&[]));
+    harness.skip_ahead(1);
+    let view = running_view(&harness.tick());
+
+    assert_eq!(view.remaining, Duration::ZERO);
+    assert_eq!(
+        (view.postpone, view.skip, view.end_early),
+        (Button::Hidden, Button::Hidden, Button::Enabled)
+    );
+    assert_eq!(view.lock_remaining, Duration::ZERO);
+    let ended = command(&mut harness, Command::EndEarly);
+    assert!(ended.contains(&Effect::EndBreak(BreakId(1))));
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_break_that_stays_survives_sleep_without_spinning_the_timer() {
+    let mut harness = staying(true);
+
+    sleep(&mut harness, 3600);
+
+    assert!(matches!(status(&harness), Status::OnBreak { .. }));
+    assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+}
+
+#[test]
+fn only_a_break_that_ran_its_full_time_counts_as_completed() {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].show_counts = true;
+    config.breaks[0].controls.allow_end_early = true;
+    let mut harness = Harness::new(config);
+    harness.run(100);
+
+    for pressed in [Command::EndEarly, Command::Skip, Command::Postpone] {
+        command(&mut harness, Command::StartNext);
+        command(&mut harness, pressed);
+    }
+    let view = running_view(&command(&mut harness, Command::StartNext));
+
+    assert_eq!(
+        view.counts,
+        Some(Counts {
+            postponed: 1,
+            skipped: 1,
+            completed: 1,
+        })
+    );
+}
+
+#[test]
+fn a_break_gives_way_to_one_above_that_comes_soon() {
+    let mut config = config_of(&[(12, 30), (10, 10)]);
+    config.breaks[1].skip_before_upper = Some(3);
+
+    assert_eq!(
+        Harness::new(config).run(750),
+        log(&[(720, "show a"), (750, "end 1")])
+    );
+}
+
+#[test]
+fn a_break_can_count_again_after_one_above_it_ends() {
+    // The upper one comes every 10 minutes and keeps restarting the other.
+    for (restarts, shown_at) in [(false, Some(900)), (true, None)] {
+        let mut config = config_of(&[(10, 30), (15, 10)]);
+        config.breaks[1].restart_after_upper = restarts;
+        let log = Harness::new(config).run(1240);
+
+        let second = log.iter().find(|(_, what)| what == "show b");
+
+        assert_eq!(second.map(|(at, _)| *at), shown_at, "{restarts}");
+    }
+}
+
+#[test]
+fn a_rule_that_starts_to_hold_closes_the_question() {
+    let mut config = asking_config(Limit::default());
+    let rule = config.add_rule(Condition::FullScreen);
+    config.rule_mut(rule).unwrap().outcome = RuleOutcome::Rest;
+    config.breaks[0].natural_break = NaturalBreak::Pause;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+
+    harness.send(Event::Conditions(Snapshot {
+        full_screen: true,
+        ..Snapshot::default()
+    }));
+
+    assert!(harness.tick().contains(&Effect::EndPrompt));
+}
+
+#[test]
+fn time_without_input_while_a_break_is_asked_about_is_not_a_rest() {
+    for (mode, last_input) in [
+        (NaturalBreak::Pause, 110),
+        (NaturalBreak::CountBack, 110),
+        (NaturalBreak::ResetAfter { minutes: 1 }, 80),
+    ] {
+        let mut config = config_of(&[(2, 30)]);
+        config.breaks[0].start = StartMode::Ask { secs: 60 };
+        config.breaks[0].natural_break = mode;
+        let mut harness = Harness::new(config);
+
+        let mut shown_at = None;
+        for second in 1..=180_u64 {
+            harness.skip_ahead(1);
+            let effects = harness.send(Event::Tick {
+                idle: Duration::from_secs(second.saturating_sub(last_input)),
+            });
+            if matches!(effects.first(), Some(Effect::ShowBreak(_))) {
+                shown_at = Some(second);
+                break;
+            }
+            assert!(!effects.contains(&Effect::EndPrompt), "{mode:?} {second}");
+        }
+
+        assert_eq!(shown_at, Some(180), "{mode:?}");
+    }
+}
+
+#[test]
+fn time_without_input_while_a_break_waits_for_a_pause_is_not_a_rest() {
+    let mut config = waiting_config(&[(1, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::Pause;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+
+    assert!(matches!(
+        idle(&mut harness, 40).first(),
+        Some(Effect::ShowBreak(_))
+    ));
+}
+
+#[test]
+fn a_break_does_not_give_way_to_one_a_rule_keeps_off_screen() {
+    for outcome in [RuleOutcome::Skip, RuleOutcome::Postpone { minutes: 5 }] {
+        let mut config = config_of(&[(12, 30), (10, 10)]);
+        config.breaks[1].skip_before_upper = Some(3);
+        let rule = on_full_screen(&mut config, outcome);
+        config.rule_mut(rule).unwrap().breaks = AppliesTo::Only {
+            breaks: vec![BreakId(1)],
+        };
+        let mut harness = Harness::new(config);
+        full_screen(&mut harness, true);
+
+        assert_eq!(
+            harness.run(750),
+            log(&[(600, "show b"), (610, "end 2")]),
+            "{outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn the_menu_keeps_naming_the_rule_while_its_script_is_asked_again() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    answer(&mut harness, run, true);
+
+    harness.run(60);
+
+    assert!(harness.engine.script_deadline().is_some());
+    assert!(matches!(hold(&harness), Some(Hold::Rule { .. })));
+}
+
+#[test]
+fn a_script_asked_later_does_not_make_the_break_wait_longer() {
+    let mut config = config_of(&[(10, 30)]);
+    let above = script_rule(&mut config, "/tmp/above.sh", RuleOutcome::Skip);
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let below = script_rule(&mut config, "/tmp/below.sh", RuleOutcome::Skip);
+    let mut harness = Harness::new(config);
+    harness.skip_ahead(599);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(1);
+    assert_eq!(asked(&harness.tick()), [(above, 1)]);
+    answer(&mut harness, (above, 1), false);
+    harness.skip_ahead(4);
+    full_screen(&mut harness, false);
+    assert_eq!(asked(&harness.tick()), [(below, 2)]);
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
 }
