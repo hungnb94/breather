@@ -10,11 +10,13 @@ written in Rust and uses the standard AppKit controls.
   Skip and End Break buttons and limits on them.
 - Time away from the keyboard, sleep, screen sleep and a locked screen count
   as rest.
+- Themes behind a break: text, pictures, pages on your Mac or on the web.
+- A log of your breaks with statistics, and optionally the time in each app.
 - Actions around a break: sounds, volume, speech, notifications, screen
   flash, scripts and shortcuts.
 - Global keyboard shortcuts and `breather://` URLs.
 - English, Vietnamese and Simplified Chinese.
-- No network access, no analytics.
+- No analytics. Nothing uses the network except a web theme that you add.
 
 It needs macOS 26 or later.
 
@@ -114,11 +116,69 @@ A break you start yourself starts at once. Further choices, all off at first:
 - Keep the break screen after the time is up, until you press End Break.
   Cmd+Q still quits.
 - Show how often the break was completed, postponed and skipped today. A
-  break is completed when it had its full time. The counts start over when
-  Breather restarts.
+  break is completed when it had its full time. The counts, and the postpones
+  and skips used against your limits, are kept when Breather restarts.
 - Skip the break when one above it in the list is due within some minutes.
 - Count the break again after one above it ends. This is for breaks that
   repeat at a fixed or random interval.
+
+## Themes
+
+A theme is what a break screen shows behind the countdown and the buttons.
+Choose one or more on the page of each break; several take turns, in order or
+at random. The background can also be a new random color for each break.
+A break shows Simple, the plain background, unless you choose otherwise.
+
+| Theme | What it shows |
+|---|---|
+| Simple | The background alone. |
+| Clock | A clock with hands. |
+| Breathing | A circle that grows for 4 seconds and shrinks for 6. With Reduce Motion it only fades. |
+| Reminders | One short sentence each break, in your language. |
+
+The Themes page of Settings also makes your own:
+
+| Theme | What it shows |
+|---|---|
+| Text | One of your sentences each break. |
+| Pictures | One of your pictures each break, whole or filling the screen. |
+| HTML page | A `.html` file, copied alone, or a folder with `index.html`, copied whole. It cannot use the network or read other files. |
+| Web page | An `https` address. |
+
+Pictures and pages are copied into Breather's folder, so moving the originals
+changes nothing. One copy takes at most 200 MB and 2000 files, and links are
+not followed. Preview shows a theme on the screen in use until you click or
+press Esc. A deleted theme goes to the Trash, and breaks that used it show
+Simple. So does a theme that cannot be shown, such as a missing file or a web
+page that has not loaded within 5 seconds; the break is not delayed.
+
+### Network use
+
+A web theme is the only thing in Breather that uses the network, and only
+while it is shown in a break or a preview. The page is loaded anew each time,
+and its cookies are not kept. Only `https` is followed. It cannot open
+windows, download files or use the camera, the microphone or your location,
+and it takes no clicks or keys. What the site itself records about a visit is
+up to the site.
+
+## Activity
+
+The log records for each break its name, when it started, how long it was on
+screen and how it ended: completed, ended early, postponed, skipped, skipped
+by a rule, or replaced by a natural break. A break that a rule postpones is
+not recorded. Logging is on at first and can be switched off on the Activity
+page. Entries older than 365 days are deleted.
+
+The Activity page lists the log, for all days or one, and shows for the last
+7 or 30 days what you completed, postponed and skipped, with the completion
+rate: completed breaks out of those completed, ended early or skipped. Export
+CSV saves the log of breaks. Delete All removes the log and the app time;
+today's postpone and skip counts stay.
+
+"Count the time in each app" is off at first. Switched on, it keeps the name,
+the bundle identifier and the total per day of the app in front, never window
+titles. Time while you are away, on a break, or more than 5 minutes without
+input is not counted. The apps used longest are listed on the Activity page.
 
 ## Actions
 
@@ -182,6 +242,15 @@ The configuration is stored in
 `config.json.bak`. If the file is damaged, Breather keeps it under another
 name, loads the copy and tells you. A configuration of an older version is
 upgraded with every value kept.
+
+The other files are in the same folder and stay on your Mac:
+
+| File or folder | What it holds |
+|---|---|
+| `usage.json` | Today's counts and whose turn it is among a break's themes. |
+| `themes/` | Your themes, with the copies of their pictures and pages. |
+| `activity/` | The log of breaks and the app time, one file per month. |
+| `web-rules/` | The rules that keep web pages off the network or on `https`, as macOS compiled them. |
 
 To remove Breather, switch off "Open at login" in Settings, quit the app, and
 delete `/Applications/Breather.app` and the folder above.
