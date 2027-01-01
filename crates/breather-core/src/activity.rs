@@ -1,5 +1,6 @@
 //! What happened to the breaks, as far as it is logged.
 
+pub mod stats;
 pub mod store;
 
 use jiff::SignedDuration;

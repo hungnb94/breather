@@ -8,23 +8,40 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
 use super::activity_list::LogList;
+use super::chart::Chart;
 use super::form::Form;
 use crate::notice::Notice;
-use crate::runtime::Runtime;
+use crate::runtime::{ReadLog, Runtime};
 
-/// Builds the page and returns the list, which is filled once the log has been
-/// read.
-pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> Retained<LogList> {
+/// The parts of the page that are filled once the log has been read.
+#[derive(Clone)]
+pub struct ActivityViews {
+    chart: Retained<Chart>,
+    list: Retained<LogList>,
+}
+
+impl ActivityViews {
+    pub fn show(&self, log: ReadLog) {
+        if let Ok(records) = &log {
+            self.chart.show(records);
+        }
+        self.list.show(log);
+    }
+}
+
+pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> ActivityViews {
     form.heading(Key::Activity);
     let label = form.text_of(Key::LogBreaks);
     form.checkbox(label, config.general.activity.log, |on, config| {
         config.general.activity.log = on;
     });
     form.wrapping_note(Key::LogNote);
+    let chart = Chart::new(form.language, form.mtm);
+    form.add(chart.view());
     let list = LogList::new(form.language, form.mtm);
     form.add(list.view());
     delete_all_button(form, runtime);
-    list
+    ActivityViews { chart, list }
 }
 
 fn delete_all_button(form: &mut Form<'_>, runtime: &Weak<Runtime>) {

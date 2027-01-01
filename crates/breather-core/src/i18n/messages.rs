@@ -319,6 +319,11 @@ messages! {
     DeleteAllActivity: "Delete All…", "Xóa toàn bộ…", "全部删除…";
     DeleteAllActivityTitle: "Delete all activity?", "Xóa toàn bộ hoạt động?", "删除全部活动记录？";
     DeleteAllActivityDetail: "The log of breaks is deleted and cannot be restored. Today's postpone and skip counts stay.", "Nhật ký giờ nghỉ bị xóa và không khôi phục được. Số lần hoãn, bỏ qua hôm nay vẫn giữ.", "休息日志将被删除且无法恢复。今天的推迟和跳过次数保持不变。";
+    StatisticsSpan: "Statistics for", "Thống kê của", "统计范围";
+    LastSevenDays: "Last 7 days", "7 ngày qua", "最近 7 天";
+    LastThirtyDays: "Last 30 days", "30 ngày qua", "最近 30 天";
+    CompletionRate: "Completion rate: {rate}", "Tỉ lệ hoàn thành: {rate}", "完成率：{rate}";
+    DayCounts: "{day}: {completed} completed, {postponed} postponed, {skipped} skipped", "{day}: {completed} hoàn thành, {postponed} hoãn, {skipped} bỏ qua", "{day}：完成 {completed}，推迟 {postponed}，跳过 {skipped}";
     PictureSize: "Picture size", "Cỡ ảnh", "图片大小";
     PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
     PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";

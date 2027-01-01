@@ -3,6 +3,7 @@ mod activity;
 mod activity_list;
 mod appearance;
 mod calendar_filter;
+mod chart;
 mod controls;
 mod file_picker;
 mod form;
@@ -40,7 +41,7 @@ use objc2_foundation::{
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
-use activity_list::LogList;
+use activity::ActivityViews;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_checked};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
@@ -79,8 +80,8 @@ struct Views {
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
-    /// The list of the Activity page, while it is shown.
-    log: RefCell<Option<Retained<LogList>>>,
+    /// What of the Activity page shows the log, while it is shown.
+    log: RefCell<Option<ActivityViews>>,
     /// Whose page is shown.
     shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
@@ -909,9 +910,9 @@ impl Settings {
     }
 
     pub fn log_read(&self, log: ReadLog) {
-        let list = self.controller.ivars().views.log.borrow().clone();
-        if let Some(list) = list {
-            list.show(log);
+        let page = self.controller.ivars().views.log.borrow().clone();
+        if let Some(page) = page {
+            page.show(log);
         }
     }
 
