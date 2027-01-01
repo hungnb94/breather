@@ -745,3 +745,24 @@ fn a_new_time_leaves_a_break_the_user_switched_off() {
 
     assert!(!harness.engine.config().breaks[0].enabled);
 }
+
+#[test]
+fn sleep_past_the_end_of_a_pause_counts_as_a_rest() {
+    for tick_before_wake in [false, true] {
+        let mut harness = Harness::new(config_of(&[(10, 30)]));
+        harness.run(540);
+        command(&mut harness, Command::Pause(Some(Duration::from_secs(900))));
+        harness.skip_ahead(300);
+        harness.send(Event::Away);
+        harness.skip_ahead(9 * 3600);
+        if tick_before_wake {
+            harness.tick();
+        }
+
+        harness.send(Event::Woke {
+            slept: Duration::from_secs(9 * 3600),
+        });
+
+        assert_eq!(status(&harness), next("a", 600));
+    }
+}

@@ -186,13 +186,15 @@ impl Engine {
         self.pause = Some(Pause { since, until });
     }
 
+    /// Resumes as of the pause's end, which may be long before `now` after a
+    /// sleep: the time since then can count as a rest.
     pub(super) fn end_expired_pause(&mut self, now: &ZonedDateTime) {
-        let expired = self
+        let ended = self
             .pause
             .and_then(|pause| pause.until)
-            .is_some_and(|end| now.timestamp() >= end);
-        if expired {
-            self.resume(now);
+            .filter(|end| *end <= now.timestamp());
+        if let Some(end) = ended {
+            self.resume(&end.to_zoned_datetime(now.time_zone().clone()));
         }
     }
 
@@ -203,6 +205,7 @@ impl Engine {
             return;
         };
         self.rest_floor = now.timestamp();
+        self.rest = None;
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             if slot.counts_down(&self.config.breaks[index].schedule) {

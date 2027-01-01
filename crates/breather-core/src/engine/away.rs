@@ -24,6 +24,7 @@ impl Engine {
             .map_or(Duration::ZERO, |since| until(since, now_at))
             .max(slept);
         self.finish_if_over(now, effects);
+        self.end_expired_pause(now);
         self.follow_rest(now, absent);
         self.rest = None;
         self.rest_floor = now_at;
