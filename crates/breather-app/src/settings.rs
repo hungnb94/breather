@@ -21,9 +21,9 @@ use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
     NSControlTextEditingDelegate, NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo,
     NSEventModifierFlags, NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView,
-    NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
-    NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSTextFieldDelegate,
+    NSUpArrowFunctionKey, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -727,9 +727,11 @@ impl Controller {
 }
 
 /// The table gives a row's view its whole height, where a label alone would
-/// sit at the top.
+/// sit at the top. A cell view also turns the text light on a selected row.
 fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
-    let row = NSView::new(mtm);
+    let row = NSTableCellView::new(mtm);
+    // SAFETY: the label is a subview of the cell, which keeps it alive.
+    unsafe { row.setTextField(Some(label)) };
     label.setTranslatesAutoresizingMaskIntoConstraints(false);
     row.addSubview(label);
     for pin in [
@@ -745,7 +747,7 @@ fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
     ] {
         pin.setActive(true);
     }
-    row
+    Retained::into_super(row)
 }
 
 fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
