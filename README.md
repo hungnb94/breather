@@ -93,7 +93,7 @@ to: every break or chosen ones.
 | The screen saver is on | The screen saver runs. Breather learns of it when it starts, so one already running when Breather opens is not seen. |
 | A calendar event | A matching event is going on. |
 | A script succeeds | The script exits with 0. |
-| A Focus with Breather is on | A Focus that has the filter of Breather is on. |
+| A Focus with Breather is on | A Focus is on whose Breather filter is switched on. |
 
 | Then | What happens to a break that comes due |
 |---|---|
@@ -121,9 +121,10 @@ has these limits:
 ### Focus
 
 To let a rule follow a Focus, open System Settings, Focus, pick one, and under
-Focus Filters add Breather. The condition "A Focus with Breather is on" then
-holds while that Focus is on. No permission is needed. The filter needs a build
-made with Xcode, as described under Install.
+Focus Filters add Breather and switch on "Apply the rules for a Focus", which is
+off at first. The condition "A Focus with Breather is on" then holds while that
+Focus is on. No permission is needed. The filter needs a build made with Xcode,
+as described under Install.
 
 ## Calendar
 

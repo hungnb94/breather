@@ -100,9 +100,9 @@ const TEXTS: &[Text] = &[
     text("Due", "Lúc đến", "到来时间"),
     text(APP_NAME, APP_NAME, APP_NAME),
     text(
-        "Meets the Focus condition in the rules of Breather.",
-        "Làm điều kiện Focus trong quy tắc của Breather thỏa mãn.",
-        "使 Breather 规则中的专注模式条件成立。",
+        "When switched on, meets the Focus condition in the rules of Breather.",
+        "Khi bật, làm điều kiện Focus trong quy tắc của Breather thỏa mãn.",
+        "开启后，使 Breather 规则中的专注模式条件成立。",
     ),
     text(
         "Apply the rules for a Focus",
