@@ -24,6 +24,7 @@ pub use actions::ActionRun;
 pub use command::Command;
 pub use menu_view::{Hold, MenuView, Status};
 pub use rules::SCRIPT_LIMIT;
+pub use waiting::PromptView;
 
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
 const LONGEST_NAP: Duration = Duration::from_secs(15);
@@ -83,6 +84,11 @@ pub enum Effect {
         check: u64,
         path: String,
     },
+    /// Ask whether a due break may start, or bring the question up to date.
+    /// The answers are `StartNext`, `PostponeNext` and `SkipNext`.
+    AskToStart(PromptView),
+    /// The question is moot.
+    EndPrompt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +160,8 @@ pub struct Engine {
     conditions: Snapshot,
     checks: Vec<rules::Check>,
     waiting: Option<waiting::Waiting>,
+    /// The question on screen.
+    prompt: Option<PromptView>,
     /// Numbers the script runs, so that a late answer is not taken.
     runs: u64,
 }
@@ -178,6 +186,7 @@ impl Engine {
             conditions: Snapshot::default(),
             checks: Vec::new(),
             waiting: None,
+            prompt: None,
             runs: 0,
         };
         for index in 0..engine.slots.len() {
@@ -208,6 +217,7 @@ impl Engine {
         }
         self.settle_waiting(now);
         self.warn(now, &mut effects);
+        self.follow_prompt(now, &mut effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
         }

@@ -50,6 +50,7 @@ pub enum Field {
     LockSeconds,
     NaturalBreak,
     Action,
+    Start,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +209,10 @@ mod tests {
         assert_eq!(
             rejected_field(|b| b.controls.lock_seconds = 86_401),
             Some(Field::LockSeconds)
+        );
+        assert_eq!(
+            rejected_field(|b| b.start = StartMode::Ask { secs: 0 }),
+            Some(Field::Start)
         );
         assert_eq!(
             rejected_field(|b| b.natural_break = NaturalBreak::ResetAfter { minutes: 0 }),

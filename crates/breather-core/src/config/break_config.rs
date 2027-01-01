@@ -13,6 +13,7 @@ const OPACITY_PERCENT: RangeInclusive<u8> = 10..=100;
 const MAX_FADE_MS: u32 = 10_000;
 pub(super) const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
 const MAX_LOCK_SECS: u32 = 24 * 3600;
+const ASK_SECS: RangeInclusive<u32> = 1..=3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BreakId(pub u64);
@@ -178,6 +179,8 @@ pub enum StartMode {
     Now,
     /// Once the user pauses, or after a minute at the latest.
     WhenIdle,
+    /// A small panel asks first; the break starts by itself after `secs`.
+    Ask { secs: u32 },
 }
 
 impl StartMode {
@@ -296,6 +299,10 @@ impl BreakConfig {
             ),
             (Field::NaturalBreak, natural_break_ok),
             (Field::Action, actions_ok),
+            (
+                Field::Start,
+                !matches!(self.start, StartMode::Ask { secs } if !ASK_SECS.contains(&secs)),
+            ),
         ];
         match checks.iter().find(|(_, ok)| !ok) {
             Some(&(field, _)) => Err(ConfigError::OutOfRange { id: self.id, field }),

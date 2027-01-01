@@ -39,6 +39,8 @@ pub enum Hold {
     Resting,
     /// It starts when the user pauses, or after this long.
     WaitingForIdle { at_most: Duration },
+    /// A panel asks whether it may start.
+    Asking,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,8 +75,8 @@ impl Engine {
 
     fn hold_on(&self, index: usize, now: &ZonedDateTime) -> Option<Hold> {
         let slot = &self.slots[index];
-        if let Some(at_most) = self.waits_at_most(index, now.timestamp()) {
-            return Some(Hold::WaitingForIdle { at_most });
+        if let Some(wait) = self.wait_of(index, now.timestamp()) {
+            return Some(wait);
         }
         if slot.is_due(now.timestamp()) && self.script_deadline().is_some() {
             return Some(Hold::CheckingScript);

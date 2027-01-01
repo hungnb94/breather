@@ -1,11 +1,12 @@
 mod backdrop;
 mod panel;
+mod prompt;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
-use breather_core::engine::{BreakView, Command, Event};
+use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -14,6 +15,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use crate::runtime::Runtime;
 use crate::system::screens;
 use panel::Panel;
+use prompt::Prompt;
 
 /// The texts of a break screen that change while it is shown.
 struct PanelText {
@@ -62,6 +64,22 @@ define_class!(
         fn end_early(&self, _sender: Option<&AnyObject>) {
             self.send(Command::EndEarly);
         }
+
+        // The three answers of the panel that asks whether to start.
+        #[unsafe(method(startAsked:))]
+        fn start_asked(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::StartNext);
+        }
+
+        #[unsafe(method(postponeAsked:))]
+        fn postpone_asked(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::PostponeNext);
+        }
+
+        #[unsafe(method(skipAsked:))]
+        fn skip_asked(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::SkipNext);
+        }
     }
 );
 
@@ -79,6 +97,10 @@ pub struct Overlays {
     language: Cell<Language>,
     view: RefCell<Option<BreakView>>,
     panels: RefCell<Vec<Panel>>,
+    /// The question on screen.
+    asked: RefCell<Option<PromptView>>,
+    /// Built for the first question.
+    prompt: OnceCell<Prompt>,
 }
 
 impl Overlays {
@@ -92,6 +114,8 @@ impl Overlays {
             language: Cell::new(language),
             view: RefCell::default(),
             panels: RefCell::default(),
+            asked: RefCell::default(),
+            prompt: OnceCell::new(),
         }
     }
 
@@ -101,9 +125,31 @@ impl Overlays {
         self.refresh();
     }
 
+    pub fn ask(&self, view: PromptView) {
+        self.asked.replace(Some(view));
+        self.show_question();
+    }
+
+    pub fn end_question(&self) {
+        self.asked.take();
+        if let Some(prompt) = self.prompt.get() {
+            prompt.hide();
+        }
+    }
+
+    fn show_question(&self) {
+        if let Some(view) = self.asked.borrow().as_ref() {
+            let prompt = self
+                .prompt
+                .get_or_init(|| Prompt::new(&self.target, self.mtm));
+            prompt.show(view, self.language.get());
+        }
+    }
+
     pub fn set_language(&self, language: Language) {
         self.language.set(language);
         self.refresh();
+        self.show_question();
     }
 
     pub fn end(&self) {

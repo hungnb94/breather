@@ -255,4 +255,8 @@ messages! {
     StartWhenIdle: "Wait until you pause", "Chờ khi bạn ngừng tay", "等你停下手";
     StartWhenIdleNote: "Starts after 15 seconds without input, and after 60 seconds at the latest.", "Bắt đầu sau 15 giây không thao tác, chậm nhất là sau 60 giây.", "无操作 15 秒后开始，最迟 60 秒后开始。";
     WaitingForIdle: "Waiting for you to pause: at most {time}", "Đang chờ bạn ngừng tay: tối đa {time}", "等你停下手：最多 {time}";
+    StartAfterAsking: "Ask first", "Hỏi trước", "先询问";
+    AskSeconds: "Starts by itself after (s)", "Tự bắt đầu sau (giây)", "自动开始（秒）";
+    StartsIn: "Starts in {time}", "Bắt đầu sau {time}", "{time} 后开始";
+    AskingToStart: "Waiting for your answer", "Đang chờ bạn trả lời", "正在等待你的回应";
 }

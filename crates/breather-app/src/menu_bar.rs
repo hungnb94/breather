@@ -180,6 +180,7 @@ fn hold_line(hold: &Hold, language: Language) -> String {
         }
         Hold::CheckingScript => language.text(Key::CheckingRuleScript).to_owned(),
         Hold::Resting => language.text(Key::CountingAsRest).to_owned(),
+        Hold::Asking => language.text(Key::AskingToStart).to_owned(),
         Hold::WaitingForIdle { at_most } => {
             language.format(Key::WaitingForIdle, &[("time", &clock(*at_most))])
         }

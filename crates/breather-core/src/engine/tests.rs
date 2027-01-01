@@ -1555,3 +1555,63 @@ fn a_pause_ends_the_wait_and_a_new_one_counts_in_full() {
 
     assert_eq!(harness.run(70), log(&[(61, "show a")]));
 }
+
+fn asking_config(limit: Limit) -> Config {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].start = StartMode::Ask { secs: 20 };
+    config.breaks[0].controls.skip_limit = limit;
+    config
+}
+
+#[test]
+fn an_asked_break_starts_by_itself_after_its_seconds() {
+    let mut harness = Harness::new(asking_config(Limit::default()));
+    harness.run(59);
+    harness.skip_ahead(1);
+
+    let effects = harness.tick();
+
+    assert!(matches!(
+        &effects[..],
+        [Effect::AskToStart(view)] if view.remaining == Duration::from_secs(20)
+            && view.skip == Button::Enabled
+    ));
+    assert_eq!(menu_hold(&harness), Some(Hold::Asking));
+    assert_eq!(harness.run(20), log(&[(20, "show a")]));
+}
+
+#[test]
+fn answering_the_question_closes_it() {
+    for (answer, shows) in [
+        (Command::StartNext, true),
+        (Command::PostponeNext, false),
+        (Command::SkipNext, false),
+    ] {
+        let mut harness = Harness::new(asking_config(Limit::default()));
+        harness.run(60);
+
+        let effects = command(&mut harness, answer);
+
+        assert!(effects.contains(&Effect::EndPrompt), "{answer:?}");
+        let shown = effects.iter().any(|e| matches!(e, Effect::ShowBreak(_)));
+        assert_eq!(shown, shows, "{answer:?}");
+    }
+}
+
+#[test]
+fn a_used_up_skip_is_greyed_and_going_away_closes_the_question() {
+    let mut harness = Harness::new(asking_config(Limit {
+        per_day: Some(0),
+        ..Limit::default()
+    }));
+    harness.run(59);
+    harness.skip_ahead(1);
+
+    let asked = harness.tick();
+
+    assert!(matches!(
+        &asked[..],
+        [Effect::AskToStart(view)] if view.skip == Button::Disabled
+    ));
+    assert_eq!(harness.send(Event::Away), [Effect::EndPrompt]);
+}

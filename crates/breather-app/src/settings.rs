@@ -810,7 +810,7 @@ fn break_page(
     );
     schedule::section(form, config, entry, runtime);
     hours::section(form, entry);
-    start_mode::section(form, entry);
+    start_mode::section(form, config, entry);
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);

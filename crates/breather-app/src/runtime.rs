@@ -536,6 +536,16 @@ impl Runtime {
                     overlays.end();
                 }
             }
+            Effect::AskToStart(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.ask(view);
+                }
+            }
+            Effect::EndPrompt => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.end_question();
+                }
+            }
             Effect::RunAction(run) => self.run_break_action(&run),
             Effect::SilenceLoops(id) => self.actions.silence_loops(id),
             Effect::CheckScript { rule, check, path } => {
