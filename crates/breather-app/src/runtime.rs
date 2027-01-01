@@ -386,7 +386,6 @@ impl Runtime {
         assistant.show();
     }
 
-    /// Applies what was chosen in the assistant.
     pub fn finish_setup(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
         self.edit_config(change);
         let settings = self.settings.borrow().clone();
