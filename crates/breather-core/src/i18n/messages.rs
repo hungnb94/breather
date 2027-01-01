@@ -296,6 +296,10 @@ messages! {
     ChoosePage: "Choose Page…", "Chọn trang…", "选择页面…";
     PageCopyNote: "A single .html file is copied alone. A folder with index.html is copied whole. The page cannot use the network.", "Một tệp .html được chép riêng. Thư mục có index.html được chép cả thư mục. Trang không dùng được mạng.", "单个 .html 文件只复制它本身。含有 index.html 的文件夹会整个复制。页面无法使用网络。";
     PreviewPageFailed: "The page could not be shown, so Simple is used.", "Không hiện được trang, nên dùng Đơn giản.", "无法显示该页面，因此使用“简洁”。";
+    NewWebTheme: "New Web Theme", "Theme trang web mới", "新建网页主题";
+    WebAddress: "Address", "Địa chỉ", "网址";
+    WebAddressNote: "Only https addresses without a user name are kept. https:// is added when missing.", "Chỉ nhận địa chỉ https không kèm tên đăng nhập. Thiếu https:// thì được thêm vào.", "仅接受不含用户名的 https 网址。缺少 https:// 时会自动添加。";
+    NetworkNote: "Web themes are the only thing in Breather that uses the network, and only while one is shown in a break or a preview. No cookies are kept.", "Theme trang web là thứ duy nhất trong Breather dùng mạng, và chỉ khi nó đang hiện trong giờ nghỉ hoặc bản xem trước. Không lưu cookie.", "网页主题是 Breather 中唯一使用网络的功能，且仅在休息或预览中显示时联网。不保存任何 Cookie。";
     PictureSize: "Picture size", "Cỡ ảnh", "图片大小";
     PictureWhole: "Fit the whole picture", "Vừa khung, thấy cả ảnh", "完整显示";
     PictureFill: "Fill the screen", "Phủ kín màn hình", "铺满屏幕";

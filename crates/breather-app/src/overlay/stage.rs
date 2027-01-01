@@ -60,7 +60,7 @@ impl Stage {
         loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Option<Self> {
-        if matches!(scene, Scene::Simple | Scene::Site(_)) {
+        if matches!(scene, Scene::Simple) {
             return None;
         }
         let this = StageView::alloc(mtm).set_ivars(());
@@ -72,15 +72,15 @@ impl Stage {
         );
         let mut content = Content::Drawn;
         match scene {
-            Scene::Simple | Scene::Site(_) => {}
+            Scene::Simple => {}
             Scene::Page { folder, file } => {
-                let source = Source::Folder {
-                    folder: folder.clone(),
-                    file: file.clone(),
-                };
-                let page = WebPage::new(source, frame, loads, mtm);
-                view.addSubview(page.view());
-                content = Content::Page(page);
+                let (folder, file) = (folder.clone(), file.clone());
+                let source = Source::Folder { folder, file };
+                content = add_page(&view, source, frame, loads, mtm);
+            }
+            Scene::Site(address) => {
+                let source = Source::Site(address.clone());
+                content = add_page(&view, source, frame, loads, mtm);
             }
             Scene::Picture { path, fit } => {
                 let (shown, picture) = Picture::new(path, *fit, frame, scale, loads, mtm);
@@ -135,6 +135,18 @@ impl Stage {
     pub fn view(&self) -> &NSView {
         &self.view
     }
+}
+
+fn add_page(
+    stage: &NSView,
+    source: Source,
+    frame: NSRect,
+    loads: &Loads,
+    mtm: MainThreadMarker,
+) -> Content {
+    let page = WebPage::new(source, frame, loads, mtm);
+    stage.addSubview(page.view());
+    Content::Page(page)
 }
 
 fn sentence_label(sentence: &str, width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {

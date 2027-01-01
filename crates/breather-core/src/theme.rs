@@ -135,6 +135,37 @@ pub fn reminder_sentences(language: Language) -> Vec<String> {
         .collect()
 }
 
+/// The address a web theme may show for `typed`, which gets `https://` when
+/// it names no scheme. `None` for another scheme, a user name or password, no
+/// host, a broken port, or blanks inside.
+pub fn web_address(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\') {
+        return None;
+    }
+    let (scheme, rest) = typed.split_once("://").unwrap_or(("https", typed));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, after) = bracketed.split_once(']')?;
+            let port = match after.strip_prefix(':') {
+                Some(port) => Some(port),
+                None => after.is_empty().then_some(None)?,
+            };
+            (host, port)
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let usable = scheme.eq_ignore_ascii_case("https")
+        && !authority.contains('@')
+        && !host.is_empty()
+        && port.is_none_or(|port| port.parse::<u16>().is_ok());
+    usable.then(|| format!("https://{rest}"))
+}
+
 /// What the break shows. An id that names no theme shows as Simple.
 pub fn built_in_scene(look: &Look, language: Language) -> Scene {
     match look.theme.as_str() {
@@ -214,6 +245,39 @@ mod tests {
     fn simple_and_unknown_themes_show_the_backdrop_alone() {
         assert_eq!(scene(SIMPLE, 0), Scene::Simple);
         assert_eq!(scene("u123", 0), Scene::Simple);
+    }
+
+    #[test]
+    fn only_an_https_address_with_a_host_is_taken() {
+        for (typed, address) in [
+            ("example.org", "https://example.org"),
+            (
+                " HTTPS://example.org/a?b=c@d ",
+                "https://example.org/a?b=c@d",
+            ),
+            ("localhost:8443/x", "https://localhost:8443/x"),
+            ("https://[::1]:443/", "https://[::1]:443/"),
+        ] {
+            assert_eq!(web_address(typed).as_deref(), Some(address), "{typed}");
+        }
+        for typed in [
+            "",
+            "https://",
+            "http://example.org",
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+            "mailto:a@example.org",
+            "https://user:secret@example.org",
+            "user@example.org",
+            "https:///path",
+            "https://:443",
+            "https://example.org:x",
+            "https://[::1",
+            "https://exa mple.org",
+            "https://a.example\\@b.example",
+        ] {
+            assert_eq!(web_address(typed), None, "{typed}");
+        }
     }
 
     #[test]

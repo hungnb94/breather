@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Look, Scene, ThemeId, built_in_scene};
+use super::{Look, Scene, ThemeId, built_in_scene, web_address};
 use crate::i18n::Language;
 use crate::store::StoreError;
 use crate::store::atomic::write_atomically;
@@ -178,7 +178,7 @@ impl Library {
                 folder: folder.join(pages),
                 file: file.clone(),
             }),
-            ThemeKind::Web { url } => Some(Scene::Site(url.clone())),
+            ThemeKind::Web { url } => web_address(url).map(Scene::Site),
         }
         .unwrap_or_default()
     }
@@ -667,6 +667,16 @@ mod tests {
             }
         );
         assert_eq!(shown(&site, 0), Scene::Site(url));
+        let plain = "http://example.org/".to_owned();
+        let plain = store.create("Plain", ThemeKind::Web { url: plain });
+        let plain = plain.unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .scene(&look(&plain.id, 0), Language::English),
+            Scene::Simple
+        );
         assert_eq!(
             library.scene(&look(&ThemeId::new("u1"), 0), Language::English),
             Scene::Simple

@@ -12,7 +12,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::{
     NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol, NSRect, NSString, NSTimer, NSURL,
-    ns_string,
+    NSURLRequest, ns_string,
 };
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKFrameInfo,
@@ -31,19 +31,22 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// What `NSURLErrorDomain` says of a load that another one replaced.
 const LOAD_REPLACED: isize = -999;
 
-/// Removes from every frame what the content rules do not see.
-const LOCAL_SCRIPT: &str = "\
+/// No page learns where the Mac is.
+const NO_LOCATION: &str = "Object.defineProperty(Navigator.prototype, 'geolocation', \
+    { get: () => undefined, configurable: false });";
+/// Removes what the content rules do not see.
+const NO_PEERS: &str = "\
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
     Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
-}
-Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => undefined, configurable: false });
-";
+}";
 
 /// What a page may reach.
 #[derive(Debug, Clone)]
 pub enum Source {
     /// A page on this Mac, which may read its folder only.
     Folder { folder: PathBuf, file: String },
+    /// A web page, by its https address.
+    Site(String),
 }
 
 impl Source {
@@ -56,6 +59,7 @@ impl Source {
                     && path.starts_with(folder)
                     && !path.components().any(|part| part == Component::ParentDir)
             }
+            Self::Site(_) => scheme.eq_ignore_ascii_case("https"),
         }
     }
 
@@ -69,12 +73,19 @@ impl Source {
 {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
 {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#,
             ),
+            Self::Site(_) => (
+                "breather-site",
+                r#"[{"trigger":{"url-filter":"^http://"},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^ws://"},"action":{"type":"block"}}]"#,
+            ),
         }
     }
 
-    fn script(&self) -> &'static str {
+    /// What runs in every frame before the page's own scripts.
+    fn scripts(&self) -> &'static [&'static str] {
         match self {
-            Self::Folder { .. } => LOCAL_SCRIPT,
+            Self::Folder { .. } => &[NO_LOCATION, NO_PEERS],
+            Self::Site(_) => &[NO_LOCATION],
         }
     }
 }
@@ -143,6 +154,16 @@ impl Load {
                 .addContentRuleList(rules);
         }
         match &self.source {
+            Source::Site(address) => {
+                let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) else {
+                    self.finish(false);
+                    return;
+                };
+                // SAFETY: the request is a plain one for the address.
+                unsafe {
+                    self.view.loadRequest(&NSURLRequest::requestWithURL(&url));
+                }
+            }
             Source::Folder { folder, file } => {
                 let url = |path: &Path, is_folder| {
                     let path = NSString::from_str(path.to_str()?);
@@ -340,7 +361,7 @@ impl PageDelegate {
 
 /// A new view with no memory of earlier ones: nothing is stored, and no script
 /// opens a window or plays a sound by itself.
-fn locked_view(frame: NSRect, script: &str, mtm: MainThreadMarker) -> Retained<PageView> {
+fn locked_view(frame: NSRect, scripts: &[&str], mtm: MainThreadMarker) -> Retained<PageView> {
     // SAFETY: a new configuration is set up before a view copies it.
     let configuration = unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
@@ -349,13 +370,15 @@ fn locked_view(frame: NSRect, script: &str, mtm: MainThreadMarker) -> Retained<P
             .preferences()
             .setJavaScriptCanOpenWindowsAutomatically(false);
         configuration.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All);
-        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-            WKUserScript::alloc(mtm),
-            &NSString::from_str(script),
-            WKUserScriptInjectionTime::AtDocumentStart,
-            false,
-        );
-        configuration.userContentController().addUserScript(&script);
+        for script in scripts {
+            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                WKUserScript::alloc(mtm),
+                &NSString::from_str(script),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                false,
+            );
+            configuration.userContentController().addUserScript(&script);
+        }
         configuration
     };
     let this = PageView::alloc(mtm).set_ivars(());
@@ -419,7 +442,7 @@ pub struct WebPage {
 impl WebPage {
     /// A page that fills `frame` and stays unseen until it has loaded.
     pub fn new(source: Source, frame: NSRect, loads: &Loads, mtm: MainThreadMarker) -> Self {
-        let view = locked_view(frame, source.script(), mtm);
+        let view = locked_view(frame, source.scripts(), mtm);
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -538,7 +561,23 @@ mod tests {
         }
         assert_eq!(rules.matches("\"block\"").count(), 3);
         assert!(!rules.contains('|'));
-        assert!(local().script().contains("RTCPeerConnection"));
+        let scripts = local().scripts();
+        assert!(scripts.iter().any(|s| s.contains("RTCPeerConnection")));
+    }
+
+    #[test]
+    fn a_web_page_stays_on_https_and_learns_no_location() {
+        let site = Source::Site("https://example.org/".to_owned());
+
+        assert!(site.allows("https", "/next"));
+        for scheme in ["http", "file", "data", "ws", "about"] {
+            assert!(!site.allows(scheme, ""), "{scheme}");
+        }
+        let (_, rules) = site.rules();
+        for filter in ["^http://", "^ws://"] {
+            assert!(rules.contains(&format!("\"url-filter\":\"{filter}\"")));
+        }
+        assert!(site.scripts().iter().any(|s| s.contains("geolocation")));
     }
 
     #[test]

@@ -130,7 +130,7 @@ impl Preview {
             hint,
             language,
             failure: match scene {
-                Scene::Page { .. } => Key::PreviewPageFailed,
+                Scene::Page { .. } | Scene::Site(_) => Key::PreviewPageFailed,
                 _ => Key::PreviewNothingToShow,
             },
         }

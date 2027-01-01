@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::library::{PictureFit, Theme, ThemeKind};
-use breather_core::theme::{REMINDERS, ThemeId, reminder_sentences};
+use breather_core::theme::{REMINDERS, ThemeId, reminder_sentences, web_address};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSButton, NSTextField};
@@ -66,7 +66,14 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
         let (folder, file) = (String::new(), String::new());
         runtime.create_theme(name, ThemeKind::Html { folder, file });
     });
-    form.row("", &[&add_text, &add_pictures, &add_page]);
+    let title = form.text_of(Key::NewWebTheme);
+    let add_site = action(form, title, title, runtime, move |runtime| {
+        let url = String::new();
+        runtime.create_theme(name, ThemeKind::Web { url });
+    });
+    form.row("", &[&add_text, &add_pictures]);
+    form.row("", &[&add_page, &add_site]);
+    form.wrapping_note(Key::NetworkNote);
 }
 
 fn preview_button(
@@ -112,7 +119,7 @@ fn own(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
         ThemeKind::Text { sentences } => sentence_rows(form, theme, sentences, runtime),
         ThemeKind::Pictures { files, fit } => picture_rows(form, theme, files, *fit, runtime),
         ThemeKind::Html { file, .. } => page_rows(form, theme, file, runtime),
-        ThemeKind::Web { .. } => {}
+        ThemeKind::Web { .. } => address_rows(form, theme, runtime),
     }
     buttons(form, theme, &shown, runtime);
 }
@@ -313,6 +320,38 @@ fn page_rows(form: &mut Form<'_>, theme: &Theme, file: &str, runtime: &Weak<Runt
     form.wrapping_note(Key::PageCopyNote);
 }
 
+/// Keeps an address a break may show; any other text leaves the theme with
+/// none.
+fn set_address(theme: &mut Theme, typed: &str) {
+    if let ThemeKind::Web { url } = &mut theme.kind {
+        *url = web_address(typed).unwrap_or_default();
+    }
+}
+
+fn address_rows(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
+    let name = name_of(theme, form.language);
+    let label = form.text_of(Key::WebAddress);
+    let (shown, edited) = (runtime.clone(), runtime.clone());
+    let (id, changed) = (theme.id.clone(), theme.id.clone());
+    // It saves once the typing stops, so that half an address is not kept.
+    let field = form.number(
+        &format!("{name}: {label}"),
+        320.0,
+        move |_| match &shown.upgrade()?.library().get(&id)?.kind {
+            ThemeKind::Web { url } => Some(url.clone()),
+            _ => None,
+        },
+        &Default::default(),
+        move |text, _| {
+            if let Some(runtime) = edited.upgrade() {
+                runtime.change_theme(&changed, |theme| set_address(theme, text));
+            }
+        },
+    );
+    form.row(label, &[&field]);
+    form.wrapping_note(Key::WebAddressNote);
+}
+
 fn buttons(form: &mut Form<'_>, theme: &Theme, name: &str, runtime: &Weak<Runtime>) {
     let language = form.language;
     let title = form.text_of(Key::Duplicate);
@@ -400,6 +439,21 @@ mod tests {
             fit: PictureFit::Fill,
         };
         assert_eq!(theme.kind, expected);
+    }
+
+    #[test]
+    fn an_address_that_may_not_be_shown_is_not_kept() {
+        let mut theme = with(&[]);
+        theme.kind = ThemeKind::Web { url: String::new() };
+        let url = |theme: &Theme| match &theme.kind {
+            ThemeKind::Web { url } => url.clone(),
+            _ => unreachable!("a web theme"),
+        };
+
+        set_address(&mut theme, "example.org");
+        assert_eq!(url(&theme), "https://example.org");
+        set_address(&mut theme, "http://example.org");
+        assert_eq!(url(&theme), "");
     }
 
     #[test]
