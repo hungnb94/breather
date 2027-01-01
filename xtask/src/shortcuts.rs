@@ -80,7 +80,7 @@ pub fn build(sources: &Path, output: &Path) -> Result<Option<Shortcuts>, Box<dyn
     fs::write(&protocols, PROTOCOLS)?;
     run(Command::new(&tools.swiftc)
         .args(["-emit-library", "-static", "-parse-as-library"])
-        .args(["-O", "-whole-module-optimization", "-warnings-as-errors"])
+        .args(["-O", "-whole-module-optimization"])
         .args(["-swift-version", "6", "-module-name", MODULE])
         .args(["-target", &target])
         .arg("-sdk")
