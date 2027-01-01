@@ -6,10 +6,12 @@ use breather_core::config::Config;
 use breather_core::store::ConfigStore;
 
 const SAVE_DELAY: Duration = Duration::from_millis(300);
+const RETRY_DELAY: Duration = Duration::from_secs(10);
 
 /// Writes the configuration off the main thread. The first change opens a
 /// 300 ms window and the newest version at its end is written; dropping the
-/// saver writes what is pending at once.
+/// saver writes what is pending at once. A version that could not be written
+/// is tried again every 10 s and when the saver is dropped.
 pub struct Saver {
     sender: Option<Sender<Config>>,
     writer: Option<JoinHandle<()>>,
@@ -19,18 +21,45 @@ impl Saver {
     /// `on_failure` is called on the writer thread when saving stops working,
     /// once until it works again.
     pub fn start(store: ConfigStore, on_failure: impl Fn(String) + Send + 'static) -> Self {
+        Self::start_retrying(store, RETRY_DELAY, on_failure)
+    }
+
+    fn start_retrying(
+        store: ConfigStore,
+        retry_delay: Duration,
+        on_failure: impl Fn(String) + Send + 'static,
+    ) -> Self {
         let (sender, changes) = mpsc::channel::<Config>();
         let writer = thread::spawn(move || {
+            let mut unsaved: Option<Config> = None;
             let mut failing = false;
-            while let Ok(first) = changes.recv() {
-                let latest = newest_within(&changes, first, SAVE_DELAY);
-                let saved = store.save(&latest);
-                if let Err(error) = &saved
-                    && !failing
-                {
-                    on_failure(error.to_string());
+            let mut open = true;
+            while open {
+                let received = if unsaved.is_some() {
+                    changes.recv_timeout(retry_delay)
+                } else {
+                    changes.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                };
+                match received {
+                    Ok(first) => unsaved = Some(newest_within(&changes, first, SAVE_DELAY)),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => open = false,
                 }
-                failing = saved.is_err();
+                let Some(latest) = &unsaved else {
+                    continue;
+                };
+                match store.save(latest) {
+                    Ok(()) => {
+                        unsaved = None;
+                        failing = false;
+                    }
+                    Err(error) => {
+                        if !failing {
+                            on_failure(error.to_string());
+                        }
+                        failing = true;
+                    }
+                }
             }
         });
         Self {
@@ -132,5 +161,47 @@ mod tests {
         drop(saver);
 
         assert_eq!(failures.try_iter().count(), 1);
+    }
+
+    /// A saver on a folder that a file is in the way of, after its first
+    /// failure.
+    fn blocked(dir: &std::path::Path, retry_delay: Duration) -> Saver {
+        std::fs::write(dir, b"").unwrap();
+        let (sender, failures) = mpsc::channel();
+        let saver = Saver::start_retrying(ConfigStore::new(dir), retry_delay, move |error| {
+            sender.send(error).unwrap();
+        });
+        saver.save(named("kept"));
+        failures.recv_timeout(Duration::from_secs(5)).unwrap();
+        saver
+    }
+
+    #[test]
+    fn a_failed_save_is_tried_again_when_the_saver_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("data");
+        let saver = blocked(&folder, Duration::from_secs(3600));
+
+        std::fs::remove_file(&folder).unwrap();
+        drop(saver);
+
+        let loaded = ConfigStore::new(&folder).load().unwrap();
+        assert_eq!(loaded.config, named("kept"));
+    }
+
+    #[test]
+    fn a_failed_save_is_tried_again_while_the_app_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("data");
+        let _saver = blocked(&folder, Duration::from_millis(50));
+
+        std::fs::remove_file(&folder).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !folder.join("config.json.bak").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let loaded = ConfigStore::new(&folder).load().unwrap();
+        assert_eq!(loaded.config, named("kept"));
     }
 }
