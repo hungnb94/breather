@@ -326,13 +326,17 @@ impl Engine {
             return;
         };
         if let Some(replaced) = self.running_index() {
-            let id = self.slots[replaced].id;
-            effects.push(Effect::EndBreak(id));
-            self.run_actions(replaced, Timing::End, effects);
-            self.silence_loops(replaced, effects);
-            self.defer(replaced);
+            self.replace(replaced, effects);
         }
         self.start(winner, now, effects);
+    }
+
+    /// Takes the running break off screen to make room for one above it.
+    fn replace(&mut self, index: usize, effects: &mut Vec<Effect>) {
+        effects.push(Effect::EndBreak(self.slots[index].id));
+        self.run_actions(index, Timing::End, effects);
+        self.silence_loops(index, effects);
+        self.defer(index);
     }
 
     fn start(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
