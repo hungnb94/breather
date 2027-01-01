@@ -1356,3 +1356,51 @@ fn a_pause_or_an_absence_drops_the_question() {
         assert_eq!(harness.engine.script_deadline(), None);
     }
 }
+
+fn hold(harness: &Harness) -> Option<Hold> {
+    harness.menu.as_ref().unwrap().hold.clone()
+}
+
+#[test]
+fn the_menu_names_the_rule_that_acts_on_the_next_break() {
+    let mut harness = resting(NaturalBreak::Pause);
+    harness.tick();
+    assert_eq!(hold(&harness), None);
+
+    full_screen(&mut harness, true);
+
+    assert_eq!(
+        hold(&harness),
+        Some(Hold::Rule {
+            condition: Condition::FullScreen,
+            outcome: RuleOutcome::Rest,
+        })
+    );
+}
+
+#[test]
+fn the_menu_says_that_a_script_is_being_asked() {
+    let (mut harness, run) = asking(RuleOutcome::Rest);
+    assert_eq!(hold(&harness), Some(Hold::CheckingScript));
+
+    answer(&mut harness, run, true);
+
+    assert!(matches!(hold(&harness), Some(Hold::Rule { .. })));
+}
+
+#[test]
+fn the_menu_says_that_the_user_is_resting() {
+    for (mode, expected) in [
+        (NaturalBreak::Pause, Some(Hold::Resting)),
+        (NaturalBreak::Ignore, None),
+    ] {
+        let mut harness = resting(mode);
+        harness.skip_ahead(60);
+
+        harness.send(Event::Tick {
+            idle: Duration::from_secs(40),
+        });
+
+        assert_eq!(hold(&harness), expected, "{mode:?}");
+    }
+}

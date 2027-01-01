@@ -55,7 +55,7 @@ impl Engine {
     }
 
     /// The first rule that covers the break and holds now, as far as is known.
-    fn matching_rule(&self, index: usize, now: &ZonedDateTime) -> Option<&Rule> {
+    pub(super) fn matching_rule(&self, index: usize, now: &ZonedDateTime) -> Option<&Rule> {
         self.covering(index).find(|rule| self.holds(rule, now))
     }
 
@@ -251,7 +251,7 @@ pub(super) fn after(at: Timestamp, length: Duration) -> Timestamp {
 
 /// Whether a rest by rule holds the break back. A repeating break follows its
 /// natural break choice; one without that choice waits for the rule to end.
-fn can_rest(entry: &BreakConfig) -> bool {
+pub(super) fn can_rest(entry: &BreakConfig) -> bool {
     match entry.schedule {
         Schedule::Every { .. } | Schedule::Random { .. } => {
             entry.natural_break != NaturalBreak::Ignore

@@ -21,7 +21,7 @@ use crate::schedule::{Rng, next_due, next_due_within};
 
 pub use actions::ActionRun;
 pub use command::Command;
-pub use menu_view::{MenuView, Status};
+pub use menu_view::{Hold, MenuView, Status};
 pub use rules::SCRIPT_LIMIT;
 
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);

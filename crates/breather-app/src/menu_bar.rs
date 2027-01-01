@@ -3,7 +3,8 @@ use std::rc::Weak;
 use std::time::Duration;
 
 use breather_core::config::BreakId;
-use breather_core::engine::{Command, MenuView, Status};
+use breather_core::config::RuleOutcome;
+use breather_core::engine::{Command, Hold, MenuView, Status};
 use breather_core::i18n::{Key, Language, clock};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
@@ -14,6 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSString;
 
+use crate::rule_text;
 use crate::runtime::Runtime;
 
 const PAUSE_MINUTES: [u64; 4] = [15, 30, 60, 120];
@@ -61,10 +63,11 @@ fn item(title: impl Into<String>, action: Action, enabled: bool) -> Entry {
 pub fn model(view: &MenuView, language: Language) -> Model {
     let text = |key| language.text(key);
     let idle = !matches!(view.status, Status::OnBreak { .. });
-    let mut entries = vec![
-        Entry::Info(status_line(&view.status, language)),
-        Entry::Separator,
-    ];
+    let mut entries = vec![Entry::Info(status_line(&view.status, language))];
+    if let Some(hold) = &view.hold {
+        entries.push(Entry::Info(hold_line(hold, language)));
+    }
+    entries.push(Entry::Separator);
     if view.status == Status::NoBreaks {
         entries.push(item(text(Key::NewBreak), Action::NewBreak, true));
     } else {
@@ -111,7 +114,7 @@ pub fn model(view: &MenuView, language: Language) -> Model {
         item(text(Key::QuitApp), Action::Quit, true),
     ]);
     Model {
-        title: short_title(&view.status, language),
+        title: short_title(&view.status, view.hold.as_ref(), language),
         paused: matches!(view.status, Status::Paused { .. }),
         entries,
     }
@@ -164,15 +167,35 @@ fn status_line(status: &Status, language: Language) -> String {
     }
 }
 
+fn hold_line(hold: &Hold, language: Language) -> String {
+    match hold {
+        Hold::Rule { condition, outcome } => {
+            let key = match outcome {
+                RuleOutcome::Skip => Key::HeldToSkip,
+                RuleOutcome::Postpone { .. } => Key::HeldToPostpone,
+                RuleOutcome::Rest => Key::HeldAsRest,
+            };
+            let condition = rule_text::condition(condition, language);
+            language.format(key, &[("condition", &condition)])
+        }
+        Hold::CheckingScript => language.text(Key::CheckingRuleScript).to_owned(),
+        Hold::Resting => language.text(Key::CountingAsRest).to_owned(),
+    }
+}
+
 /// Whole minutes while the engine naps for several seconds, seconds once it
-/// steps every second.
-fn short_title(status: &Status, language: Language) -> String {
+/// steps every second. A break held past its time shows none, as `0:00` would
+/// stay there for as long as it is held.
+fn short_title(status: &Status, hold: Option<&Hold>, language: Language) -> String {
     let remaining = match status {
         Status::Next { remaining, .. } | Status::OnBreak { remaining, .. } => *remaining,
         Status::NoBreaks | Status::Paused { .. } | Status::NothingScheduled => {
             return String::new();
         }
     };
+    if hold.is_some() && remaining.is_zero() {
+        return String::new();
+    }
     if remaining > Duration::from_secs(60) {
         let minutes = remaining.as_secs().div_ceil(60).to_string();
         language.format(Key::MinutesShort, &[("minutes", &minutes)])
@@ -401,6 +424,7 @@ mod tests {
             startable: vec![(BreakId(1), "Normal".to_owned())],
             can_postpone_next: true,
             can_skip_next: false,
+            hold: None,
         }
     }
 
@@ -447,6 +471,23 @@ mod tests {
         }
         assert!(found.contains(&(Action::Settings, true)));
         assert!(found.contains(&(Action::Quit, true)));
+    }
+
+    #[test]
+    fn a_held_break_says_why_and_counts_nothing_down() {
+        let mut held = view(next(0));
+        held.hold = Some(Hold::Rule {
+            condition: breather_core::config::Condition::FullScreen,
+            outcome: RuleOutcome::Rest,
+        });
+
+        let shown = model(&held, Language::English);
+
+        assert_eq!(shown.title, "");
+        assert_eq!(
+            shown.entries[1],
+            Entry::Info("An app is full screen: counts as a rest".into())
+        );
     }
 
     #[test]

@@ -206,4 +206,15 @@ messages! {
     TypeShortcut: "Type a shortcut…", "Nhấn tổ hợp phím…", "请按下组合键…";
     ShortcutTaken: "{keys} is already in use", "{keys} đã được dùng", "{keys} 已被占用";
     ShortcutHint: "Esc cancels, Delete clears.", "Esc để hủy, Delete để xóa.", "按 Esc 取消，按 Delete 清除。";
+    AppIsInFront: "{app} is in front", "{app} đang ở trước", "{app} 位于最前";
+    AppIsRunning: "{app} is running", "{app} đang mở", "{app} 正在运行";
+    AnAppIsFullScreen: "An app is full screen", "Có app đang toàn màn hình", "有应用处于全屏";
+    ScreenSaverIsOn: "The screen saver is on", "Màn hình chờ đang chạy", "屏幕保护程序已启动";
+    DuringCalendarEvent: "A calendar event", "Đang trong sự kiện lịch", "正在进行日历事件";
+    ScriptMatches: "Script {name} succeeds", "Script {name} chạy thành công", "脚本 {name} 成功";
+    HeldToSkip: "{condition}: will be skipped", "{condition}: sẽ bỏ qua", "{condition}：将跳过";
+    HeldToPostpone: "{condition}: will be postponed", "{condition}: sẽ hoãn", "{condition}：将推迟";
+    HeldAsRest: "{condition}: counts as a rest", "{condition}: tính là đang nghỉ", "{condition}：视为正在休息";
+    CheckingRuleScript: "Checking a rule’s script…", "Đang hỏi script của rule…", "正在检查规则脚本…";
+    CountingAsRest: "You are resting", "Đang nghỉ", "正在休息中";
 }
