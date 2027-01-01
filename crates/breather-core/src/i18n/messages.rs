@@ -268,6 +268,10 @@ messages! {
     RestartAfterUpper: "Count again after a break above it ends", "Đếm lại sau khi giờ nghỉ xếp trên kết thúc", "上方的休息结束后重新计时";
     Themes: "Themes", "Giao diện", "主题";
     ThemeSimple: "Simple", "Đơn giản", "简洁";
+    ThemeClock: "Clock", "Đồng hồ", "时钟";
+    ThemeBreathing: "Breathing", "Hít thở", "呼吸";
+    BreatheIn: "Breathe in", "Hít vào", "吸气";
+    BreatheOut: "Breathe out", "Thở ra", "呼气";
     ThemeReminders: "Reminders", "Lời nhắc", "提醒语";
     ThemeOrderLabel: "Order", "Thứ tự", "顺序";
     ThemeInTurn: "In turn", "Lần lượt", "依次";

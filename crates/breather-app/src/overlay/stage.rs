@@ -1,16 +1,20 @@
 //! The view of a theme, between the backdrop and the controls.
 
+use breather_core::i18n::Language;
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSFont, NSLayoutGuide, NSTextAlignment, NSTextField, NSView,
 };
-use objc2_foundation::{NSPoint, NSRect, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_quartz_core::CALayer;
 
-/// The part of the screen, from the top, in whose middle a sentence sits, so
+use super::{breathing, clock_face};
+
+/// The part of the screen, from the top, in whose middle a theme draws, so
 /// that it stays clear of the controls below.
-const SENTENCE_BAND: f64 = 0.55;
+const STAGE_BAND: f64 = 0.55;
 const SENTENCE_WIDTH: f64 = 0.7;
 
 define_class!(
@@ -35,11 +39,15 @@ pub struct Stage {
 
 impl Stage {
     /// `None` for the Simple theme, which is the backdrop alone.
-    pub fn new(scene: &Scene, frame: NSRect, mtm: MainThreadMarker) -> Option<Self> {
-        let sentence = match scene {
-            Scene::Simple => return None,
-            Scene::Sentence(sentence) => sentence,
-        };
+    pub fn new(
+        scene: &Scene,
+        language: Language,
+        frame: NSRect,
+        mtm: MainThreadMarker,
+    ) -> Option<Self> {
+        if *scene == Scene::Simple {
+            return None;
+        }
         let this = StageView::alloc(mtm).set_ivars(());
         // SAFETY: the signature is that of `NSView`'s initialiser.
         let view: Retained<StageView> = unsafe { msg_send![super(this), initWithFrame: frame] };
@@ -47,7 +55,22 @@ impl Stage {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        add_sentence(&view, sentence, frame.size.width, mtm);
+        match scene {
+            Scene::Simple => {}
+            Scene::Sentence(sentence) => {
+                let label = sentence_label(sentence, frame.size.width, mtm);
+                center_in_band(&view, &label);
+                label
+                    .widthAnchor()
+                    .constraintLessThanOrEqualToAnchor_multiplier(
+                        &view.widthAnchor(),
+                        SENTENCE_WIDTH,
+                    )
+                    .setActive(true);
+            }
+            Scene::Clock => center_in_band(&view, &clock_face::view(mtm)),
+            Scene::Breathing => center_in_band(&view, &breathing::view(language, mtm)),
+        }
         Some(Self { view })
     }
 
@@ -56,30 +79,52 @@ impl Stage {
     }
 }
 
-fn add_sentence(stage: &NSView, sentence: &str, width: f64, mtm: MainThreadMarker) {
+fn sentence_label(sentence: &str, width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(&NSString::from_str(sentence), mtm);
     label.setSelectable(false);
     label.setFont(Some(&NSFont::systemFontOfSize(40.0)));
     label.setAlignment(NSTextAlignment::Center);
     label.setPreferredMaxLayoutWidth(width * SENTENCE_WIDTH);
-    label.setTranslatesAutoresizingMaskIntoConstraints(false);
-    stage.addSubview(&label);
+    label
+}
+
+/// Adds `content` in the middle of the part of the stage that the controls
+/// leave free.
+fn center_in_band(stage: &NSView, content: &NSView) {
+    content.setTranslatesAutoresizingMaskIntoConstraints(false);
+    stage.addSubview(content);
     let band = NSLayoutGuide::new();
     stage.addLayoutGuide(&band);
     for pin in [
         band.topAnchor().constraintEqualToAnchor(&stage.topAnchor()),
         band.heightAnchor()
-            .constraintEqualToAnchor_multiplier(&stage.heightAnchor(), SENTENCE_BAND),
-        label
+            .constraintEqualToAnchor_multiplier(&stage.heightAnchor(), STAGE_BAND),
+        content
             .centerYAnchor()
             .constraintEqualToAnchor(&band.centerYAnchor()),
-        label
+        content
             .centerXAnchor()
             .constraintEqualToAnchor(&stage.centerXAnchor()),
-        label
-            .widthAnchor()
-            .constraintLessThanOrEqualToAnchor_multiplier(&stage.widthAnchor(), SENTENCE_WIDTH),
     ] {
         pin.setActive(true);
     }
+}
+
+/// A view whose layers are all drawn by the caller, and its root layer.
+pub fn hosting_view(size: NSSize, mtm: MainThreadMarker) -> (Retained<NSView>, Retained<CALayer>) {
+    let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+    let layer = CALayer::layer();
+    // The layer is set first, which makes the view host it.
+    view.setLayer(Some(&layer));
+    view.setWantsLayer(true);
+    (view, layer)
+}
+
+pub fn fix_size(view: &NSView, width: f64, height: f64) {
+    view.widthAnchor()
+        .constraintEqualToConstant(width)
+        .setActive(true);
+    view.heightAnchor()
+        .constraintEqualToConstant(height)
+        .setActive(true);
 }

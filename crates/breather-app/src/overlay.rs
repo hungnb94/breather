@@ -1,4 +1,6 @@
 mod backdrop;
+mod breathing;
+mod clock_face;
 mod panel;
 mod prompt;
 mod stage;
@@ -196,8 +198,14 @@ impl Overlays {
             match change {
                 OverlayChange::Open(overlay) => {
                     let scene = self.scene.borrow();
-                    let panel =
-                        Panel::open(overlay, view.appearance, &scene, &self.target, self.mtm);
+                    let panel = Panel::open(
+                        overlay,
+                        view.appearance,
+                        &scene,
+                        self.language.get(),
+                        &self.target,
+                        self.mtm,
+                    );
                     panel.update(view, self.language.get());
                     let alone = panels.is_empty();
                     panel.show(alone || active.is_some_and(|d| d.id == overlay.display));

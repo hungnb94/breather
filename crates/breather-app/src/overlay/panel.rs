@@ -188,6 +188,7 @@ impl Panel {
         overlay: Overlay,
         appearance: Appearance,
         scene: &Scene,
+        language: Language,
         target: &OverlayTarget,
         mtm: MainThreadMarker,
     ) -> Self {
@@ -211,7 +212,7 @@ impl Panel {
             overlay,
             appearance,
             backdrop: None,
-            stage: Stage::new(scene, bounds, mtm),
+            stage: Stage::new(scene, language, bounds, mtm),
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),

@@ -93,6 +93,8 @@ pub enum Scene {
     #[default]
     Simple,
     Sentence(String),
+    Clock,
+    Breathing,
 }
 
 const REMINDER_SENTENCES: [Key; 10] = [
@@ -111,6 +113,8 @@ const REMINDER_SENTENCES: [Key; 10] = [
 /// What the break shows. An id that names no theme shows as Simple.
 pub fn built_in_scene(look: &Look, language: Language) -> Scene {
     match look.theme.as_str() {
+        CLOCK => Scene::Clock,
+        BREATHING => Scene::Breathing,
         REMINDERS => {
             let sentence = REMINDER_SENTENCES[look.round as usize % REMINDER_SENTENCES.len()];
             Scene::Sentence(language.text(sentence).to_owned())
@@ -167,12 +171,18 @@ mod tests {
         let sentences: std::collections::HashSet<_> = (0..10)
             .map(|round| match scene(REMINDERS, round) {
                 Scene::Sentence(sentence) => sentence,
-                Scene::Simple => panic!("a sentence is shown"),
+                other => panic!("a sentence is shown, not {other:?}"),
             })
             .collect();
 
         assert_eq!(sentences.len(), 10);
         assert_eq!(scene(REMINDERS, 10), scene(REMINDERS, 0));
+    }
+
+    #[test]
+    fn the_clock_and_breathing_ids_show_their_themes() {
+        assert_eq!(scene(CLOCK, 0), Scene::Clock);
+        assert_eq!(scene(BREATHING, 3), Scene::Breathing);
     }
 
     #[test]

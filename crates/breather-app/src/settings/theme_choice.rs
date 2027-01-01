@@ -2,7 +2,7 @@
 
 use breather_core::config::BreakConfig;
 use breather_core::i18n::{Key, Language};
-use breather_core::theme::{REMINDERS, SIMPLE, ThemeChoice, ThemeId, ThemeOrder};
+use breather_core::theme::{BREATHING, CLOCK, REMINDERS, SIMPLE, ThemeChoice, ThemeId, ThemeOrder};
 
 use super::form::{Form, edit_break};
 
@@ -10,9 +10,14 @@ const ORDERS: [ThemeOrder; 2] = [ThemeOrder::InTurn, ThemeOrder::Random];
 
 /// The themes a break can take, in the order they take turns.
 fn offered(language: Language) -> Vec<(ThemeId, String)> {
-    [(SIMPLE, Key::ThemeSimple), (REMINDERS, Key::ThemeReminders)]
-        .map(|(id, name)| (ThemeId::new(id), language.text(name).to_owned()))
-        .into()
+    [
+        (SIMPLE, Key::ThemeSimple),
+        (CLOCK, Key::ThemeClock),
+        (BREATHING, Key::ThemeBreathing),
+        (REMINDERS, Key::ThemeReminders),
+    ]
+    .map(|(id, name)| (ThemeId::new(id), language.text(name).to_owned()))
+    .into()
 }
 
 /// `current` with `theme` switched on or off. The chosen ones keep the order
