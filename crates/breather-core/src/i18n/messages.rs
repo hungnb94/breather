@@ -146,6 +146,9 @@ messages! {
     NaturalCountBack: "Count back up", "Đếm lùi lại", "倒回计时";
     NaturalReset: "Start over after a while", "Đếm lại từ đầu sau một lúc", "一段时间后重新计时";
     ResetAfterMinutes: "Start over after (min)", "Đếm lại sau (phút)", "重新计时前（分钟）";
+    NaturalOnTime: "Always show on time", "Luôn hiện đúng giờ", "始终准时显示";
+    NaturalSkipNext: "Skip the next one after a rest", "Bỏ lần kế tiếp nếu vừa nghỉ đủ lâu", "刚休息过则跳过下一次";
+    RestedMinutes: "Long enough is (min)", "Nghỉ đủ (phút)", "休息满（分钟）";
     LaunchAtLogin: "Open at login", "Mở khi đăng nhập", "登录时打开";
     HideDockIcon: "Hide the Dock icon", "Ẩn biểu tượng trên Dock", "隐藏程序坞图标";
     LanguageChoice: "Language", "Ngôn ngữ", "语言";

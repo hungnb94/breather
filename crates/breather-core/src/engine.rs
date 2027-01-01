@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Schedule, Span};
-use crate::idle::{AWAY_AFTER, Credit, Rest, credit};
+use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Minute, Schedule, Span};
+use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
 use crate::schedule::{Rng, next_due, next_due_within};
 
@@ -87,7 +87,8 @@ struct Slot {
     /// Lost its turn; counts again once the running break ends.
     deferred: bool,
     postponed: Option<Postponed>,
-    /// The fixed time the user skipped; nothing up to it is due again.
+    /// Up to here fixed times were skipped, by the user or by a rest; nothing
+    /// up to it is due again.
     skipped: Option<Timestamp>,
     postpones: Usage,
     skips: Usage,
@@ -228,12 +229,14 @@ impl Engine {
 
     fn credit_rest(&mut self, rested: (Duration, Duration), now: &ZonedDateTime) {
         for index in 0..self.slots.len() {
-            let cycle = match self.config.breaks[index].schedule {
-                Schedule::Every { interval, .. } => interval,
-                Schedule::Random { max, .. } => max,
-                Schedule::Once { .. } | Schedule::Manual | Schedule::Hourly { .. } => continue,
-            };
-            self.credit_countdown(index, cycle, rested, now);
+            match self.config.breaks[index].schedule {
+                Schedule::Every { interval, .. } => {
+                    self.credit_countdown(index, interval, rested, now);
+                }
+                Schedule::Random { max, .. } => self.credit_countdown(index, max, rested, now),
+                Schedule::Hourly { .. } => self.drop_close_mark(index, rested.1, now),
+                Schedule::Once { .. } | Schedule::Manual => {}
+            }
         }
     }
 
@@ -256,6 +259,28 @@ impl Engine {
                 self.schedule(index, now);
             }
         }
+    }
+
+    /// A rest that stands for the break also drops the fixed times that would
+    /// follow it closely.
+    fn drop_close_mark(&mut self, index: usize, total: Duration, now: &ZonedDateTime) {
+        let entry = &self.config.breaks[index];
+        let Schedule::Hourly { minutes } = &entry.schedule else {
+            return;
+        };
+        if !replaces_break(entry.natural_break, total) {
+            return;
+        }
+        let Some(earliest) = half_a_gap_after(minutes, now) else {
+            return;
+        };
+        let slot = &mut self.slots[index];
+        if slot.due.is_none_or(|due| due >= earliest.timestamp()) {
+            return;
+        }
+        slot.skipped = Some(earliest.timestamp());
+        slot.next_occurrence();
+        self.schedule(index, now);
     }
 
     /// The upper break wins a clash. It also replaces a running break below it,
@@ -523,6 +548,14 @@ fn moved_ahead_again(before: &BreakConfig, after: &BreakConfig, now: &ZonedDateT
     };
     let now = now.datetime();
     !before.enabled && !after.enabled && *old <= now && *new > now
+}
+
+/// `now` plus half the average time between two of the hourly `minutes`.
+fn half_a_gap_after(minutes: &[Minute], now: &ZonedDateTime) -> Option<ZonedDateTime> {
+    let marks = u64::try_from(minutes.len()).ok()?;
+    let half_gap = Duration::from_secs(3600_u64.checked_div(marks)? / 2);
+    now.checked_add(SignedDuration::try_from(half_gap).ok()?)
+        .ok()
 }
 
 /// Zero when `to` is not ahead of `from`.

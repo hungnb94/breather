@@ -49,6 +49,12 @@ pub enum Credit {
     CountAgain,
 }
 
+/// Whether a rest of `total` is long enough to stand for the break.
+pub fn replaces_break(mode: NaturalBreak, total: Duration) -> bool {
+    matches!(mode, NaturalBreak::ResetAfter { minutes }
+        if total >= Duration::from_secs(u64::from(minutes) * 60))
+}
+
 /// What `new` more seconds of a rest of `total` do to a countdown that runs
 /// out at `due` and counts `cycle` in full.
 pub fn credit(
@@ -67,8 +73,8 @@ pub fn credit(
             let full = now.checked_add(cycle).unwrap_or(due);
             Credit::Due(later(new * 2).min(full).max(later(new)))
         }
-        NaturalBreak::ResetAfter { minutes } => {
-            if total >= Duration::from_secs(u64::from(minutes) * 60) {
+        NaturalBreak::ResetAfter { .. } => {
+            if replaces_break(mode, total) {
                 Credit::CountAgain
             } else {
                 Credit::Due(due)

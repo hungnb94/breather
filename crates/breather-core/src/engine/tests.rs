@@ -780,3 +780,91 @@ fn reset_gives_the_per_break_allowance_back() {
 
     assert!(harness.menu.unwrap().can_postpone_next);
 }
+
+/// `fixed(None)` at another moment, with `mode` for the time away.
+fn hourly_at(at: &str, mode: NaturalBreak) -> Harness {
+    let mut config = fixed(None).engine.config().clone();
+    config.breaks[0].natural_break = mode;
+    Harness::starting(at, config)
+}
+
+const FIVE_MINUTE_RESET: NaturalBreak = NaturalBreak::ResetAfter { minutes: 5 };
+
+#[test]
+fn a_long_rest_drops_the_mark_close_after_the_return() {
+    let mut harness = hourly_at("2027-01-04T09:10:00[UTC]", FIVE_MINUTE_RESET);
+
+    stay_away(&mut harness, 19 * 60);
+
+    // Back at 9:29: 9:30 is dropped, and 10:30 is next.
+    assert_eq!(status(&harness), next("a", 61 * 60));
+    assert_eq!(harness.run(61 * 60), log(&[(61 * 60, "show a")]));
+}
+
+#[test]
+fn a_rest_well_before_a_mark_keeps_it() {
+    let mut harness = hourly_at("2027-01-04T08:35:00[UTC]", FIVE_MINUTE_RESET);
+
+    stay_away(&mut harness, 10 * 60);
+
+    assert_eq!(status(&harness), next("a", 45 * 60));
+}
+
+#[test]
+fn a_mark_stays_unless_the_rest_is_long_enough_and_counts() {
+    for (mode, rest) in [
+        (FIVE_MINUTE_RESET, 3 * 60),
+        (NaturalBreak::Ignore, 19 * 60),
+        (NaturalBreak::Pause, 19 * 60),
+        (NaturalBreak::CountBack, 19 * 60),
+    ] {
+        let mut harness = hourly_at("2027-01-04T09:10:00[UTC]", mode);
+
+        stay_away(&mut harness, rest);
+
+        assert_eq!(status(&harness), next("a", 20 * 60 - rest), "{mode:?}");
+    }
+}
+
+#[test]
+fn sleep_drops_a_close_mark_like_any_rest() {
+    let mut harness = hourly_at("2027-01-04T09:10:00[UTC]", FIVE_MINUTE_RESET);
+
+    sleep(&mut harness, 19 * 60);
+
+    assert_eq!(status(&harness), next("a", 61 * 60));
+}
+
+#[test]
+fn a_mark_dropped_by_a_rest_stays_dropped_after_resume_and_a_clock_change() {
+    // Marks 10 minutes apart on average: 9:30 and 9:31 are both too close.
+    let mut config = hourly_at("2027-01-04T09:00:00[UTC]", FIVE_MINUTE_RESET)
+        .engine
+        .config()
+        .clone();
+    config.breaks[0].schedule = Schedule::Hourly {
+        minutes: [0, 10, 20, 30, 31, 50]
+            .map(|minute| Minute::try_from(minute).unwrap())
+            .to_vec(),
+    };
+    let mut harness = Harness::starting("2027-01-04T09:21:00[UTC]", config);
+    stay_away(&mut harness, 8 * 60);
+    assert_eq!(status(&harness), next("a", 21 * 60));
+
+    pause_and_resume(&mut harness);
+    assert_eq!(status(&harness), next("a", 21 * 60));
+
+    set_clock_forward(&mut harness, 30);
+    assert_eq!(status(&harness), next("a", 21 * 60 - 30));
+}
+
+#[test]
+fn a_long_rest_replaces_a_break_postponed_on_screen() {
+    let mut harness = hourly_at("2027-01-04T09:00:00[UTC]", FIVE_MINUTE_RESET);
+    harness.run(1800);
+    command(&mut harness, Command::Postpone);
+
+    assert_eq!(stay_away(&mut harness, 5 * 60), []);
+
+    assert_eq!(status(&harness), next("a", 55 * 60));
+}
