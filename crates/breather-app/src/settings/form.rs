@@ -20,9 +20,12 @@ const LABEL_WIDTH: f64 = 150.0;
 /// The value a text field goes back to when editing ends.
 type Show = Box<dyn Fn(&Config) -> Option<String>>;
 
+/// Writes a control's value into the configuration.
+type Apply = Box<dyn Fn(&NSControl, &mut Config)>;
+
 /// What one control does to the configuration.
 pub struct Binding {
-    apply: Box<dyn Fn(&NSControl, &mut Config)>,
+    apply: Apply,
     show: Option<Show>,
     rebuild: bool,
 }
@@ -334,7 +337,7 @@ impl<'a> Form<'a> {
         &mut self,
         control: &NSControl,
         label: &str,
-        apply: Box<dyn Fn(&NSControl, &mut Config)>,
+        apply: Apply,
         show: Option<Show>,
         rebuild: bool,
     ) {
