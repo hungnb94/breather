@@ -766,3 +766,17 @@ fn sleep_past_the_end_of_a_pause_counts_as_a_rest() {
         assert_eq!(status(&harness), next("a", 600));
     }
 }
+
+#[test]
+fn reset_gives_the_per_break_allowance_back() {
+    let (mut harness, _) = on_break(|b| {
+        b.controls.postpone_minutes = 1;
+        b.controls.postpone_limit.per_break = Some(1);
+    });
+    command(&mut harness, Command::Postpone);
+    assert!(!harness.menu.as_ref().unwrap().can_postpone_next);
+
+    command(&mut harness, Command::Reset);
+
+    assert!(harness.menu.unwrap().can_postpone_next);
+}

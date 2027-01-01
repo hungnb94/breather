@@ -64,6 +64,7 @@ impl Engine {
             Command::Reset => {
                 for index in 0..self.slots.len() {
                     self.slots[index].skipped = None;
+                    self.slots[index].next_occurrence();
                     self.schedule(index, now);
                 }
             }
