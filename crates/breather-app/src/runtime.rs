@@ -97,15 +97,16 @@ impl Runtime {
     }
 
     /// Follows sleep, wake, clock and screen changes from now on.
-    pub fn watch_system(self: &Rc<Self>) {
+    pub fn watch_system(self: &Rc<Self>, mtm: MainThreadMarker) {
         let runtime = Rc::downgrade(self);
-        presence::observe(move |signal| {
+        presence::observe(mtm, move |signal| {
             if let Some(runtime) = runtime.upgrade() {
                 runtime.signal(signal);
             }
         });
         let runtime = Rc::downgrade(self);
         on_main_queue(
+            mtm,
             &NSNotificationCenter::defaultCenter(),
             ns_string!(SAVE_FAILED),
             move || {
@@ -115,7 +116,7 @@ impl Runtime {
             },
         );
         let runtime = Rc::downgrade(self);
-        screens::observe_changes(move || {
+        screens::observe_changes(mtm, move || {
             if let Some(runtime) = runtime.upgrade()
                 && let Some(overlays) = runtime.overlays.borrow().as_ref()
             {
@@ -402,16 +403,22 @@ fn tolerance(wakeup: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_foundation::NSNotification;
 
     #[test]
     fn reporting_a_failed_save_does_not_wait_for_the_main_thread() {
         // As in the running app, an observer on the main queue. No test thread
         // serves that queue.
-        on_main_queue(
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(SAVE_FAILED),
-            || {},
-        );
+        let observer = RcBlock::new(|_: NonNull<NSNotification>| {});
+        // SAFETY: the block captures nothing, so it can run on any thread.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(ns_string!(SAVE_FAILED)),
+                None,
+                Some(&NSOperationQueue::mainQueue()),
+                &observer,
+            );
+        }
         let (done, finished) = mpsc::channel();
 
         std::thread::spawn(move || {

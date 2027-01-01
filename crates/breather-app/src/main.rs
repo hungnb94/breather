@@ -191,7 +191,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _activity = keep_breaks_on_time();
     runtime.show_menu_bar(mtm);
     runtime.prepare_overlays(mtm);
-    runtime.watch_system();
+    runtime.watch_system(mtm);
     runtime.tick();
     app.run();
     runtime.shut_down();

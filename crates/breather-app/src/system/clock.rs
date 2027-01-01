@@ -9,6 +9,8 @@ use objc2_foundation::NSTimeZone;
 const CLOCK_MONOTONIC_RAW: u32 = 4;
 const CLOCK_UPTIME_RAW: u32 = 8;
 
+// SAFETY: the signature is that of `<time.h>`. The function takes any clock id
+// and only returns a number, so every call is sound.
 unsafe extern "C" {
     safe fn clock_gettime_nsec_np(clock: u32) -> u64;
 }

@@ -1,6 +1,7 @@
 use std::ptr::NonNull;
 
 use block2::RcBlock;
+use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
     NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillSleepNotification,
@@ -20,7 +21,7 @@ pub enum Signal {
 }
 
 /// Calls `on_signal` on the main thread for the rest of the process.
-pub fn observe(on_signal: impl Fn(Signal) + Clone + 'static) {
+pub fn observe(mtm: MainThreadMarker, on_signal: impl Fn(Signal) + Clone + 'static) {
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     let general = NSNotificationCenter::defaultCenter();
     // SAFETY: the names are constants that AppKit and Foundation initialise
@@ -53,7 +54,7 @@ pub fn observe(on_signal: impl Fn(Signal) + Clone + 'static) {
     };
     for (center, name, signal) in sources {
         let on_signal = on_signal.clone();
-        on_main_queue(center, name, move || {
+        on_main_queue(mtm, center, name, move || {
             if signal == Signal::ClockChanged {
                 NSTimeZone::resetSystemTimeZone();
             }
@@ -63,15 +64,17 @@ pub fn observe(on_signal: impl Fn(Signal) + Clone + 'static) {
 }
 
 /// Runs `action` on the main thread each time `name` is posted to `center`.
-/// The observer is never removed.
+/// The observer is never removed. `action` need not be `Send`: the marker
+/// keeps it on the thread that made it.
 pub fn on_main_queue(
+    _mtm: MainThreadMarker,
     center: &NSNotificationCenter,
     name: &NSNotificationName,
     action: impl Fn() + 'static,
 ) {
     let block = RcBlock::new(move |_: NonNull<NSNotification>| action());
-    // SAFETY: the main queue runs the block on the main thread only, so it
-    // need not be sendable.
+    // SAFETY: the block is made on the main thread, which the marker proves,
+    // and the main queue runs it there only, so it need not be sendable.
     unsafe {
         center.addObserverForName_object_queue_usingBlock(
             Some(name),

@@ -7,11 +7,11 @@ use super::presence::on_main_queue;
 
 /// Calls `on_change` on the main thread when a screen is connected, removed or
 /// rearranged.
-pub fn observe_changes(on_change: impl Fn() + 'static) {
+pub fn observe_changes(mtm: MainThreadMarker, on_change: impl Fn() + 'static) {
     // SAFETY: the name is a constant that AppKit initialises before any code
     // of the process runs.
     let name = unsafe { NSApplicationDidChangeScreenParametersNotification };
-    on_main_queue(&NSNotificationCenter::defaultCenter(), name, on_change);
+    on_main_queue(mtm, &NSNotificationCenter::defaultCenter(), name, on_change);
 }
 
 /// The connected screens. The active one holds the window with the keyboard
