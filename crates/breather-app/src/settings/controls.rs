@@ -83,6 +83,10 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     form.checkbox(label, shown.allow_end_early, move |on, config| {
         edit(config, id, |controls| controls.allow_end_early = on);
     });
+    let label = form.text_of(Key::StayUntilEnded);
+    form.checkbox(label, entry.stay_until_ended, move |on, config| {
+        edit_break(config, id, |entry| entry.stay_until_ended = on);
+    });
 
     number_field(
         form,

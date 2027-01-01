@@ -257,13 +257,15 @@ impl Engine {
     /// How long the caller may sleep before the next `Tick`. `None` when only
     /// an event can change anything.
     pub fn next_wakeup(&self, now: &ZonedDateTime) -> Option<Duration> {
-        // A running break ends on time with nobody there to see it.
-        if self.away_since.is_some() && self.running.is_none() {
+        // A running break ends on time with nobody there to see it, but one
+        // that stays has nothing left to count.
+        let held_up = self.awaits_end(now.timestamp());
+        if self.away_since.is_some() && (self.running.is_none() || held_up) {
             return None;
         }
         let zoned = now;
         let now = now.timestamp();
-        if let Some(running) = self.running {
+        if let Some(running) = self.running.filter(|_| !held_up) {
             return Some(until(now, running.ends).min(COUNTDOWN_STEP));
         }
         if self.waiting.is_some() {
@@ -498,11 +500,18 @@ impl Engine {
         self.run_actions(index, Timing::Start, effects);
     }
 
+    /// Whether the time of the break on screen is up and it stays until the
+    /// user ends it.
+    fn awaits_end(&self, now: Timestamp) -> bool {
+        let over = self.running.is_some_and(|running| now >= running.ends);
+        over && self
+            .running_index()
+            .is_some_and(|index| self.config.breaks[index].stay_until_ended)
+    }
+
     fn finish_if_over(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
-        if self
-            .running
-            .is_some_and(|running| now.timestamp() >= running.ends)
-        {
+        let at = now.timestamp();
+        if self.running.is_some_and(|running| at >= running.ends) && !self.awaits_end(at) {
             self.finish(now, Timing::End, effects);
         }
     }
@@ -636,8 +645,19 @@ impl Engine {
             .started
             .checked_add(Span::from_secs(controls.lock_seconds).duration())
             .unwrap_or(running.started);
-        let lock_remaining = until(now.timestamp(), unlocks);
+        // The screen that stays can be left at once, whatever is still locked.
+        let stays_over = self.awaits_end(now.timestamp());
+        let lock_remaining = if stays_over {
+            Duration::ZERO
+        } else {
+            until(now.timestamp(), unlocks)
+        };
         let locked = !lock_remaining.is_zero();
+        let end_early = if entry.stay_until_ended {
+            button(true, stays_over || (controls.allow_end_early && !locked))
+        } else {
+            button(controls.allow_end_early, !locked)
+        };
         Some(BreakView {
             id: entry.id,
             name: entry.name.clone(),
@@ -645,14 +665,14 @@ impl Engine {
             remaining: until(now.timestamp(), running.ends),
             appearance: entry.appearance,
             postpone: button(
-                controls.show_postpone,
+                controls.show_postpone && !stays_over,
                 !locked && slot.postpones.allows(&controls.postpone_limit, now),
             ),
             skip: button(
-                controls.show_skip,
+                controls.show_skip && !stays_over,
                 !locked && slot.skips.allows(&controls.skip_limit, now),
             ),
-            end_early: button(controls.allow_end_early, !locked),
+            end_early,
             lock_remaining,
         })
     }

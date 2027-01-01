@@ -259,4 +259,5 @@ messages! {
     AskSeconds: "Starts by itself after (s)", "Tự bắt đầu sau (giây)", "自动开始（秒）";
     StartsIn: "Starts in {time}", "Bắt đầu sau {time}", "{time} 后开始";
     AskingToStart: "Waiting for your answer", "Đang chờ bạn trả lời", "正在等待你的回应";
+    StayUntilEnded: "Keep the break screen until End Break is pressed", "Giữ màn nghỉ tới khi bấm Kết thúc", "休息画面保留到点按“结束休息”为止";
 }

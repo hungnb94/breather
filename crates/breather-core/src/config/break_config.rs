@@ -171,6 +171,11 @@ pub struct Controls {
     pub lock_seconds: u32,
 }
 
+// `skip_serializing_if` passes a reference.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 /// How a break that has come due starts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -205,6 +210,10 @@ pub struct BreakConfig {
     pub actions: Vec<Action>,
     #[serde(default, skip_serializing_if = "StartMode::is_now")]
     pub start: StartMode,
+    /// The break screen stays when the time is up, until End Break is
+    /// pressed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stay_until_ended: bool,
 }
 
 impl BreakConfig {
@@ -240,6 +249,7 @@ impl BreakConfig {
             natural_break: NaturalBreak::ResetAfter { minutes: 10 },
             actions: Vec::new(),
             start: StartMode::Now,
+            stay_until_ended: false,
         }
     }
 

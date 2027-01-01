@@ -1615,3 +1615,46 @@ fn a_used_up_skip_is_greyed_and_going_away_closes_the_question() {
     ));
     assert_eq!(harness.send(Event::Away), [Effect::EndPrompt]);
 }
+
+fn staying(allow_end_early: bool) -> Harness {
+    let mut config = config_of(&[(1, 30)]);
+    config.breaks[0].stay_until_ended = true;
+    config.breaks[0].controls.allow_end_early = allow_end_early;
+    config.breaks[0].controls.lock_seconds = 300;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+    harness
+}
+
+#[test]
+fn a_break_that_stays_is_left_only_with_end_break() {
+    let mut harness = staying(false);
+    harness.skip_ahead(1);
+    let running = running_view(&harness.tick());
+    assert_eq!(running.end_early, Button::Disabled);
+    assert!(command(&mut harness, Command::EndEarly).is_empty());
+
+    assert_eq!(harness.run(100), log(&[]));
+    harness.skip_ahead(1);
+    let view = running_view(&harness.tick());
+
+    assert_eq!(view.remaining, Duration::ZERO);
+    assert_eq!(
+        (view.postpone, view.skip, view.end_early),
+        (Button::Hidden, Button::Hidden, Button::Enabled)
+    );
+    assert_eq!(view.lock_remaining, Duration::ZERO);
+    let ended = command(&mut harness, Command::EndEarly);
+    assert!(ended.contains(&Effect::EndBreak(BreakId(1))));
+    assert_eq!(status(&harness), next("a", 60));
+}
+
+#[test]
+fn a_break_that_stays_survives_sleep_without_spinning_the_timer() {
+    let mut harness = staying(true);
+
+    sleep(&mut harness, 3600);
+
+    assert!(matches!(status(&harness), Status::OnBreak { .. }));
+    assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+}
