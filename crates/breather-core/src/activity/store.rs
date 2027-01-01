@@ -82,7 +82,7 @@ impl ActivityStore {
         let boundary = month_of(oldest_kept);
         for (month, path) in self.months()? {
             if month < boundary {
-                fs::remove_file(&path).map_err(failed(&path))?;
+                remove(&path)?;
             } else if month == boundary {
                 let mut records = Vec::new();
                 read_into(&path, &mut records)?;
@@ -95,7 +95,7 @@ impl ActivityStore {
         }
         for (month, path) in self.app_months()? {
             if month < boundary {
-                fs::remove_file(&path).map_err(failed(&path))?;
+                remove(&path)?;
             } else if month == boundary {
                 let mut totals = self.read_apps(&path)?;
                 let before = totals.len();
@@ -229,6 +229,10 @@ fn failed(path: &Path) -> impl FnOnce(io::Error) -> StoreError {
     move |source| StoreError::Io { path, source }
 }
 
+fn remove(path: &Path) -> Result<(), StoreError> {
+    fs::remove_file(path).map_err(failed(path))
+}
+
 /// The first day of the month of `day`.
 fn month_of(day: Date) -> Date {
     day.first_of_month()
@@ -290,7 +294,7 @@ fn read_into(path: &Path, records: &mut Vec<Record>) -> Result<(), StoreError> {
 
 fn rewrite(path: &Path, records: &[Record]) -> Result<(), StoreError> {
     if records.is_empty() {
-        return fs::remove_file(path).map_err(failed(path));
+        return remove(path);
     }
     let mut lines = Vec::new();
     for record in records {
