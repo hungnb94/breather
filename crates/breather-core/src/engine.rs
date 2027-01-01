@@ -810,10 +810,11 @@ impl Engine {
     }
 
     /// Sets the next due time counted from `now`, and switches off a one-time
-    /// break whose moment has passed.
+    /// break whose moment has passed. Its pause ends with it.
     fn schedule(&mut self, index: usize, now: &ZonedDateTime) {
         if self.set_next_due(index, now) {
             self.config.breaks[index].enabled = false;
+            self.slots[index].pause = None;
             self.unsaved = true;
         }
     }

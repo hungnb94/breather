@@ -663,6 +663,20 @@ fn switching_a_break_off_drops_its_pause() {
 }
 
 #[test]
+fn a_one_time_break_that_is_over_leaves_no_pause_behind() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    pause_break(&mut harness, 1, None);
+    harness.skip_ahead(3600);
+    command(&mut harness, Command::Start(BreakId(1)));
+    harness.run(30);
+
+    assert!(!harness.engine.config().breaks[0].enabled);
+    assert_eq!(harness.menu.clone().unwrap().paused, []);
+    set_once(&mut harness, "2027-01-04T11:00:30");
+    assert_eq!(status(&harness), next("a", 3600));
+}
+
+#[test]
 fn a_paused_break_neither_waits_to_start_nor_costs_a_lower_one_its_turn() {
     let mut harness = Harness::new(waiting_config(&[(1, 30)]));
     harness.run(60);
