@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod conditions;
 pub mod config;
 pub mod displays;
