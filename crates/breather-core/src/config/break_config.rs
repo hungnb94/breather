@@ -1,0 +1,252 @@
+use std::ops::RangeInclusive;
+
+use jiff::{SignedDuration, civil};
+use serde::{Deserialize, Serialize};
+
+use super::{ConfigError, Field};
+use crate::schedule::ActiveHours;
+
+const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
+const INTERVAL_SECS: RangeInclusive<u32> = 1..=7 * 24 * 3600;
+// A fully transparent overlay would block every click while showing nothing.
+const OPACITY_PERCENT: RangeInclusive<u8> = 10..=100;
+const MAX_FADE_MS: u32 = 10_000;
+const DELAY_MINUTES: RangeInclusive<u32> = 1..=24 * 60;
+const MAX_LOCK_SECS: u32 = 24 * 3600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BreakId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Span(u32);
+
+impl Span {
+    pub const fn from_secs(secs: u32) -> Self {
+        Self(secs)
+    }
+
+    pub const fn from_minutes(minutes: u32) -> Self {
+        Self(minutes.saturating_mul(60))
+    }
+
+    pub const fn as_secs(self) -> u32 {
+        self.0
+    }
+
+    pub fn duration(self) -> SignedDuration {
+        SignedDuration::from_secs(i64::from(self.0))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct Minute(u8);
+
+impl Minute {
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<u8> for Minute {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if value < 60 {
+            Ok(Self(value))
+        } else {
+            Err(format!("minute {value} is not within 0..=59"))
+        }
+    }
+}
+
+impl From<Minute> for u8 {
+    fn from(minute: Minute) -> Self {
+        minute.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    BreakStart,
+    BreakEnd,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Schedule {
+    Every { interval: Span, from: Anchor },
+    Random { min: Span, max: Span, from: Anchor },
+    Once { at: civil::DateTime },
+    Manual,
+    Hourly { minutes: Vec<Minute> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NaturalBreak {
+    Ignore,
+    Pause,
+    CountBack,
+    ResetAfter { minutes: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenScope {
+    All,
+    Active,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgb {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+/// The background of a new break with a color.
+pub const DEFAULT_COLOR: Rgb = Rgb {
+    red: 30,
+    green: 30,
+    blue: 46,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Background {
+    Color { color: Rgb },
+    Blur,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    pub screens: ScreenScope,
+    pub background: Background,
+    pub opacity: u8,
+    pub fade_in_ms: u32,
+    pub fade_out_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limit {
+    pub per_break: Option<u32>,
+    pub per_hour: Option<u32>,
+    pub per_day: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    pub show_postpone: bool,
+    pub show_skip: bool,
+    pub allow_end_early: bool,
+    pub postpone_minutes: u32,
+    pub postpone_limit: Limit,
+    pub skip_limit: Limit,
+    pub lock_seconds: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakConfig {
+    pub id: BreakId,
+    pub name: String,
+    pub enabled: bool,
+    pub duration: Span,
+    pub schedule: Schedule,
+    pub active_hours: ActiveHours,
+    pub appearance: Appearance,
+    pub controls: Controls,
+    pub natural_break: NaturalBreak,
+}
+
+impl BreakConfig {
+    pub fn normal(id: BreakId) -> Self {
+        Self {
+            id,
+            name: "Normal".to_owned(),
+            enabled: true,
+            duration: Span::from_minutes(10),
+            schedule: Schedule::Every {
+                interval: Span::from_minutes(60),
+                from: Anchor::BreakEnd,
+            },
+            active_hours: ActiveHours::default(),
+            appearance: Appearance {
+                screens: ScreenScope::All,
+                background: Background::Color {
+                    color: DEFAULT_COLOR,
+                },
+                opacity: 92,
+                fade_in_ms: 1000,
+                fade_out_ms: 500,
+            },
+            controls: Controls {
+                show_postpone: true,
+                show_skip: true,
+                allow_end_early: false,
+                postpone_minutes: 5,
+                postpone_limit: Limit::default(),
+                skip_limit: Limit::default(),
+                lock_seconds: 0,
+            },
+            natural_break: NaturalBreak::ResetAfter { minutes: 10 },
+        }
+    }
+
+    pub fn micro(id: BreakId) -> Self {
+        let mut micro = Self::normal(id);
+        micro.name = "Micro".to_owned();
+        micro.duration = Span::from_secs(15);
+        micro.schedule = Schedule::Every {
+            interval: Span::from_minutes(15),
+            from: Anchor::BreakEnd,
+        };
+        micro.appearance.background = Background::Blur;
+        micro.appearance.opacity = 70;
+        micro.appearance.fade_in_ms = 500;
+        micro.controls.postpone_minutes = 1;
+        micro.natural_break = NaturalBreak::ResetAfter { minutes: 1 };
+        micro
+    }
+
+    pub(super) fn validate(&self) -> Result<(), ConfigError> {
+        let interval_ok = |span: &Span| INTERVAL_SECS.contains(&span.0);
+        let schedule_ok = match &self.schedule {
+            Schedule::Every { interval, .. } => interval_ok(interval),
+            Schedule::Random { min, max, .. } => interval_ok(min) && interval_ok(max) && min <= max,
+            Schedule::Hourly { minutes } => !minutes.is_empty(),
+            Schedule::Once { .. } | Schedule::Manual => true,
+        };
+        let natural_break_ok = match self.natural_break {
+            NaturalBreak::ResetAfter { minutes } => DELAY_MINUTES.contains(&minutes),
+            NaturalBreak::Ignore | NaturalBreak::Pause | NaturalBreak::CountBack => true,
+        };
+        let appearance = &self.appearance;
+        let checks = [
+            (Field::Duration, DURATION_SECS.contains(&self.duration.0)),
+            (Field::Schedule, schedule_ok),
+            (
+                Field::Opacity,
+                OPACITY_PERCENT.contains(&appearance.opacity),
+            ),
+            (
+                Field::Fade,
+                appearance.fade_in_ms <= MAX_FADE_MS && appearance.fade_out_ms <= MAX_FADE_MS,
+            ),
+            (
+                Field::PostponeMinutes,
+                DELAY_MINUTES.contains(&self.controls.postpone_minutes),
+            ),
+            (
+                Field::LockSeconds,
+                self.controls.lock_seconds <= MAX_LOCK_SECS,
+            ),
+            (Field::NaturalBreak, natural_break_ok),
+        ];
+        match checks.iter().find(|(_, ok)| !ok) {
+            Some(&(field, _)) => Err(ConfigError::OutOfRange { id: self.id, field }),
+            None => Ok(()),
+        }
+    }
+}

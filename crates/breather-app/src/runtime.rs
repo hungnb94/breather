@@ -1,0 +1,466 @@
+mod queue;
+mod saver;
+
+use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+use block2::RcBlock;
+use breather_core::config::{Config, General};
+use breather_core::engine::{Effect, Engine, Event};
+use breather_core::i18n::{Key, Language};
+use breather_core::store::ConfigStore;
+use jiff::SignedDuration;
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_app_kit::NSApplication;
+use objc2_foundation::{
+    NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string,
+};
+
+use crate::menu_bar::{Action, MenuBar};
+use crate::notice::Notice;
+use crate::overlay::Overlays;
+use crate::settings::Settings;
+use crate::system::clock::{self, Mark};
+use crate::system::presence::{self, Signal, on_main_queue};
+use crate::system::{self, idle, login_item, screens};
+use queue::EventQueue;
+use saver::Saver;
+
+// A smaller step is the wall clock being kept in sync.
+const CLOCK_JUMP: Duration = Duration::from_secs(2);
+const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
+// A floor, so that a due time that cannot be resolved does not spin the CPU.
+const SHORTEST_TIMER: Duration = Duration::from_millis(50);
+
+const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
+
+/// Posts `SAVE_FAILED` on the main thread without waiting for it. Posting from
+/// the writer would wait for the main thread, which waits for the writer when
+/// the app quits.
+fn announce_save_failure() {
+    let post = RcBlock::new(|| {
+        // SAFETY: there is no object and no user info.
+        unsafe {
+            NSNotificationCenter::defaultCenter()
+                .postNotificationName_object(ns_string!(SAVE_FAILED), None);
+        }
+    });
+    // SAFETY: the block captures nothing, so it can run on any thread.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&post) };
+}
+
+/// Feeds the engine with events and carries out the effects it returns.
+pub struct Runtime {
+    engine: RefCell<Engine>,
+    queue: EventQueue<Event>,
+    timer: RefCell<Option<Retained<NSTimer>>>,
+    saver: RefCell<Option<Saver>>,
+    save_failures: Receiver<String>,
+    menu_bar: RefCell<Option<MenuBar>>,
+    language: Cell<Language>,
+    overlays: RefCell<Option<Overlays>>,
+    /// Built when first shown.
+    settings: RefCell<Option<Rc<Settings>>>,
+    /// The clocks at the last change of the wall clock that was handled.
+    clock_mark: Cell<Mark>,
+    away_mark: Cell<Option<Mark>>,
+}
+
+impl Runtime {
+    /// Writes the configuration once, which creates it on a first run and
+    /// replaces a file that was recovered.
+    pub fn new(engine: Engine, store: ConfigStore, language: Language) -> Rc<Self> {
+        let (failed, save_failures) = mpsc::channel();
+        let saver = Saver::start(store, move |error| {
+            if failed.send(error).is_ok() {
+                announce_save_failure();
+            }
+        });
+        saver.save(engine.config().clone());
+        Rc::new(Self {
+            engine: RefCell::new(engine),
+            queue: EventQueue::default(),
+            timer: RefCell::default(),
+            saver: RefCell::new(Some(saver)),
+            save_failures,
+            menu_bar: RefCell::default(),
+            language: Cell::new(language),
+            overlays: RefCell::default(),
+            settings: RefCell::default(),
+            clock_mark: Cell::new(Mark::now()),
+            away_mark: Cell::new(None),
+        })
+    }
+
+    /// Follows sleep, wake, clock and screen changes from now on.
+    pub fn watch_system(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let runtime = Rc::downgrade(self);
+        presence::observe(mtm, move |signal| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.signal(signal);
+            }
+        });
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(SAVE_FAILED),
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.report_save_failures();
+                }
+            },
+        );
+        let runtime = Rc::downgrade(self);
+        screens::observe_changes(mtm, move || {
+            if let Some(runtime) = runtime.upgrade()
+                && let Some(overlays) = runtime.overlays.borrow().as_ref()
+            {
+                overlays.refresh();
+            }
+        });
+    }
+
+    fn signal(self: &Rc<Self>, signal: Signal) {
+        let now = Mark::now();
+        let event = match signal {
+            Signal::Away => {
+                self.away_mark.set(self.away_mark.get().or(Some(now)));
+                Event::Away
+            }
+            Signal::Woke => Event::Woke {
+                slept: self
+                    .away_mark
+                    .take()
+                    .map_or(Duration::ZERO, |since| since.slept(&now)),
+            },
+            Signal::ClockChanged => Event::ClockChanged {
+                shift: self.clock_mark.replace(now).clock_shift(&now),
+            },
+        };
+        self.dispatch(event);
+    }
+
+    /// Shows the menu bar item; it fills on the next dispatch.
+    pub fn show_menu_bar(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let menu_bar = MenuBar::new(Rc::downgrade(self), self.language.get(), mtm);
+        self.menu_bar.replace(Some(menu_bar));
+    }
+
+    pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), mtm);
+        self.overlays.replace(Some(overlays));
+    }
+
+    pub fn run_action(self: &Rc<Self>, action: Action) {
+        match action {
+            Action::Engine(command) => self.dispatch(Event::Command(command)),
+            Action::NewBreak => {
+                let name = self.language.get().text(Key::NewBreakName);
+                self.edit_config(|config| {
+                    config.add_break(name);
+                });
+            }
+            Action::Settings => self.show_settings(),
+            Action::Quit => {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    NSApplication::sharedApplication(mtm).terminate(None);
+                }
+            }
+        }
+    }
+
+    pub fn show_settings(self: &Rc<Self>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let existing = self.settings.borrow().clone();
+        let settings = existing.unwrap_or_else(|| {
+            let language = self.language.get();
+            let settings = Rc::new(Settings::new(Rc::downgrade(self), language, mtm));
+            self.settings.replace(Some(Rc::clone(&settings)));
+            settings
+        });
+        settings.show();
+    }
+
+    /// A copy of the configuration the engine runs on.
+    pub fn config(&self) -> Config {
+        self.engine.borrow().config().clone()
+    }
+
+    pub fn apply_config(self: &Rc<Self>, config: Config) {
+        let before = self.engine.borrow().config().general.clone();
+        self.dispatch(Event::ConfigChanged(config));
+        self.apply_general(&before);
+    }
+
+    /// Carries out the changes of the General page outside the break rules.
+    fn apply_general(self: &Rc<Self>, before: &General) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let now = self.engine.borrow().config().general.clone();
+        let settings = self.settings.borrow().clone();
+        if before.language != now.language {
+            self.relocalize(now.language, mtm);
+        }
+        if before.hide_dock_icon != now.hide_dock_icon {
+            let visible = settings.as_ref().filter(|settings| settings.is_visible());
+            system::show_dock_icon(!now.hide_dock_icon, mtm);
+            // Changing the policy can send the window to the back.
+            if let Some(settings) = visible {
+                settings.show();
+            }
+        }
+        if let Some((previous, error)) = refused_login_item(before, &now, login_item::set_enabled) {
+            let mut config = self.config();
+            config.general.launch_at_login = previous;
+            self.dispatch(Event::ConfigChanged(config));
+            self.show_notice(&Notice::login_item_failed(&error, self.language.get()));
+        }
+    }
+
+    /// Registers the login item again where the stored choice asks for it,
+    /// which a newly installed build can lose. The choice is never changed.
+    pub fn restore_login_item(&self) {
+        if self.engine.borrow().config().general.launch_at_login
+            && let Err(error) = login_item::set_enabled(true)
+        {
+            self.show_notice(&Notice::login_item_failed(&error, self.language.get()));
+        }
+    }
+
+    fn relocalize(&self, choice: Option<Language>, mtm: MainThreadMarker) {
+        let language = Language::resolve(choice, &system::preferred_languages());
+        self.language.set(language);
+        let app = NSApplication::sharedApplication(mtm);
+        crate::install_main_menu(&app, language, mtm);
+        if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+            menu_bar.set_language(language);
+        }
+        if let Some(overlays) = self.overlays.borrow().as_ref() {
+            overlays.set_language(language);
+        }
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.relocalize(language);
+        }
+    }
+
+    /// Applies `change` to a fresh copy of the configuration, because the
+    /// engine itself switches off a one-time break that has run.
+    pub fn edit_config(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
+        let mut config = self.config();
+        change(&mut config);
+        self.apply_config(config);
+    }
+
+    /// An event raised while effects run waits in the queue, so the engine is
+    /// never entered twice.
+    pub fn dispatch(self: &Rc<Self>, event: Event) {
+        let ran = self.queue.run(event, |event| {
+            // A timer can fire before macOS reports that the clock was set.
+            if let Some(shift) = self.clock_jump() {
+                self.handle(Event::ClockChanged { shift });
+            }
+            self.handle(event);
+        });
+        if ran {
+            self.arm_timer();
+        }
+    }
+
+    fn handle(&self, event: Event) {
+        let effects = self.engine.borrow_mut().handle(&clock::now(), event);
+        for effect in effects {
+            self.perform(effect);
+        }
+    }
+
+    fn clock_jump(&self) -> Option<SignedDuration> {
+        let now = Mark::now();
+        let shift = jump(self.clock_mark.get().clock_shift(&now))?;
+        self.clock_mark.set(now);
+        Some(shift)
+    }
+
+    /// Lets the engine catch up with the clock.
+    pub fn tick(self: &Rc<Self>) {
+        self.dispatch(Event::Tick {
+            idle: idle::since_last_input(),
+        });
+    }
+
+    /// Writes any pending change. Call before the process exits.
+    pub fn shut_down(&self) {
+        drop(self.saver.take());
+        self.report_save_failures();
+    }
+
+    pub fn show_notice(&self, notice: &Notice) {
+        if let Some(mtm) = MainThreadMarker::new() {
+            notice.tell(self.language.get(), mtm);
+        }
+    }
+
+    fn report_save_failures(&self) {
+        while let Ok(error) = self.save_failures.try_recv() {
+            eprintln!("the configuration was not saved: {error}");
+            self.show_notice(&Notice::not_saved(&error, self.language.get()));
+        }
+    }
+
+    fn perform(&self, effect: Effect) {
+        match effect {
+            Effect::Save(config) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.save(config);
+                }
+                let settings = self.settings.borrow().clone();
+                if let Some(settings) = settings {
+                    settings.config_saved();
+                }
+            }
+            Effect::MenuChanged(view) => {
+                if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+                    menu_bar.show(view);
+                }
+            }
+            Effect::ShowBreak(view) | Effect::UpdateBreak(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.show(view);
+                }
+            }
+            Effect::EndBreak(_) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.end();
+                }
+            }
+        }
+    }
+
+    /// One timer, set for the moment the engine asks for, in the common modes so
+    /// that an open menu does not hold it back.
+    fn arm_timer(self: &Rc<Self>) {
+        if let Some(previous) = self.timer.take() {
+            previous.invalidate();
+        }
+        let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
+            return;
+        };
+        let runtime = Rc::downgrade(self);
+        let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.tick();
+            }
+        });
+        let interval = wakeup.max(SHORTEST_TIMER).as_secs_f64();
+        // SAFETY: the timer is only added to the main run loop, so the block,
+        // which is not thread safe, runs on this thread.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(interval, false, &fire) };
+        timer.setTolerance(tolerance(wakeup).as_secs_f64());
+        // SAFETY: `NSRunLoopCommonModes` is a constant that Foundation
+        // initialises before any code of the process runs.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        self.timer.replace(Some(timer));
+    }
+}
+
+/// `shift` when it is large enough to be the clock set by hand.
+fn jump(shift: SignedDuration) -> Option<SignedDuration> {
+    (shift.unsigned_abs() >= CLOCK_JUMP).then_some(shift)
+}
+
+/// Asks `set` for a changed open-at-login choice. When that is refused, returns
+/// the choice to go back to and why.
+fn refused_login_item(
+    before: &General,
+    now: &General,
+    set: impl FnOnce(bool) -> Result<(), String>,
+) -> Option<(bool, String)> {
+    if before.launch_at_login == now.launch_at_login {
+        return None;
+    }
+    set(now.launch_at_login)
+        .err()
+        .map(|error| (before.launch_at_login, error))
+}
+
+/// None for countdown steps, which have to be on time; a tenth of a longer nap.
+fn tolerance(wakeup: Duration) -> Duration {
+    if wakeup <= Duration::from_secs(1) {
+        Duration::ZERO
+    } else {
+        (wakeup / 10).min(LONGEST_TOLERANCE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_foundation::NSNotification;
+
+    #[test]
+    fn reporting_a_failed_save_does_not_wait_for_the_main_thread() {
+        // As in the running app, an observer on the main queue. No test thread
+        // serves that queue.
+        let observer = RcBlock::new(|_: NonNull<NSNotification>| {});
+        // SAFETY: the block captures nothing, so it can run on any thread.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(ns_string!(SAVE_FAILED)),
+                None,
+                Some(&NSOperationQueue::mainQueue()),
+                &observer,
+            );
+        }
+        let (done, finished) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            announce_save_failure();
+            done.send(()).unwrap();
+        });
+
+        assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn only_a_shift_of_two_seconds_or_more_is_a_clock_jump() {
+        for (millis, jumped) in [(1999, false), (-1999, false), (2000, true), (-3000, true)] {
+            let shift = SignedDuration::from_millis(millis);
+            assert_eq!(jump(shift), jumped.then_some(shift), "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_refused_login_item_goes_back_to_the_old_choice() {
+        let before = General::default();
+        let now = General {
+            launch_at_login: true,
+            ..before.clone()
+        };
+        let refuse = |_| Err("refused".to_owned());
+
+        assert_eq!(
+            refused_login_item(&before, &now, refuse),
+            Some((false, "refused".to_owned()))
+        );
+        assert_eq!(refused_login_item(&before, &now, |_| Ok(())), None);
+        assert_eq!(
+            refused_login_item(&before, &before, |_| unreachable!("nothing changed")),
+            None
+        );
+    }
+
+    #[test]
+    fn only_countdown_steps_are_exact() {
+        assert_eq!(tolerance(Duration::from_secs(1)), Duration::ZERO);
+        assert_eq!(tolerance(Duration::from_secs(10)), Duration::from_secs(1));
+        assert_eq!(tolerance(Duration::from_secs(15)), LONGEST_TOLERANCE);
+    }
+}

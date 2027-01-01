@@ -1,0 +1,195 @@
+mod backdrop;
+mod panel;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Weak;
+
+use breather_core::displays::{Overlay, OverlayChange, reconcile};
+use breather_core::engine::{BreakView, Command, Event};
+use breather_core::i18n::{Key, Language, clock};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+
+use crate::runtime::Runtime;
+use crate::system::screens;
+use panel::Panel;
+
+/// The texts of a break screen that change while it is shown.
+struct PanelText {
+    countdown: String,
+    lock: Option<String>,
+}
+
+impl PanelText {
+    fn new(view: &BreakView, language: Language) -> Self {
+        let lock = (!view.lock_remaining.is_zero()).then(|| {
+            language.format(
+                Key::ButtonsUnlockIn,
+                &[("time", &clock(view.lock_remaining))],
+            )
+        });
+        Self {
+            countdown: clock(view.remaining),
+            lock,
+        }
+    }
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `OverlayTarget`
+    // does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Weak<Runtime>]
+    struct OverlayTarget;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for OverlayTarget {}
+
+    impl OverlayTarget {
+        #[unsafe(method(postpone:))]
+        fn postpone(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::Postpone);
+        }
+
+        #[unsafe(method(skip:))]
+        fn skip(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::Skip);
+        }
+
+        #[unsafe(method(endEarly:))]
+        fn end_early(&self, _sender: Option<&AnyObject>) {
+            self.send(Command::EndEarly);
+        }
+    }
+);
+
+impl OverlayTarget {
+    fn send(&self, command: Command) {
+        if let Some(runtime) = self.ivars().upgrade() {
+            runtime.dispatch(Event::Command(command));
+        }
+    }
+}
+
+pub struct Overlays {
+    mtm: MainThreadMarker,
+    target: Retained<OverlayTarget>,
+    language: Cell<Language>,
+    view: RefCell<Option<BreakView>>,
+    panels: RefCell<Vec<Panel>>,
+}
+
+impl Overlays {
+    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+        let this = OverlayTarget::alloc(mtm).set_ivars(runtime);
+        // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
+        let target = unsafe { msg_send![super(this), init] };
+        Self {
+            mtm,
+            target,
+            language: Cell::new(language),
+            view: RefCell::default(),
+            panels: RefCell::default(),
+        }
+    }
+
+    /// Opens the break's screens, or brings the open ones up to date.
+    pub fn show(&self, view: BreakView) {
+        self.view.replace(Some(view));
+        self.refresh();
+    }
+
+    pub fn set_language(&self, language: Language) {
+        self.language.set(language);
+        self.refresh();
+    }
+
+    pub fn end(&self) {
+        self.view.take();
+        for panel in self.panels.take() {
+            panel.close();
+        }
+    }
+
+    /// Matches the screens that are connected now to the running break.
+    pub fn refresh(&self) {
+        let view = self.view.borrow();
+        let Some(view) = view.as_ref() else {
+            return;
+        };
+        let mut panels = self.panels.borrow_mut();
+        let open: Vec<Overlay> = panels.iter().map(Panel::overlay).collect();
+        let displays = screens::displays(self.mtm);
+        let changes = reconcile(&open, &displays, view.appearance.screens);
+        let active = displays.iter().find(|display| display.active);
+        for change in changes {
+            match change {
+                OverlayChange::Open(overlay) => {
+                    let panel = Panel::open(overlay, view.appearance, &self.target, self.mtm);
+                    panel.update(view, self.language.get());
+                    let alone = panels.is_empty();
+                    panel.show(alone || active.is_some_and(|d| d.id == overlay.display));
+                    panels.push(panel);
+                }
+                OverlayChange::Move(overlay) => {
+                    if let Some(panel) = panels
+                        .iter_mut()
+                        .find(|panel| panel.overlay().display == overlay.display)
+                    {
+                        panel.move_to(overlay);
+                    }
+                }
+                OverlayChange::Close { display } => panels.retain(|panel| {
+                    let keep = panel.overlay().display != display;
+                    if !keep {
+                        panel.close();
+                    }
+                    keep
+                }),
+            }
+        }
+        for panel in panels.iter_mut() {
+            if panel.appearance() != view.appearance {
+                panel.paint(view.appearance, self.mtm);
+            }
+            panel.update(view, self.language.get());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    use breather_core::config::{BreakConfig, BreakId};
+    use breather_core::engine::Button;
+
+    fn view(remaining: u64, lock: u64) -> BreakView {
+        let entry = BreakConfig::micro(BreakId(1));
+        BreakView {
+            id: entry.id,
+            name: entry.name,
+            duration: entry.duration,
+            remaining: Duration::from_secs(remaining),
+            appearance: entry.appearance,
+            postpone: Button::Disabled,
+            skip: Button::Disabled,
+            end_early: Button::Hidden,
+            lock_remaining: Duration::from_secs(lock),
+        }
+    }
+
+    #[test]
+    fn the_break_screen_counts_down_and_says_when_the_buttons_unlock() {
+        let locked = PanelText::new(&view(75, 5), Language::English);
+        let open = PanelText::new(&view(9, 0), Language::English);
+
+        assert_eq!(locked.countdown, "1:15");
+        assert_eq!(locked.lock.as_deref(), Some("Buttons unlock in 0:05"));
+        assert_eq!(open.countdown, "0:09");
+        assert_eq!(open.lock, None);
+    }
+}

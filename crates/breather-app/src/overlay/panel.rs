@@ -1,0 +1,280 @@
+use std::ptr::NonNull;
+use std::time::Duration;
+
+use block2::RcBlock;
+use breather_core::config::Appearance;
+use breather_core::displays::{Frame, Overlay};
+use breather_core::engine::{BreakView, Button};
+use breather_core::i18n::{Key, Language};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearanceCustomization, NSApplication,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSEvent,
+    NSEventModifierFlags, NSFont, NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView,
+    NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+
+use super::backdrop::{backdrop, text_appearance};
+use super::{OverlayTarget, PanelText};
+
+define_class!(
+    // SAFETY: `NSPanel` may be subclassed and `BreakPanel` does not implement
+    // `Drop`.
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    struct BreakPanel;
+
+    impl BreakPanel {
+        // A borderless panel refuses the keyboard unless it says otherwise.
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self) -> bool {
+            true
+        }
+
+        // The app is not active under a nonactivating panel, so its menu may
+        // not get Cmd+Q. The user must always be able to quit.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let quit = event.modifierFlags().contains(NSEventModifierFlags::Command)
+                && event
+                    .charactersIgnoringModifiers()
+                    .is_some_and(|keys| keys.to_string() == "q");
+            if quit {
+                NSApplication::sharedApplication(self.mtm()).terminate(None);
+            }
+            // SAFETY: the signature is that of `NSPanel`'s method.
+            quit || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+    }
+);
+
+fn animate_alpha(
+    window: &Retained<BreakPanel>,
+    alpha: f64,
+    length: Duration,
+    then: impl Fn() + 'static,
+) {
+    let window = window.clone();
+    let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
+        // SAFETY: AppKit passes the current context, which lives during the
+        // call.
+        unsafe { context.as_ref() }.setDuration(length.as_secs_f64());
+        window.animator().setAlphaValue(alpha);
+    });
+    let done = RcBlock::new(then);
+    NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&done));
+}
+
+fn rect(frame: Frame) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, frame.y),
+        NSSize::new(frame.width, frame.height),
+    )
+}
+
+fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&NSString::new(), mtm);
+    // SAFETY: the weight is a constant that AppKit initialises before any code
+    // of the process runs.
+    let weight = unsafe { NSFontWeightRegular };
+    label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+        size, weight,
+    )));
+    label
+}
+
+/// An empty borderless panel above everything, on every space.
+fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
+    let this = BreakPanel::alloc(mtm).set_ivars(());
+    let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+    // SAFETY: the signature is that of `NSPanel`'s initialiser.
+    let window: Retained<BreakPanel> = unsafe {
+        msg_send![
+            super(this),
+            initWithContentRect: frame,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false,
+        ]
+    };
+    // SAFETY: `Panel` owns the window, so closing must not release it.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setLevel(NSStatusWindowLevel);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    window.setHidesOnDeactivate(false);
+    // An alert can be up when a break is due. The buttons and Cmd+Q must
+    // still reach the break screen.
+    window.setWorksWhenModal(true);
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
+    window
+}
+
+pub struct Panel {
+    overlay: Overlay,
+    appearance: Appearance,
+    window: Retained<BreakPanel>,
+    backdrop: Option<Retained<NSView>>,
+    name: Retained<NSTextField>,
+    countdown: Retained<NSTextField>,
+    lock: Retained<NSTextField>,
+    postpone: Retained<NSButton>,
+    skip: Retained<NSButton>,
+    end_early: Retained<NSButton>,
+}
+
+impl Panel {
+    pub fn open(
+        overlay: Overlay,
+        appearance: Appearance,
+        target: &OverlayTarget,
+        mtm: MainThreadMarker,
+    ) -> Self {
+        let window = break_window(rect(overlay.frame), mtm);
+
+        let button = |action: Sel| {
+            let target: &AnyObject = target;
+            // SAFETY: the actions of `OverlayTarget` take the sender, and the
+            // target outlives every panel.
+            unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::new(),
+                    Some(target),
+                    Some(action),
+                    mtm,
+                )
+            }
+        };
+        let mut panel = Self {
+            overlay,
+            appearance,
+            backdrop: None,
+            name: label(34.0, mtm),
+            countdown: label(96.0, mtm),
+            lock: label(15.0, mtm),
+            postpone: button(sel!(postpone:)),
+            skip: button(sel!(skip:)),
+            end_early: button(sel!(endEarly:)),
+            window,
+        };
+        panel.lay_out(mtm);
+        panel.paint(appearance, mtm);
+        panel
+    }
+
+    fn lay_out(&self, mtm: MainThreadMarker) {
+        let buttons = NSStackView::new(mtm);
+        buttons.setSpacing(16.0);
+        for button in [&self.postpone, &self.skip, &self.end_early] {
+            buttons.addArrangedSubview(button);
+        }
+        let column = NSStackView::new(mtm);
+        column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        column.setAlignment(NSLayoutAttribute::CenterX);
+        column.setSpacing(24.0);
+        let rows: [&NSView; 4] = [&self.name, &self.countdown, &buttons, &self.lock];
+        for row in rows {
+            column.addArrangedSubview(row);
+        }
+        let Some(content) = self.window.contentView() else {
+            return;
+        };
+        column.setTranslatesAutoresizingMaskIntoConstraints(false);
+        content.addSubview(&column);
+        column
+            .centerXAnchor()
+            .constraintEqualToAnchor(&content.centerXAnchor())
+            .setActive(true);
+        column
+            .centerYAnchor()
+            .constraintEqualToAnchor(&content.centerYAnchor())
+            .setActive(true);
+    }
+
+    pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
+        self.appearance = appearance;
+        self.window
+            .setAppearance(text_appearance(appearance.background).as_deref());
+        if let Some(previous) = self.backdrop.take() {
+            previous.removeFromSuperview();
+        }
+        let Some(content) = self.window.contentView() else {
+            return;
+        };
+        let view = backdrop(&appearance, content.bounds(), mtm);
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
+        self.backdrop = Some(view);
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
+    pub fn overlay(&self) -> Overlay {
+        self.overlay
+    }
+
+    /// Fades the overlay in without activating the app.
+    pub fn show(&self, take_keyboard: bool) {
+        let fade = Duration::from_millis(u64::from(self.appearance.fade_in_ms));
+        self.window
+            .setAlphaValue(if fade.is_zero() { 1.0 } else { 0.0 });
+        self.window.orderFrontRegardless();
+        if take_keyboard {
+            self.window.makeKeyWindow();
+        }
+        if !fade.is_zero() {
+            animate_alpha(&self.window, 1.0, fade, || {});
+        }
+    }
+
+    pub fn move_to(&mut self, overlay: Overlay) {
+        self.overlay = overlay;
+        self.window.setFrame_display(rect(overlay.frame), true);
+    }
+
+    pub fn update(&self, view: &BreakView, language: Language) {
+        let text = PanelText::new(view, language);
+        let set = |field: &NSTextField, value: &str| {
+            field.setStringValue(&NSString::from_str(value));
+        };
+        set(&self.name, &view.name);
+        set(&self.countdown, &text.countdown);
+        set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        for (button, key, state) in [
+            (&self.postpone, Key::Postpone, view.postpone),
+            (&self.skip, Key::Skip, view.skip),
+            (&self.end_early, Key::EndBreak, view.end_early),
+        ] {
+            button.setTitle(&NSString::from_str(language.text(key)));
+            button.setHidden(state == Button::Hidden);
+            button.setEnabled(state == Button::Enabled);
+        }
+    }
+
+    /// Fades the overlay out. Clicks and keys reach the other apps at once.
+    pub fn close(&self) {
+        let fade = Duration::from_millis(u64::from(self.appearance.fade_out_ms));
+        self.window.setIgnoresMouseEvents(true);
+        self.window.orderOut(None);
+        if fade.is_zero() {
+            return;
+        }
+        self.window.orderFrontRegardless();
+        let window = self.window.clone();
+        animate_alpha(&self.window, 0.0, fade, move || window.orderOut(None));
+    }
+}

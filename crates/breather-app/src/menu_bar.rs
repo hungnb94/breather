@@ -1,0 +1,479 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Weak;
+use std::time::Duration;
+
+use breather_core::config::BreakId;
+use breather_core::engine::{Command, MenuView, Status};
+use breather_core::i18n::{Key, Language, clock};
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSCellImagePosition, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
+};
+use objc2_foundation::NSString;
+
+use crate::runtime::Runtime;
+
+const PAUSE_MINUTES: [u64; 4] = [15, 30, 60, 120];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Engine(Command),
+    NewBreak,
+    Settings,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Info(String),
+    Item {
+        title: String,
+        action: Action,
+        enabled: bool,
+    },
+    Submenu {
+        title: String,
+        entries: Vec<Entry>,
+    },
+    Separator,
+}
+
+/// What the menu bar shows, independent of AppKit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    /// Next to the icon.
+    pub title: String,
+    pub paused: bool,
+    pub entries: Vec<Entry>,
+}
+
+fn item(title: impl Into<String>, action: Action, enabled: bool) -> Entry {
+    Entry::Item {
+        title: title.into(),
+        action,
+        enabled,
+    }
+}
+
+pub fn model(view: &MenuView, language: Language) -> Model {
+    let text = |key| language.text(key);
+    let idle = !matches!(view.status, Status::OnBreak { .. });
+    let mut entries = vec![
+        Entry::Info(status_line(&view.status, language)),
+        Entry::Separator,
+    ];
+    if view.status == Status::NoBreaks {
+        entries.push(item(text(Key::NewBreak), Action::NewBreak, true));
+    } else {
+        entries.push(item(
+            text(Key::StartNextBreak),
+            Action::Engine(Command::StartNext),
+            !view.startable.is_empty(),
+        ));
+        entries.push(Entry::Submenu {
+            title: text(Key::StartBreak).to_owned(),
+            entries: view
+                .startable
+                .iter()
+                .map(|(id, name)| start_item(*id, name))
+                .collect(),
+        });
+        entries.push(item(
+            text(Key::PostponeNextBreak),
+            Action::Engine(Command::PostponeNext),
+            view.can_postpone_next,
+        ));
+        entries.push(item(
+            text(Key::SkipNextBreak),
+            Action::Engine(Command::SkipNext),
+            view.can_skip_next,
+        ));
+    }
+    if matches!(view.status, Status::Paused { .. }) {
+        entries.push(item(
+            text(Key::Resume),
+            Action::Engine(Command::Resume),
+            true,
+        ));
+    } else {
+        entries.push(Entry::Submenu {
+            title: text(Key::Pause).to_owned(),
+            entries: pause_entries(language, idle),
+        });
+    }
+    entries.extend([
+        item(text(Key::Reset), Action::Engine(Command::Reset), idle),
+        Entry::Separator,
+        item(text(Key::Settings), Action::Settings, true),
+        item(text(Key::QuitApp), Action::Quit, true),
+    ]);
+    Model {
+        title: short_title(&view.status, language),
+        paused: matches!(view.status, Status::Paused { .. }),
+        entries,
+    }
+}
+
+fn start_item(id: BreakId, name: &str) -> Entry {
+    item(name, Action::Engine(Command::Start(id)), true)
+}
+
+fn pause_entries(language: Language, enabled: bool) -> Vec<Entry> {
+    let pause = |length| Action::Engine(Command::Pause(length));
+    let mut entries: Vec<Entry> = PAUSE_MINUTES
+        .iter()
+        .map(|&minutes| {
+            let title = match minutes {
+                60 => language.text(Key::PauseOneHour).to_owned(),
+                m if m > 60 => {
+                    language.format(Key::PauseHours, &[("hours", &(m / 60).to_string())])
+                }
+                m => language.format(Key::PauseMinutes, &[("minutes", &m.to_string())]),
+            };
+            let length = Duration::from_secs(minutes * 60);
+            item(title, pause(Some(length)), enabled)
+        })
+        .collect();
+    entries.push(item(
+        language.text(Key::PauseUntilResumed),
+        pause(None),
+        enabled,
+    ));
+    entries
+}
+
+fn status_line(status: &Status, language: Language) -> String {
+    match status {
+        Status::NoBreaks => language.text(Key::NoBreaks).to_owned(),
+        Status::Paused { remaining: None } => language.text(Key::Paused).to_owned(),
+        Status::Paused {
+            remaining: Some(left),
+        } => language.format(Key::PausedLeft, &[("time", &clock(*left))]),
+        Status::OnBreak { name, remaining } => language.format(
+            Key::OnBreakLeft,
+            &[("time", &clock(*remaining)), ("name", name)],
+        ),
+        Status::Next { name, remaining } => language.format(
+            Key::NextBreakIn,
+            &[("time", &clock(*remaining)), ("name", name)],
+        ),
+        Status::NothingScheduled => language.text(Key::NothingScheduled).to_owned(),
+    }
+}
+
+/// Whole minutes while the engine naps for several seconds, seconds once it
+/// steps every second.
+fn short_title(status: &Status, language: Language) -> String {
+    let remaining = match status {
+        Status::Next { remaining, .. } | Status::OnBreak { remaining, .. } => *remaining,
+        Status::NoBreaks | Status::Paused { .. } | Status::NothingScheduled => {
+            return String::new();
+        }
+    };
+    if remaining > Duration::from_secs(60) {
+        let minutes = remaining.as_secs().div_ceil(60).to_string();
+        language.format(Key::MinutesShort, &[("minutes", &minutes)])
+    } else {
+        clock(remaining)
+    }
+}
+
+/// Whether `new` differs from `old` in nothing but texts and enabled states, so
+/// that an open menu can be updated in place.
+fn same_shape(old: &[Entry], new: &[Entry]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|pair| match pair {
+            (Entry::Info(_), Entry::Info(_)) | (Entry::Separator, Entry::Separator) => true,
+            (Entry::Item { action: a, .. }, Entry::Item { action: b, .. }) => a == b,
+            (Entry::Submenu { entries: a, .. }, Entry::Submenu { entries: b, .. }) => {
+                same_shape(a, b)
+            }
+            _ => false,
+        })
+}
+
+struct TargetIvars {
+    runtime: Weak<Runtime>,
+    /// Indexed by the tag of a menu item.
+    actions: RefCell<Vec<Action>>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `MenuTarget` does
+    // not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TargetIvars]
+    struct MenuTarget;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for MenuTarget {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSMenuDelegate for MenuTarget {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            if let Some(runtime) = self.ivars().runtime.upgrade() {
+                runtime.tick();
+            }
+        }
+    }
+
+    impl MenuTarget {
+        #[unsafe(method(chosen:))]
+        fn chosen(&self, sender: &NSMenuItem) {
+            let action = usize::try_from(sender.tag())
+                .ok()
+                .and_then(|tag| self.ivars().actions.borrow().get(tag).copied());
+            if let (Some(action), Some(runtime)) = (action, self.ivars().runtime.upgrade()) {
+                runtime.run_action(action);
+            }
+        }
+    }
+);
+
+pub struct MenuBar {
+    mtm: MainThreadMarker,
+    status_item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
+    target: Retained<MenuTarget>,
+    language: Cell<Language>,
+    view: RefCell<Option<MenuView>>,
+    shown: RefCell<Option<Model>>,
+}
+
+impl MenuBar {
+    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+        let this = MenuTarget::alloc(mtm).set_ivars(TargetIvars {
+            runtime,
+            actions: RefCell::default(),
+        });
+        // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
+        let target: Retained<MenuTarget> = unsafe { msg_send![super(this), init] };
+        let status_item =
+            NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+        status_item.setMenu(Some(&menu));
+        Self {
+            mtm,
+            status_item,
+            menu,
+            target,
+            language: Cell::new(language),
+            view: RefCell::default(),
+            shown: RefCell::default(),
+        }
+    }
+
+    pub fn set_language(&self, language: Language) {
+        self.language.set(language);
+        let view = self.view.borrow().clone();
+        if let Some(view) = view {
+            self.show(view);
+        }
+    }
+
+    pub fn show(&self, view: MenuView) {
+        let model = model(&view, self.language.get());
+        self.view.replace(Some(view));
+        self.render(model);
+    }
+
+    fn render(&self, model: Model) {
+        let previous = self.shown.replace(Some(model.clone()));
+        if previous.as_ref() == Some(&model) {
+            return;
+        }
+        if let Some(button) = self.status_item.button(self.mtm) {
+            let icon_changed = previous
+                .as_ref()
+                .is_none_or(|previous| previous.paused != model.paused);
+            if icon_changed {
+                let symbol = if model.paused {
+                    "pause.circle"
+                } else {
+                    "cup.and.saucer"
+                };
+                let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &NSString::from_str(symbol),
+                    Some(&NSString::from_str("Breather")),
+                );
+                button.setImage(image.as_deref());
+                button.setImagePosition(NSCellImagePosition::ImageLeading);
+            }
+            button.setTitle(&NSString::from_str(&model.title));
+        }
+        match previous {
+            Some(previous) if same_shape(&previous.entries, &model.entries) => {
+                update(&self.menu, &model.entries);
+            }
+            _ => {
+                let mut actions = Vec::new();
+                self.menu.removeAllItems();
+                self.fill(&self.menu, &model.entries, &mut actions);
+                self.target.ivars().actions.replace(actions);
+            }
+        }
+    }
+
+    fn fill(&self, menu: &NSMenu, entries: &[Entry], actions: &mut Vec<Action>) {
+        for entry in entries {
+            let added = match entry {
+                Entry::Separator => NSMenuItem::separatorItem(self.mtm),
+                Entry::Info(title) => {
+                    let added = self.titled(title);
+                    added.setEnabled(false);
+                    added
+                }
+                Entry::Item {
+                    title,
+                    action,
+                    enabled,
+                } => {
+                    let added = self.titled(title);
+                    added.setTag(actions.len().cast_signed());
+                    actions.push(*action);
+                    // SAFETY: `chosen:` takes the sending item, and the target
+                    // lives as long as the menu.
+                    unsafe {
+                        added.setTarget(Some(&self.target));
+                        added.setAction(Some(sel!(chosen:)));
+                    }
+                    added.setEnabled(*enabled);
+                    added
+                }
+                Entry::Submenu { title, entries } => {
+                    let added = self.titled(title);
+                    let submenu = NSMenu::new(self.mtm);
+                    submenu.setAutoenablesItems(false);
+                    self.fill(&submenu, entries, actions);
+                    added.setSubmenu(Some(&submenu));
+                    added.setEnabled(!entries.is_empty());
+                    added
+                }
+            };
+            menu.addItem(&added);
+        }
+    }
+
+    fn titled(&self, title: &str) -> Retained<NSMenuItem> {
+        let added = NSMenuItem::new(self.mtm);
+        added.setTitle(&NSString::from_str(title));
+        added
+    }
+}
+
+/// `entries` has the shape of what `menu` already shows.
+fn update(menu: &NSMenu, entries: &[Entry]) {
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(shown) = menu.itemAtIndex(index.cast_signed()) else {
+            return;
+        };
+        match entry {
+            Entry::Separator => {}
+            Entry::Info(title) => shown.setTitle(&NSString::from_str(title)),
+            Entry::Item { title, enabled, .. } => {
+                shown.setTitle(&NSString::from_str(title));
+                shown.setEnabled(*enabled);
+            }
+            Entry::Submenu { title, entries } => {
+                shown.setTitle(&NSString::from_str(title));
+                if let Some(submenu) = shown.submenu() {
+                    update(&submenu, entries);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(status: Status) -> MenuView {
+        MenuView {
+            status,
+            startable: vec![(BreakId(1), "Normal".to_owned())],
+            can_postpone_next: true,
+            can_skip_next: false,
+        }
+    }
+
+    fn actions(entries: &[Entry]) -> Vec<(Action, bool)> {
+        entries
+            .iter()
+            .flat_map(|entry| match entry {
+                Entry::Item {
+                    action, enabled, ..
+                } => vec![(*action, *enabled)],
+                Entry::Submenu { entries, .. } => actions(entries),
+                Entry::Info(_) | Entry::Separator => vec![],
+            })
+            .collect()
+    }
+
+    fn next(seconds: u64) -> Status {
+        Status::Next {
+            name: "Micro".to_owned(),
+            remaining: Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn the_menu_shows_the_next_break_and_every_command() {
+        let shown = model(&view(next(754)), Language::English);
+
+        assert_eq!(shown.title, "13 min");
+        assert_eq!(shown.entries[0], Entry::Info("Next: Micro in 12:34".into()));
+        let found = actions(&shown.entries);
+        for (command, enabled) in [
+            (Command::StartNext, true),
+            (Command::Start(BreakId(1)), true),
+            (Command::PostponeNext, true),
+            (Command::SkipNext, false),
+            (Command::Pause(Some(Duration::from_secs(900))), true),
+            (Command::Pause(None), true),
+            (Command::Reset, true),
+        ] {
+            assert!(
+                found.contains(&(Action::Engine(command), enabled)),
+                "{command:?}"
+            );
+        }
+        assert!(found.contains(&(Action::Settings, true)));
+        assert!(found.contains(&(Action::Quit, true)));
+    }
+
+    #[test]
+    fn a_pause_offers_resume_and_an_empty_list_offers_a_new_break() {
+        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
+        assert!(actions(&paused.entries).contains(&(Action::Engine(Command::Resume), true)));
+
+        let mut empty = view(Status::NoBreaks);
+        empty.startable.clear();
+        let shown = model(&empty, Language::English);
+        assert_eq!(shown.entries[0], Entry::Info("No breaks".into()));
+        assert!(actions(&shown.entries).contains(&(Action::NewBreak, true)));
+        assert!(
+            !actions(&shown.entries)
+                .iter()
+                .any(|(action, _)| *action == Action::Engine(Command::StartNext))
+        );
+    }
+
+    #[test]
+    fn a_countdown_step_keeps_the_shape_of_the_menu() {
+        let before = model(&view(next(30)), Language::English);
+        let after = model(&view(next(29)), Language::English);
+        let paused = model(&view(Status::Paused { remaining: None }), Language::English);
+
+        assert_eq!(after.title, "0:29");
+        assert!(same_shape(&before.entries, &after.entries));
+        assert!(!same_shape(&before.entries, &paused.entries));
+    }
+}

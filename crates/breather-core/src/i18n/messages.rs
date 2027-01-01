@@ -1,0 +1,157 @@
+use super::Language;
+
+/// One row per message, so a key cannot exist without all three texts.
+macro_rules! messages {
+    ($($key:ident: $english:literal, $vietnamese:literal, $chinese:literal;)+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Key {
+            $($key,)+
+        }
+
+        impl Key {
+            pub const ALL: &[Self] = &[$(Self::$key),+];
+
+            pub(super) fn text(self, language: Language) -> &'static str {
+                match (self, language) {
+                    $(
+                        (Self::$key, Language::English) => $english,
+                        (Self::$key, Language::Vietnamese) => $vietnamese,
+                        (Self::$key, Language::SimplifiedChinese) => $chinese,
+                    )+
+                }
+            }
+        }
+    };
+}
+
+messages! {
+    QuitApp: "Quit Breather", "Thoát Breather", "退出 Breather";
+    Settings: "Settings…", "Cài đặt…", "设置…";
+    NoBreaks: "No breaks", "Không có giờ nghỉ", "没有休息";
+    NewBreak: "New Break", "Thêm giờ nghỉ", "新建休息";
+    NewBreakName: "Break", "Giờ nghỉ", "休息";
+    BreakCopyName: "{name} copy", "Bản sao của {name}", "{name} 副本";
+    NextBreakIn: "Next: {name} in {time}", "Tiếp theo: {name} sau {time}", "下一个：{name}，{time} 后";
+    OnBreakLeft: "{name}: {time} left", "{name}: còn {time}", "{name}：还剩 {time}";
+    Paused: "Paused", "Đang tạm dừng", "已暂停";
+    PausedLeft: "Paused for {time}", "Tạm dừng thêm {time}", "暂停中，还剩 {time}";
+    NothingScheduled: "No break scheduled", "Chưa hẹn giờ nghỉ nào", "没有已安排的休息";
+    StartNextBreak: "Start Next Break", "Nghỉ lượt tiếp theo ngay", "开始下一个休息";
+    StartBreak: "Start Break", "Bắt đầu nghỉ", "开始休息";
+    PostponeNextBreak: "Postpone Next Break", "Hoãn lượt nghỉ tiếp theo", "推迟下一个休息";
+    SkipNextBreak: "Skip Next Break", "Bỏ qua lượt nghỉ tiếp theo", "跳过下一个休息";
+    Pause: "Pause", "Tạm dừng", "暂停";
+    PauseMinutes: "For {minutes} Minutes", "Trong {minutes} phút", "{minutes} 分钟";
+    PauseOneHour: "For 1 Hour", "Trong 1 giờ", "1 小时";
+    PauseHours: "For {hours} Hours", "Trong {hours} giờ", "{hours} 小时";
+    PauseUntilResumed: "Until I Resume", "Đến khi tôi tiếp tục", "直到手动继续";
+    Resume: "Resume", "Tiếp tục", "继续";
+    Reset: "Reset Breaks", "Đặt lại giờ nghỉ", "重置休息";
+    MinutesShort: "{minutes} min", "{minutes} phút", "{minutes} 分钟";
+    Postpone: "Postpone", "Hoãn", "推迟";
+    Skip: "Skip", "Bỏ qua", "跳过";
+    EndBreak: "End Break", "Kết thúc", "结束休息";
+    ButtonsUnlockIn: "Buttons unlock in {time}", "Nút mở khóa sau {time}", "{time} 后可使用按钮";
+    Ok: "OK", "OK", "好";
+    Retry: "Try Again", "Thử lại", "重试";
+    SettingsRestoredTitle: "Your settings were restored from the backup", "Đã khôi phục cài đặt từ bản sao lưu", "已从备份恢复设置";
+    SettingsRestored: "The configuration file was missing or damaged.", "Tệp cấu hình bị thiếu hoặc hỏng.", "配置文件缺失或已损坏。";
+    SettingsResetTitle: "Your settings could not be recovered", "Không khôi phục được cài đặt", "无法恢复设置";
+    SettingsReset: "Neither the configuration file nor its backup could be used, so Breather starts with the default breaks.", "Không dùng được cả tệp cấu hình lẫn bản sao lưu, nên Breather khởi động với các giờ nghỉ mặc định.", "配置文件及其备份均无法使用，Breather 将使用默认休息启动。";
+    DamagedFilesKept: "The damaged files were kept:\n{files}", "Các tệp hỏng được giữ lại:\n{files}", "损坏的文件已保留：\n{files}";
+    SettingsUnreadableTitle: "Your settings cannot be read", "Không đọc được cài đặt", "无法读取设置";
+    SettingsUnreadable: "Nothing was changed on disk.\n\n{error}", "Không có gì trên đĩa bị thay đổi.\n\n{error}", "磁盘上的内容未作任何更改。\n\n{error}";
+    SettingsNotSavedTitle: "Your settings were not saved", "Cài đặt chưa được lưu", "设置未保存";
+    SettingsNotSaved: "Recent changes may be lost when Breather quits.\n\n{error}", "Các thay đổi gần đây có thể mất khi thoát Breather.\n\n{error}", "退出 Breather 后，最近的更改可能会丢失。\n\n{error}";
+    SettingsTitle: "Breather Settings", "Cài đặt Breather", "Breather 设置";
+    General: "General", "Chung", "通用";
+    BreakList: "Breaks", "Giờ nghỉ", "休息";
+    AddBreak: "Add", "Thêm", "添加";
+    Duplicate: "Duplicate", "Nhân bản", "复制";
+    Delete: "Delete", "Xóa", "删除";
+    Cancel: "Cancel", "Hủy", "取消";
+    DeleteBreakTitle: "Delete “{name}”?", "Xóa “{name}”?", "删除“{name}”？";
+    DeleteBreakDetail: "This cannot be undone.", "Không thể hoàn tác.", "此操作无法撤销。";
+    Name: "Name", "Tên", "名称";
+    Enabled: "Enabled", "Bật", "启用";
+    BreakOff: "{name} (off)", "{name} (tắt)", "{name}（已停用）";
+    Edit: "Edit", "Sửa", "编辑";
+    Undo: "Undo", "Hoàn tác", "撤销";
+    Redo: "Redo", "Làm lại", "重做";
+    Cut: "Cut", "Cắt", "剪切";
+    Copy: "Copy", "Sao chép", "拷贝";
+    Paste: "Paste", "Dán", "粘贴";
+    SelectAll: "Select All", "Chọn tất cả", "全选";
+    CloseWindow: "Close Window", "Đóng cửa sổ", "关闭窗口";
+    MoveUp: "Move Up", "Lên", "上移";
+    MoveDown: "Move Down", "Xuống", "下移";
+    Schedule: "Schedule", "Lịch", "日程";
+    Duration: "Break length", "Thời lượng nghỉ", "休息时长";
+    MinutesUnit: "min", "phút", "分";
+    SecondsUnit: "s", "giây", "秒";
+    Repeats: "Repeats", "Kiểu lịch", "重复方式";
+    ScheduleEvery: "At a fixed interval", "Lặp đều", "固定间隔";
+    ScheduleRandom: "At a random interval", "Ngẫu nhiên trong khoảng", "随机间隔";
+    ScheduleOnce: "Once", "Một lần", "仅一次";
+    ScheduleManual: "Only manually", "Thủ công", "仅手动";
+    ScheduleHourly: "At set minutes of each hour", "Theo mốc phút trong giờ", "每小时的固定时刻";
+    Interval: "Every", "Mỗi", "每隔";
+    AtLeast: "At least", "Ít nhất", "最短";
+    AtMost: "At most", "Nhiều nhất", "最长";
+    CountFrom: "Count from", "Tính từ", "计时起点";
+    FromBreakStart: "When the break starts", "Lúc bắt đầu nghỉ", "休息开始时";
+    FromBreakEnd: "When the break ends", "Lúc kết thúc nghỉ", "休息结束时";
+    DateAndTime: "Date and time", "Ngày giờ", "日期和时间";
+    MinutesPastHour: "Minutes past the hour", "Các phút trong giờ", "每小时的第几分钟";
+    ManualHint: "This break starts only from the menu.", "Giờ nghỉ này chỉ bắt đầu từ menu.", "此休息只能从菜单启动。";
+    ActiveHoursHeading: "When it may start", "Khi nào được tự bắt đầu", "允许自动开始的时间";
+    Days: "Days", "Các ngày", "星期";
+    Monday: "Mon", "T2", "周一";
+    Tuesday: "Tue", "T3", "周二";
+    Wednesday: "Wed", "T4", "周三";
+    Thursday: "Thu", "T5", "周四";
+    Friday: "Fri", "T6", "周五";
+    Saturday: "Sat", "T7", "周六";
+    Sunday: "Sun", "CN", "周日";
+    LimitHours: "Only between two times", "Chỉ trong một khung giờ", "仅限指定时段";
+    From: "From", "Từ", "从";
+    To: "To", "Đến", "到";
+    AppearanceHeading: "Break screen", "Màn hình nghỉ", "休息画面";
+    Cover: "Cover", "Phủ", "覆盖";
+    AllScreens: "All screens", "Mọi màn hình", "所有屏幕";
+    ActiveScreen: "Only the screen in use", "Chỉ màn hình đang dùng", "仅当前屏幕";
+    BackgroundKind: "Background", "Nền", "背景";
+    BackgroundColor: "Solid color", "Màu đơn sắc", "纯色";
+    BackgroundBlur: "Blur", "Làm mờ", "模糊";
+    Color: "Color", "Màu", "颜色";
+    Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
+    FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";
+    FadeOut: "Fade out (seconds)", "Mờ dần (giây)", "淡出（秒）";
+    ControlsHeading: "Buttons and limits", "Nút và giới hạn", "按钮与限制";
+    ShowPostpone: "Show Postpone", "Hiện nút Hoãn", "显示“推迟”按钮";
+    ShowSkip: "Show Skip", "Hiện nút Bỏ qua", "显示“跳过”按钮";
+    AllowEndEarly: "Allow ending the break early", "Cho phép kết thúc sớm", "允许提前结束休息";
+    PostponeFor: "Postpone by (min)", "Hoãn thêm (phút)", "推迟时长（分钟）";
+    LockFor: "Lock buttons for (s)", "Khóa nút đầu giờ (giây)", "按钮锁定（秒）";
+    PostponeLimit: "Postpones allowed", "Số lần được hoãn", "可推迟次数";
+    SkipLimit: "Skips allowed", "Số lần được bỏ qua", "可跳过次数";
+    PerBreak: "per break", "mỗi lượt", "每次休息";
+    PerHour: "per hour", "mỗi giờ", "每小时";
+    PerDay: "per day", "mỗi ngày", "每天";
+    LimitHint: "Leave a field empty for no limit.", "Để trống nếu không giới hạn.", "留空表示不限制。";
+    NaturalHeading: "Natural breaks", "Nghỉ tự nhiên", "自然休息";
+    WhenIdle: "While you are away", "Khi bạn không thao tác", "离开电脑时";
+    NaturalIgnore: "Keep counting down", "Bỏ qua, vẫn đếm", "忽略，继续计时";
+    NaturalPause: "Stop the countdown", "Dừng đếm", "暂停计时";
+    NaturalCountBack: "Count back up", "Đếm lùi lại", "倒回计时";
+    NaturalReset: "Start over after a while", "Đếm lại từ đầu sau một lúc", "一段时间后重新计时";
+    ResetAfterMinutes: "Start over after (min)", "Đếm lại sau (phút)", "重新计时前（分钟）";
+    NaturalOnTime: "Always show on time", "Luôn hiện đúng giờ", "始终准时显示";
+    NaturalSkipNext: "Skip the next one after a rest", "Bỏ lần kế tiếp nếu vừa nghỉ đủ lâu", "刚休息过则跳过下一次";
+    RestedMinutes: "Long enough is (min)", "Nghỉ đủ (phút)", "休息满（分钟）";
+    LaunchAtLogin: "Open at login", "Mở khi đăng nhập", "登录时打开";
+    HideDockIcon: "Hide the Dock icon", "Ẩn biểu tượng trên Dock", "隐藏程序坞图标";
+    LanguageChoice: "Language", "Ngôn ngữ", "语言";
+    SystemLanguage: "System language", "Theo hệ thống", "跟随系统";
+    LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";
+}
