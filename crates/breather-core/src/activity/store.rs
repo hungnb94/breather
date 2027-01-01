@@ -3,7 +3,7 @@
 //! `activity/apps-<year-month>.json`.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -295,16 +295,21 @@ fn append_lines(path: &Path, lines: &[u8]) -> io::Result<()> {
         .append(true)
         .create(true)
         .open(path)?;
-    if file.metadata()?.len() > 0 {
-        let mut last = [0];
-        file.seek(SeekFrom::End(-1))?;
-        file.read_exact(&mut last)?;
-        if last != *b"\n" {
-            file.write_all(b"\n")?;
-        }
+    if ends_mid_line(&mut file)? {
+        file.write_all(b"\n")?;
     }
     file.write_all(lines)?;
     file.sync_data()
+}
+
+fn ends_mid_line(file: &mut File) -> io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    let mut last = [0];
+    file.seek(SeekFrom::End(-1))?;
+    file.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 fn read_into(path: &Path, records: &mut Vec<Record>) -> Result<(), StoreError> {
