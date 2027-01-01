@@ -3,24 +3,26 @@
 use std::rc::Weak;
 
 use breather_core::config::{
-    AppRef, AppliesTo, BreakId, Condition, Config, Rule, RuleId, RuleOutcome,
+    AppRef, AppliesTo, BreakId, CalendarFilter, Condition, Config, Rule, RuleId, RuleOutcome,
 };
 use breather_core::i18n::Key;
 use objc2_app_kit::{NSAccessibility, NSView};
 use objc2_foundation::NSString;
 
+use super::calendar_filter::{self, Owner};
 use super::file_picker::{pick_app, pick_file};
-use super::form::Form;
+use super::form::{FailureSource, Form};
 use crate::rule_text;
 use crate::runtime::Runtime;
 use crate::system::apps;
 
 /// The kinds of condition that can be added, in the order of the pop-up.
-const KINDS: [Key; 5] = [
+const KINDS: [Key; 6] = [
     Key::AnAppIsInFront,
     Key::AnAppIsRunning,
     Key::AnAppIsFullScreen,
     Key::ScreenSaverIsOn,
+    Key::DuringCalendarEvent,
     Key::AScriptSucceeds,
 ];
 const OUTCOMES: [Key; 3] = [Key::OutcomeSkip, Key::OutcomePostpone, Key::OutcomeRest];
@@ -37,7 +39,10 @@ fn new_condition(position: usize) -> Option<Condition> {
         },
         2 => Condition::FullScreen,
         3 => Condition::ScreenSaver,
-        4 => Condition::Script {
+        4 => Condition::CalendarEvent {
+            filter: CalendarFilter::default(),
+        },
+        5 => Condition::Script {
             path: String::new(),
         },
         _ => return None,
@@ -136,7 +141,10 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
             app_rows(form, id, app, &name, runtime);
         }
         Condition::Script { .. } => script_rows(form, config, id, &name, runtime),
-        Condition::FullScreen | Condition::ScreenSaver | Condition::CalendarEvent { .. } => {}
+        Condition::CalendarEvent { .. } => {
+            calendar_filter::rows(form, config, Owner::Rule(id), &name, runtime);
+        }
+        Condition::FullScreen | Condition::ScreenSaver => {}
     }
     outcome_rows(form, config, rule, &name);
     break_rows(form, config, rule, &name);
@@ -248,6 +256,10 @@ fn script_rows(
     );
     form.row(label, &[&field]);
 
+    let failure = runtime
+        .upgrade()
+        .and_then(|runtime| runtime.rule_failure(id));
+    let message = failure.map(|failure| failure.message(form.language));
     let (mtm, runtime) = (form.mtm, runtime.clone());
     let title = form.text_of(Key::ChooseFile);
     let choose = form.button(title, &format!("{name}: {title}"), true, move |_| {
@@ -260,6 +272,7 @@ fn script_rows(
         }
     });
     form.row("", &[&choose]);
+    form.failure(FailureSource::Rule(id), message);
     form.wrapping_note(Key::ScriptRuleNote);
 }
 

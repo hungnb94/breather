@@ -51,6 +51,8 @@ pub struct Actions {
     answers: Answers,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
+    /// The scripts of rules that could not be run, with their paths.
+    rule_failures: RefCell<HashMap<RuleId, (String, Failure)>>,
 }
 
 impl Actions {
@@ -97,16 +99,34 @@ impl Actions {
     /// Runs the script of a rule; its answer comes out of `script_answers`.
     pub fn check_script(&self, rule: RuleId, check: u64, path: &str) {
         let answer = self.answers.answer_to(rule, check);
-        match script::script(path) {
+        let started = match script::script(path) {
             Ok(command) => self.processes.check(command, SCRIPT_LIMIT, answer),
+            Err(failure) => {
+                answer(false);
+                Err(failure)
+            }
+        };
+        let mut failures = self.rule_failures.borrow_mut();
+        match started {
+            Ok(()) => {
+                failures.remove(&rule);
+            }
             Err(failure) => {
                 eprintln!(
                     "a rule script cannot run: {}",
                     failure.message(Language::English)
                 );
-                answer(false);
+                failures.insert(rule, (path.to_owned(), failure));
             }
         }
+    }
+
+    /// Why the script at `path` of the rule could not be run, if it is still
+    /// the one that was tried.
+    pub fn rule_failure(&self, rule: RuleId, path: &str) -> Option<Failure> {
+        let failures = self.rule_failures.borrow();
+        let (tried, failure) = failures.get(&rule)?;
+        (tried == path).then(|| failure.clone())
     }
 
     pub fn script_answers(&self) -> impl Iterator<Item = ScriptAnswer> + '_ {
@@ -166,5 +186,25 @@ impl Actions {
 
     pub fn stop_sounds(&self, mtm: MainThreadMarker) {
         self.sounds.stop_all(Duration::ZERO, mtm);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_script_that_cannot_run_is_remembered_for_its_path() {
+        let actions = Actions::default();
+        let rule = RuleId(1);
+        let missing = "/nowhere/on-call.sh";
+
+        actions.check_script(rule, 1, missing);
+
+        assert_eq!(
+            actions.rule_failure(rule, missing),
+            Some(Failure::FileMissing(missing.to_owned()))
+        );
+        assert_eq!(actions.rule_failure(rule, "/other.sh"), None);
     }
 }

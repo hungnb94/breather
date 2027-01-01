@@ -38,6 +38,7 @@ objc2-event-kit = { version = "0.3", default-features = false, features = [
     "EKEventStore",
     "EKObject",
     "EKParticipant",
+    "EKSource",
     "EKTypes",
 ] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = [

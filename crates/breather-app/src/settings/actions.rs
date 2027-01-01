@@ -11,7 +11,7 @@ use objc2_foundation::NSString;
 
 use super::appearance::{format_seconds, parse_seconds};
 use super::file_picker::pick_file;
-use super::form::{Form, edit_break};
+use super::form::{FailureSource, Form, edit_break};
 use crate::runtime::Runtime;
 
 const KINDS: [Key; 9] = [
@@ -215,7 +215,10 @@ fn one(
     let failure = runtime
         .upgrade()
         .and_then(|runtime| runtime.action_failure((id, action_id)));
-    form.failure((id, action_id), failure.map(|f| f.message(form.language)));
+    form.failure(
+        FailureSource::Action((id, action_id)),
+        failure.map(|f| f.message(form.language)),
+    );
 }
 
 fn timing_row(form: &mut Form<'_>, config: &Config, id: BreakId, action: &Action, name: &str) {

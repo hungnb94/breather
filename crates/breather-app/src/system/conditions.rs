@@ -11,7 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSNotificationName;
 
-use super::calendar::Calendar;
+use super::calendar::{Calendar, CalendarInfo};
 use super::presence::Observer;
 use super::screen_saver::ScreenSaver;
 use super::{apps, full_screen};
@@ -82,11 +82,17 @@ impl Conditions {
         }
     }
 
-    /// Lets macOS ask the user for the calendars, if a source is open for them.
-    pub fn ask_for_calendar(&self) {
-        if let Some(calendar) = &self.calendar {
-            calendar.ask();
-        }
+    /// Lets macOS ask the user for the calendars. Opens the source if no rule
+    /// that is on needs it.
+    pub fn ask_for_calendar(&mut self) {
+        let mtm = self.mtm;
+        self.calendar
+            .get_or_insert_with(|| Calendar::watch(mtm))
+            .ask();
+    }
+
+    pub fn calendars(&self) -> &[CalendarInfo] {
+        self.calendar.as_ref().map_or(&[], Calendar::calendars)
     }
 
     /// The facts as they are now, if they differ from those returned before.

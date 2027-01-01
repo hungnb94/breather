@@ -153,25 +153,30 @@ impl Processes {
 
     /// Runs the script of a rule and hands `answer` whether it exited with 0
     /// within `limit`. One script answers for every break, so it gets no name.
+    /// An error says why it could not be started; `answer` then gets `false`.
     pub fn check(
         &self,
         mut command: Command,
         limit: Duration,
         answer: impl FnOnce(bool) + Send + 'static,
-    ) {
+    ) -> Result<(), Failure> {
         command
             .env("BREATHER_EVENT", "rule")
             .env_remove("BREATHER_BREAK")
             .stderr(Stdio::null());
-        let Ok(mut child) = self.spawn(&mut command) else {
-            answer(false);
-            return;
+        let mut child = match self.spawn(&mut command) {
+            Ok(child) => child,
+            Err(error) => {
+                answer(false);
+                return Err(Failure::NotStarted(error.to_string()));
+            }
         };
         let processes = self.clone();
         thread::spawn(move || {
             let status = finished(&mut child, limit, &processes);
             answer(status.is_ok_and(|status| status.success()));
         });
+        Ok(())
     }
 
     /// Starts `command` in a group of its own, so that what it starts can be
@@ -394,9 +399,10 @@ mod tests {
             let (answer, answered) = mpsc::channel();
             let processes = Processes::default();
 
-            processes.check(command, limit, move |matched| {
+            let started = processes.check(command, limit, move |matched| {
                 answer.send(matched).unwrap();
             });
+            assert_eq!(started, Ok(()));
 
             let answered = answered.recv_timeout(Duration::from_secs(10));
             assert_eq!(answered, Ok(matched), "{body}");

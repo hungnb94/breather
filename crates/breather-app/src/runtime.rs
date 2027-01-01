@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use breather_core::config::{
-    Action as BreakAction, ActionKind, BreakConfig, Config, General, Hotkey, HotkeyAction,
+    Action as BreakAction, ActionKind, BreakConfig, Condition, Config, General, Hotkey,
+    HotkeyAction, RuleId,
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
@@ -24,7 +25,7 @@ use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
-use crate::system::calendar::CALENDAR_READ;
+use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
 use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
@@ -130,6 +131,10 @@ impl Runtime {
         });
         self.when_posted(mtm, ns_string!(CALENDAR_READ), |runtime| {
             runtime.tick();
+            let settings = runtime.settings.borrow().clone();
+            if let Some(settings) = settings {
+                settings.calendar_changed();
+            }
         });
         let runtime = Rc::downgrade(self);
         screens::observe_changes(mtm, move || {
@@ -326,11 +331,34 @@ impl Runtime {
         // The rules may ask about something new.
         self.tick();
         // Only a choice made just now asks, never the start of the app.
-        if !needed
-            && self.engine.borrow().config().needs().calendar
-            && let Some(conditions) = self.conditions.borrow().as_ref()
-        {
+        if !needed && self.engine.borrow().config().needs().calendar {
+            self.ask_for_calendar();
+        }
+    }
+
+    pub fn ask_for_calendar(&self) {
+        if let Some(conditions) = self.conditions.borrow_mut().as_mut() {
             conditions.ask_for_calendar();
+        }
+    }
+
+    pub fn calendar_status(&self) -> calendar::Status {
+        let conditions = self.conditions.borrow();
+        calendar::Status {
+            access: calendar::access(),
+            calendars: conditions
+                .as_ref()
+                .map_or_else(Vec::new, |conditions| conditions.calendars().to_vec()),
+        }
+    }
+
+    /// Why the script of a rule could not be run the last time.
+    pub fn rule_failure(&self, id: RuleId) -> Option<Failure> {
+        let engine = self.engine.borrow();
+        let rule = engine.config().rules.iter().find(|rule| rule.id == id)?;
+        match &rule.condition {
+            Condition::Script { path } => self.actions.rule_failure(id, path),
+            _ => None,
         }
     }
 
@@ -512,6 +540,7 @@ impl Runtime {
             Effect::SilenceLoops(id) => self.actions.silence_loops(id),
             Effect::CheckScript { rule, check, path } => {
                 self.actions.check_script(rule, check, &path);
+                self.show_failures();
             }
         }
     }

@@ -236,4 +236,14 @@ messages! {
     ChosenBreaks: "Chosen breaks", "Giờ nghỉ được chọn", "所选休息";
     RestRuleNote: "A break that ignores natural rests is not affected.", "Giờ nghỉ bỏ qua nghỉ tự nhiên không bị ảnh hưởng.", "忽略自然休息的休息不受影响。";
     ScriptRuleNote: "The script runs only when a break is due and has 5 seconds. With “Count as a rest” it is asked again every minute.", "Script chỉ chạy khi đến giờ nghỉ và có 5 giây. Với “Coi như đang nghỉ”, script được hỏi lại mỗi phút.", "脚本仅在休息时间到时运行，限时 5 秒。选择“视为正在休息”时，每分钟再次运行。";
+    Calendars: "Calendars", "Lịch", "日历";
+    CalendarsNote: "With none checked, every calendar counts.", "Không đánh dấu lịch nào thì tính mọi lịch.", "未勾选任何日历时，所有日历都计入。";
+    UnknownCalendar: "A calendar that is not there now", "Lịch hiện không còn", "当前不存在的日历";
+    Keywords: "Keywords", "Từ khóa", "关键词";
+    KeywordsNote: "Comma separated, looked for in the title, location, notes and URL. Empty matches every event. All-day, canceled and declined events are left out.", "Cách nhau bằng dấu phẩy, tìm trong tiêu đề, địa điểm, ghi chú và URL. Để trống thì khớp mọi sự kiện. Bỏ qua sự kiện cả ngày, đã hủy hoặc đã từ chối.", "用逗号分隔，在标题、地点、备注和网址中查找。留空则匹配所有事件。全天、已取消和已拒绝的事件不计入。";
+    CalendarNotAsked: "Breather has not been allowed to read your calendars yet.", "Breather chưa được phép đọc lịch của bạn.", "Breather 尚未获准读取你的日历。";
+    CalendarRefused: "Breather may not read your calendars. Allow full access in System Settings, under Privacy & Security, Calendars.", "Breather không được đọc lịch của bạn. Hãy cho phép truy cập đầy đủ trong Cài đặt hệ thống, mục Quyền riêng tư & Bảo mật, Lịch.", "Breather 无法读取你的日历。请在系统设置的“隐私与安全性”的“日历”中允许完全访问。";
+    CalendarNotInBundle: "Calendars can be read only when Breather runs from its app bundle.", "Chỉ đọc được lịch khi Breather chạy từ gói ứng dụng.", "仅当 Breather 从应用包运行时才能读取日历。";
+    AllowCalendarAccess: "Allow Access…", "Cho phép truy cập…", "允许访问…";
+    OpenSystemSettings: "Open System Settings", "Mở Cài đặt hệ thống", "打开系统设置";
 }

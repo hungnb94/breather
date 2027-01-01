@@ -58,6 +58,28 @@ fn access_of(status: EKAuthorizationStatus) -> Access {
     }
 }
 
+/// A calendar as the user picks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarInfo {
+    pub id: String,
+    /// Its name and that of its account.
+    pub title: String,
+}
+
+/// What Settings shows about the calendars.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub access: Access,
+    /// Empty until they were read.
+    pub calendars: Vec<CalendarInfo>,
+}
+
+#[derive(Default)]
+struct Reading {
+    events: Vec<CalendarEvent>,
+    calendars: Vec<CalendarInfo>,
+}
+
 enum Job {
     Read,
     /// Let macOS ask the user, which it does only once. The sender brings the
@@ -68,7 +90,8 @@ enum Job {
 /// The calendar thread, which ends when this is dropped.
 pub struct Calendar {
     jobs: Sender<Job>,
-    read: Receiver<Vec<CalendarEvent>>,
+    read: Receiver<Reading>,
+    calendars: Vec<CalendarInfo>,
     read_at: SystemTime,
     /// Reads again when the calendars change.
     _changed: Observer,
@@ -78,8 +101,8 @@ impl Calendar {
     /// Starts the thread and the first read. Never asks for permission.
     pub fn watch(mtm: MainThreadMarker) -> Self {
         let (jobs, taken) = mpsc::channel();
-        let (events, read) = mpsc::channel();
-        thread::spawn(move || serve(taken, &events));
+        let (results, read) = mpsc::channel();
+        thread::spawn(move || serve(taken, &results));
         let again = jobs.clone();
         let changed = Observer::on_main_queue(
             mtm,
@@ -92,6 +115,7 @@ impl Calendar {
         let mut calendar = Self {
             jobs,
             read,
+            calendars: Vec::new(),
             read_at: SystemTime::UNIX_EPOCH,
             _changed: changed,
         };
@@ -109,12 +133,19 @@ impl Calendar {
         let _ = self.jobs.send(Job::Ask(self.jobs.clone()));
     }
 
+    /// The calendars of the latest read taken.
+    pub fn calendars(&self) -> &[CalendarInfo] {
+        &self.calendars
+    }
+
     /// The events of the latest read since the last call.
     pub fn take(&mut self) -> Option<Vec<CalendarEvent>> {
         if is_stale(self.read_at, SystemTime::now()) {
             self.refresh();
         }
-        self.read.try_iter().last()
+        let latest = self.read.try_iter().last()?;
+        self.calendars = latest.calendars;
+        Some(latest.events)
     }
 }
 
@@ -124,14 +155,14 @@ fn is_stale(read_at: SystemTime, now: SystemTime) -> bool {
         .map_or(true, |age| age >= READ_AGAIN)
 }
 
-fn serve(jobs: Receiver<Job>, events: &Sender<Vec<CalendarEvent>>) {
+fn serve(jobs: Receiver<Job>, results: &Sender<Reading>) {
     let mut store: Option<Retained<EKEventStore>> = None;
     let mut granted = false;
     for job in jobs {
         let open = autoreleasepool(|_| {
             let access = access();
             if access == Access::NotInBundle {
-                return events.send(Vec::new()).is_ok();
+                return results.send(Reading::default()).is_ok();
             }
             // SAFETY: `init` takes no arguments; the store stays on this thread.
             let store = store.get_or_insert_with(|| unsafe { EKEventStore::new() });
@@ -148,8 +179,15 @@ fn serve(jobs: Receiver<Job>, events: &Sender<Vec<CalendarEvent>>) {
                         unsafe { store.reset() };
                     }
                     granted = now_granted;
-                    let read = if granted { read(store) } else { Vec::new() };
-                    events.send(read).is_ok()
+                    let reading = if granted {
+                        Reading {
+                            events: read(store),
+                            calendars: calendars(store),
+                        }
+                    } else {
+                        Reading::default()
+                    };
+                    results.send(reading).is_ok()
                 }
             }
         });
@@ -182,6 +220,30 @@ fn read(store: &EKEventStore) -> Vec<CalendarEvent> {
         .iter()
         .filter_map(|event| taken_part_in(&event))
         .collect()
+}
+
+/// Every calendar that holds events, by title.
+fn calendars(store: &EKEventStore) -> Vec<CalendarInfo> {
+    // SAFETY: plain getters of calendars their store still holds.
+    let mut found: Vec<CalendarInfo> = unsafe {
+        let calendars = store.calendarsForEntityType(EKEntityType::Event);
+        calendars
+            .iter()
+            .map(|calendar| {
+                let name = calendar.title().to_string();
+                let title = match calendar.source() {
+                    Some(source) => format!("{name} ({})", source.title()),
+                    None => name,
+                };
+                CalendarInfo {
+                    id: calendar.calendarIdentifier().to_string(),
+                    title,
+                }
+            })
+            .collect()
+    };
+    found.sort_by_cached_key(|calendar| calendar.title.to_lowercase());
+    found
 }
 
 /// An event that stands for time the user is busy with it.
@@ -219,7 +281,7 @@ fn taken_part_in(event: &EKEvent) -> Option<CalendarEvent> {
 
 /// The form keywords are compared in, so that an accented letter matches
 /// however it was typed.
-fn composed(text: &NSString) -> String {
+pub fn composed(text: &NSString) -> String {
     text.precomposedStringWithCanonicalMapping().to_string()
 }
 
