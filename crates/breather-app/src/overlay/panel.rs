@@ -14,12 +14,14 @@ use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSEvent,
     NSEventModifierFlags, NSFont, NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView,
     NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
 use super::{OverlayTarget, PanelText};
+use crate::system::timer::{self, Repeat};
 
 define_class!(
     // SAFETY: `NSPanel` may be subclassed and `BreakPanel` does not implement
@@ -52,12 +54,7 @@ define_class!(
     }
 );
 
-fn animate_alpha(
-    window: &Retained<BreakPanel>,
-    alpha: f64,
-    length: Duration,
-    then: impl Fn() + 'static,
-) {
+fn animate_alpha(window: &Retained<BreakPanel>, alpha: f64, length: Duration) {
     let window = window.clone();
     let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
         // SAFETY: AppKit passes the current context, which lives during the
@@ -65,8 +62,13 @@ fn animate_alpha(
         unsafe { context.as_ref() }.setDuration(length.as_secs_f64());
         window.animator().setAlphaValue(alpha);
     });
-    let done = RcBlock::new(then);
-    NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&done));
+    NSAnimationContext::runAnimationGroup(&changes);
+}
+
+/// How long a closing overlay stays up to fade. Nothing fades out of sight,
+/// where an animation does not progress.
+fn fade_on_close(fade_out_ms: u32, on_screen: bool) -> Option<Duration> {
+    (on_screen && fade_out_ms > 0).then(|| Duration::from_millis(u64::from(fade_out_ms)))
 }
 
 fn rect(frame: Frame) -> NSRect {
@@ -103,6 +105,7 @@ fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
     };
     // SAFETY: `Panel` owns the window, so closing must not release it.
     unsafe { window.setReleasedWhenClosed(false) };
+    window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     window.setLevel(NSStatusWindowLevel);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -237,7 +240,7 @@ impl Panel {
             self.window.makeKeyWindow();
         }
         if !fade.is_zero() {
-            animate_alpha(&self.window, 1.0, fade, || {});
+            animate_alpha(&self.window, 1.0, fade);
         }
     }
 
@@ -266,15 +269,34 @@ impl Panel {
     }
 
     /// Fades the overlay out. Clicks and keys reach the other apps at once.
+    /// The window goes away on a timer, whether or not the fade ran.
     pub fn close(&self) {
-        let fade = Duration::from_millis(u64::from(self.appearance.fade_out_ms));
+        let on_screen = self
+            .window
+            .occlusionState()
+            .contains(NSWindowOcclusionState::Visible);
         self.window.setIgnoresMouseEvents(true);
         self.window.orderOut(None);
-        if fade.is_zero() {
+        let Some(fade) = fade_on_close(self.appearance.fade_out_ms, on_screen) else {
             return;
-        }
+        };
         self.window.orderFrontRegardless();
+        animate_alpha(&self.window, 0.0, fade);
         let window = self.window.clone();
-        animate_alpha(&self.window, 0.0, fade, move || window.orderOut(None));
+        timer::schedule(self.window.mtm(), fade, Repeat::Once, move |_| {
+            window.orderOut(None);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closing_overlay_fades_only_where_it_can_be_seen() {
+        assert_eq!(fade_on_close(500, true), Some(Duration::from_millis(500)));
+        assert_eq!(fade_on_close(500, false), None);
+        assert_eq!(fade_on_close(0, true), None);
     }
 }
