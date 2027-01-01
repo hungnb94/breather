@@ -288,7 +288,7 @@ fn pick_file(mtm: MainThreadMarker) -> Option<String> {
 #[derive(Debug, Clone, Copy)]
 enum Text {
     SoundPath,
-    SpokenText,
+    Spoken,
     Title,
     Body,
     ScriptPath,
@@ -306,7 +306,7 @@ impl Text {
                 },
             )
             | (Self::ScriptPath, ActionKind::Script { path }) => Some(path),
-            (Self::SpokenText, ActionKind::Speak { text }) => Some(text),
+            (Self::Spoken, ActionKind::Speak { text }) => Some(text),
             (Self::Title, ActionKind::Notify { title, .. }) => Some(title),
             (Self::Body, ActionKind::Notify { body, .. }) => Some(body),
             (Self::ShortcutName, ActionKind::Shortcut { name }) => Some(name),
@@ -324,7 +324,7 @@ impl Text {
                 },
             )
             | (Self::ScriptPath, ActionKind::Script { path }) => path,
-            (Self::SpokenText, ActionKind::Speak { text }) => text,
+            (Self::Spoken, ActionKind::Speak { text }) => text,
             (Self::Title, ActionKind::Notify { title, .. }) => title,
             (Self::Body, ActionKind::Notify { body, .. }) => body,
             (Self::ShortcutName, ActionKind::Shortcut { name }) => name,
@@ -400,7 +400,7 @@ impl Fields<'_> {
                 self.number(form, Key::VolumePercent, Number::Percent);
             }
             ActionKind::Speak { .. } => {
-                self.text(form, Key::SpokenText, Text::SpokenText);
+                self.text(form, Key::SpokenText, Text::Spoken);
                 form.note(Key::BreakPlaceholder);
             }
             ActionKind::Notify { .. } => {
