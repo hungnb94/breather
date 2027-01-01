@@ -15,6 +15,8 @@ use crate::system::clock;
 
 const SIZE: f64 = 320.0;
 const CENTER: f64 = SIZE / 2.0;
+/// The key path of a layer's angle.
+const ANGLE: &str = "transform.rotation.z";
 
 struct Hand {
     width: f64,
@@ -99,8 +101,7 @@ fn hand_layer(hand: &Hand, turned: f64) -> Retained<CALayer> {
 
     // Angles of a layer grow counterclockwise.
     let from = -TAU * turned;
-    let animation =
-        CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str("transform.rotation.z")));
+    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(ANGLE)));
     // SAFETY: a rotation is a number.
     unsafe {
         animation.setFromValue(Some(&NSNumber::new_f64(from)));
