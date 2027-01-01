@@ -299,7 +299,7 @@ impl Controller {
         if row.dimmed {
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
-        Some(Retained::into_super(Retained::into_super(label)))
+        Some(centered(&label, self.mtm()))
     }
 
     fn config(&self) -> Option<Config> {
@@ -561,11 +561,7 @@ impl Controller {
 
         let up = self.list_button(Key::MoveUp, sel!(moveBreakUp:));
         let down = self.list_button(Key::MoveDown, sel!(moveBreakDown:));
-        let half = SIDEBAR_WIDTH / 2.0;
-        for (button, x) in [(&up, 0.0), (&down, half)] {
-            button.setFrame(frame(12.0 + x, 44.0, half, 28.0));
-            content.addSubview(button);
-        }
+        self.button_row(content, 44.0, &[&up, &down]);
         // Command-Option with the arrows moves the selected break.
         for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
             let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
@@ -635,6 +631,28 @@ impl Controller {
             )
         }
     }
+}
+
+/// The table gives a row's view its whole height, where a label alone would
+/// sit at the top.
+fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
+    let row = NSView::new(mtm);
+    label.setTranslatesAutoresizingMaskIntoConstraints(false);
+    row.addSubview(label);
+    for pin in [
+        label
+            .leadingAnchor()
+            .constraintEqualToAnchor(&row.leadingAnchor()),
+        label
+            .trailingAnchor()
+            .constraintEqualToAnchor(&row.trailingAnchor()),
+        label
+            .centerYAnchor()
+            .constraintEqualToAnchor(&row.centerYAnchor()),
+    ] {
+        pin.setActive(true);
+    }
+    row
 }
 
 fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
