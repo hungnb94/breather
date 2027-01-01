@@ -126,6 +126,15 @@ const REMINDER_SENTENCES: [Key; 10] = [
     Key::Reminder10,
 ];
 
+/// The sentences of Reminders, for a theme of the user's that starts from
+/// them.
+pub fn reminder_sentences(language: Language) -> Vec<String> {
+    REMINDER_SENTENCES
+        .iter()
+        .map(|&sentence| language.text(sentence).to_owned())
+        .collect()
+}
+
 /// What the break shows. An id that names no theme shows as Simple.
 pub fn built_in_scene(look: &Look, language: Language) -> Scene {
     match look.theme.as_str() {

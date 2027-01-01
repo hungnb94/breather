@@ -273,6 +273,18 @@ messages! {
     BreatheIn: "Breathe in", "Hít vào", "吸气";
     BreatheOut: "Breathe out", "Thở ra", "呼气";
     ThemeReminders: "Reminders", "Lời nhắc", "提醒语";
+    BuiltInThemes: "Built in", "Có sẵn", "内置";
+    YourThemes: "Your themes", "Của bạn", "我的主题";
+    NewTextTheme: "New Text Theme", "Theme chữ mới", "新建文字主题";
+    NewThemeName: "My theme", "Theme của tôi", "我的主题";
+    ThemeUntitled: "Untitled theme", "Theme chưa đặt tên", "未命名主题";
+    SentenceNumber: "Sentence {number}", "Câu {number}", "句子 {number}";
+    AddSentence: "Add Sentence", "Thêm câu", "添加句子";
+    Remove: "Remove", "Bỏ", "移除";
+    DeleteThemeTitle: "Delete “{name}”?", "Xóa “{name}”?", "删除“{name}”？";
+    DeleteThemeDetail: "The theme goes to the Trash. Breaks that use it show Simple.", "Theme được chuyển vào Thùng rác. Giờ nghỉ đang dùng nó sẽ hiện Đơn giản.", "主题将移到废纸篓。使用它的休息会显示“简洁”。";
+    ThemeUnreadable: "Theme that cannot be read", "Theme không đọc được", "无法读取的主题";
+    ThemeNotTrashedTitle: "The theme was not moved to the Trash", "Không chuyển được theme vào Thùng rác", "主题未能移到废纸篓";
     ThemeOrderLabel: "Order", "Thứ tự", "顺序";
     ThemeInTurn: "In turn", "Lần lượt", "依次";
     ThemeAtRandom: "At random", "Ngẫu nhiên", "随机";

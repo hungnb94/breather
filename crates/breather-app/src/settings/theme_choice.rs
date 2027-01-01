@@ -1,23 +1,41 @@
 //! The themes of a break.
 
+use std::rc::Weak;
+
 use breather_core::config::BreakConfig;
 use breather_core::i18n::{Key, Language};
+use breather_core::theme::library::Theme;
 use breather_core::theme::{BREATHING, CLOCK, REMINDERS, SIMPLE, ThemeChoice, ThemeId, ThemeOrder};
 
 use super::form::{Form, edit_break};
+use crate::runtime::Runtime;
 
 const ORDERS: [ThemeOrder; 2] = [ThemeOrder::InTurn, ThemeOrder::Random];
 
-/// The themes a break can take, in the order they take turns.
-fn offered(language: Language) -> Vec<(ThemeId, String)> {
-    [
-        (SIMPLE, Key::ThemeSimple),
-        (CLOCK, Key::ThemeClock),
-        (BREATHING, Key::ThemeBreathing),
-        (REMINDERS, Key::ThemeReminders),
-    ]
-    .map(|(id, name)| (ThemeId::new(id), language.text(name).to_owned()))
-    .into()
+pub(super) const BUILT_IN: [(&str, Key); 4] = [
+    (SIMPLE, Key::ThemeSimple),
+    (CLOCK, Key::ThemeClock),
+    (BREATHING, Key::ThemeBreathing),
+    (REMINDERS, Key::ThemeReminders),
+];
+
+/// What the user reads as the name of their theme.
+pub(super) fn name_of(theme: &Theme, language: Language) -> String {
+    if theme.name.trim().is_empty() {
+        language.text(Key::ThemeUntitled).to_owned()
+    } else {
+        theme.name.clone()
+    }
+}
+
+/// The themes a break can take, in the order they take turns: the built-in
+/// ones, then the user's as they were made.
+fn offered(language: Language, own: &[Theme]) -> Vec<(ThemeId, String)> {
+    let built_in = BUILT_IN.map(|(id, name)| (ThemeId::new(id), language.text(name).to_owned()));
+    let own = own
+        .iter()
+        .map(|theme| (theme.id.clone(), name_of(theme, language)));
+    built_in.into_iter().chain(own).collect()
 }
 
 /// `current` with `theme` switched on or off. The chosen ones keep the order
@@ -44,10 +62,13 @@ fn switched(current: &ThemeChoice, offered: &[ThemeId], theme: &ThemeId, on: boo
     }
 }
 
-pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
+pub fn section(form: &mut Form<'_>, entry: &BreakConfig, runtime: &Weak<Runtime>) {
     let id = entry.id;
     form.heading(Key::Themes);
-    let offered = offered(form.language);
+    let offered = match runtime.upgrade() {
+        Some(runtime) => offered(form.language, runtime.library().themes()),
+        None => offered(form.language, &[]),
+    };
     let ids: Vec<_> = offered.iter().map(|(theme, _)| theme.clone()).collect();
     for (theme, name) in offered {
         let on = entry.themes.themes.contains(&theme);
@@ -83,6 +104,23 @@ mod tests {
 
     fn ids(names: &[&str]) -> Vec<ThemeId> {
         names.iter().map(|&name| ThemeId::new(name)).collect()
+    }
+
+    #[test]
+    fn the_users_themes_follow_the_built_in_ones() {
+        let own = Theme {
+            id: ThemeId::new("u1"),
+            name: " ".to_owned(),
+            kind: breather_core::theme::library::ThemeKind::Text { sentences: vec![] },
+        };
+
+        let offered = offered(Language::English, &[own]);
+
+        assert_eq!(offered.len(), 5);
+        assert_eq!(
+            offered[4],
+            (ThemeId::new("u1"), "Untitled theme".to_owned())
+        );
     }
 
     #[test]

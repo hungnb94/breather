@@ -205,11 +205,7 @@ impl ThemeStore {
     }
 
     pub fn load(&self) -> Result<Library, StoreError> {
-        let mut library = Library {
-            dir: self.dir.clone(),
-            themes: Vec::new(),
-            unreadable: Vec::new(),
-        };
+        let mut library = self.empty();
         for id in self.ids()? {
             match self.read(&id) {
                 Some(theme) => library.themes.push(theme),
@@ -217,6 +213,15 @@ impl ThemeStore {
             }
         }
         Ok(library)
+    }
+
+    /// A library with no themes yet, for a folder that cannot be read.
+    pub fn empty(&self) -> Library {
+        Library {
+            dir: self.dir.clone(),
+            themes: Vec::new(),
+            unreadable: Vec::new(),
+        }
     }
 
     /// The ids of the theme folders, oldest first.

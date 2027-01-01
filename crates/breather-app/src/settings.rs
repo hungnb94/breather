@@ -13,6 +13,7 @@ mod schedule;
 mod sidebar;
 mod start_mode;
 mod theme_choice;
+mod themes;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -534,6 +535,10 @@ impl Controller {
             Selection::Break(id) => config
                 .break_by_id(id)
                 .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
+            Selection::Themes => {
+                themes::section(&mut form, &self.ivars().runtime);
+                None
+            }
             Selection::Rules => {
                 rules::section(&mut form, &config, &self.ivars().runtime);
                 None
@@ -813,7 +818,7 @@ fn break_page(
     hours::section(form, entry);
     start_mode::section(form, config, entry);
     appearance::section(form, config, entry);
-    theme_choice::section(form, entry);
+    theme_choice::section(form, entry, runtime);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);
     actions::section(form, config, entry, runtime);
@@ -874,6 +879,11 @@ impl Settings {
         }
         NSApplication::sharedApplication(controller.mtm()).activate();
         window.makeKeyAndOrderFront(None);
+    }
+
+    /// Builds the page again after a theme came or went.
+    pub fn themes_changed(&self) {
+        self.controller.show_page();
     }
 
     pub fn calendar_changed(&self) {

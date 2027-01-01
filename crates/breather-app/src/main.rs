@@ -188,7 +188,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(usage) => engine.restore_usage(&usage),
         Err(error) => eprintln!("today's counts cannot be read: {error}"),
     }
-    let runtime = Runtime::new(engine, stores, language);
+    // Before any copy into a theme starts.
+    if let Err(error) = stores.themes.clean() {
+        eprintln!("the theme folders cannot be cleaned: {error}");
+    }
+    let library = stores.themes.load().unwrap_or_else(|error| {
+        eprintln!("the themes cannot be read: {error}");
+        stores.themes.empty()
+    });
+    let runtime = Runtime::new(engine, stores, library, language);
     let notice = loaded
         .notice
         .as_ref()

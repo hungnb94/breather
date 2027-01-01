@@ -1,5 +1,6 @@
 mod queue;
 mod saver;
+mod themes;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use breather_core::config::{
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
-use breather_core::theme;
+use breather_core::theme::library::Library;
 use breather_core::url::{self, Request};
 use jiff::SignedDuration;
 use objc2::MainThreadMarker;
@@ -35,6 +36,7 @@ use crate::system::{self, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
 pub use saver::Stores;
+use themes::{THEME_REMOVED, Themes};
 
 // A smaller step is the wall clock being kept in sync.
 const CLOCK_JUMP: Duration = Duration::from_secs(2);
@@ -56,6 +58,7 @@ pub struct Runtime {
     queue: EventQueue<Event>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
+    themes: Themes,
     save_failures: Receiver<String>,
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
@@ -76,8 +79,9 @@ pub struct Runtime {
 impl Runtime {
     /// Writes the configuration once, which creates it on a first run and
     /// replaces a file that was recovered.
-    pub fn new(engine: Engine, stores: Stores, language: Language) -> Rc<Self> {
+    pub fn new(engine: Engine, stores: Stores, library: Library, language: Language) -> Rc<Self> {
         let (failed, save_failures) = mpsc::channel();
+        let themes = Themes::new(stores.themes.clone(), library);
         let saver = Saver::start(stores, move |error| {
             if failed.send(error).is_ok() {
                 announce_save_failure();
@@ -89,6 +93,7 @@ impl Runtime {
             queue: EventQueue::default(),
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
+            themes,
             save_failures,
             menu_bar: RefCell::default(),
             language: Cell::new(language),
@@ -126,6 +131,9 @@ impl Runtime {
         self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
             runtime.actions.collect_reports();
             runtime.show_failures();
+        });
+        self.when_posted(mtm, ns_string!(THEME_REMOVED), |runtime| {
+            runtime.take_removals();
         });
         self.when_posted(mtm, ns_string!(SCRIPT_CHECKED), |runtime| {
             runtime.take_script_answers();
@@ -534,7 +542,7 @@ impl Runtime {
             }
             Effect::ShowBreak(view) => {
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
-                    let scene = theme::built_in_scene(&view.look, self.language.get());
+                    let scene = self.library().scene(&view.look, self.language.get());
                     overlays.open(view, scene);
                 }
             }

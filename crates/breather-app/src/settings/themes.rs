@@ -1,0 +1,277 @@
+//! The Themes page.
+
+use std::rc::Weak;
+
+use breather_core::i18n::{Key, Language};
+use breather_core::theme::library::{Theme, ThemeKind};
+use breather_core::theme::{REMINDERS, ThemeId, reminder_sentences};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_app_kit::NSButton;
+
+use super::form::Form;
+use super::theme_choice::{BUILT_IN, name_of};
+use crate::notice::Notice;
+use crate::runtime::Runtime;
+
+/// Runs `act` when the button is pressed.
+fn action(
+    form: &mut Form<'_>,
+    title: &str,
+    label: &str,
+    runtime: &Weak<Runtime>,
+    act: impl Fn(&Runtime) + 'static,
+) -> Retained<NSButton> {
+    let runtime = runtime.clone();
+    form.button(title, label, true, move |_| {
+        if let Some(runtime) = runtime.upgrade() {
+            act(&runtime);
+        }
+    })
+}
+
+pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
+    let Some(running) = runtime.upgrade() else {
+        return;
+    };
+    let language = form.language;
+    form.heading(Key::BuiltInThemes);
+    for (id, key) in BUILT_IN {
+        built_in(form, id, language.text(key), runtime);
+    }
+
+    form.heading(Key::YourThemes);
+    let library = running.library();
+    for theme in library.themes() {
+        own(form, theme, runtime);
+    }
+    for id in library.unreadable() {
+        unreadable(form, id, runtime);
+    }
+    let title = form.text_of(Key::NewTextTheme);
+    let name = form.text_of(Key::NewThemeName);
+    let add = action(form, title, title, runtime, move |runtime| {
+        let sentences = vec![String::new()];
+        runtime.create_theme(name, ThemeKind::Text { sentences });
+    });
+    form.row("", &[&add]);
+}
+
+fn built_in(form: &mut Form<'_>, id: &str, name: &str, runtime: &Weak<Runtime>) {
+    if id != REMINDERS {
+        form.row(name, &[]);
+        return;
+    }
+    let language = form.language;
+    let title = form.text_of(Key::Duplicate);
+    let label = format!("{name}: {title}");
+    let copy = copy_name(language, name);
+    let duplicate = action(form, title, &label, runtime, move |runtime| {
+        let sentences = reminder_sentences(language);
+        runtime.create_theme(&copy, ThemeKind::Text { sentences });
+    });
+    form.row(name, &[&duplicate]);
+}
+
+fn copy_name(language: Language, name: &str) -> String {
+    language.format(Key::BreakCopyName, &[("name", name)])
+}
+
+fn own(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
+    let language = form.language;
+    let shown = name_of(theme, language);
+    form.subheading(&shown);
+    name_field(form, theme, runtime);
+    if let ThemeKind::Text { sentences } = &theme.kind {
+        sentence_rows(form, theme, sentences, runtime);
+    }
+    buttons(form, theme, &shown, runtime);
+}
+
+fn name_field(form: &mut Form<'_>, theme: &Theme, runtime: &Weak<Runtime>) {
+    let label = form.text_of(Key::Name);
+    let (shown, edited) = (runtime.clone(), runtime.clone());
+    let (id, changed) = (theme.id.clone(), theme.id.clone());
+    let field = form.field(
+        label,
+        240.0,
+        move |_| Some(shown.upgrade()?.library().get(&id)?.name.clone()),
+        &Default::default(),
+        move |text, _| {
+            if let Some(runtime) = edited.upgrade() {
+                runtime.change_theme(&changed, |theme| theme.name = text.to_owned());
+            }
+        },
+    );
+    form.row(label, &[&field]);
+}
+
+fn sentence_of(theme: &Theme, index: usize) -> Option<&str> {
+    match &theme.kind {
+        ThemeKind::Text { sentences } => sentences.get(index).map(String::as_str),
+        _ => None,
+    }
+}
+
+fn change_sentences(theme: &mut Theme, change: impl FnOnce(&mut Vec<String>)) {
+    if let ThemeKind::Text { sentences } = &mut theme.kind {
+        change(sentences);
+    }
+}
+
+fn set_sentence(theme: &mut Theme, index: usize, text: &str) {
+    change_sentences(theme, |sentences| {
+        if let Some(sentence) = sentences.get_mut(index) {
+            text.clone_into(sentence);
+        }
+    });
+}
+
+fn remove_sentence(theme: &mut Theme, index: usize) {
+    change_sentences(theme, |sentences| {
+        if index < sentences.len() {
+            sentences.remove(index);
+        }
+    });
+}
+
+fn sentence_rows(
+    form: &mut Form<'_>,
+    theme: &Theme,
+    sentences: &[String],
+    runtime: &Weak<Runtime>,
+) {
+    let language = form.language;
+    let name = name_of(theme, language);
+    for index in 0..sentences.len() {
+        let number = (index + 1).to_string();
+        let label = language.format(Key::SentenceNumber, &[("number", &number)]);
+        let (shown, edited) = (runtime.clone(), runtime.clone());
+        let (id, changed) = (theme.id.clone(), theme.id.clone());
+        let field = form.field(
+            &format!("{name}: {label}"),
+            320.0,
+            move |_| {
+                let library = shown.upgrade()?;
+                let library = library.library();
+                sentence_of(library.get(&id)?, index).map(str::to_owned)
+            },
+            &Default::default(),
+            move |text, _| {
+                if let Some(runtime) = edited.upgrade() {
+                    runtime.change_theme(&changed, |theme| set_sentence(theme, index, text));
+                }
+            },
+        );
+        let title = form.text_of(Key::Remove);
+        let id = theme.id.clone();
+        let remove = action(
+            form,
+            title,
+            &format!("{name}: {label}: {title}"),
+            runtime,
+            move |runtime| runtime.change_theme(&id, |theme| remove_sentence(theme, index)),
+        );
+        form.row(&label, &[&field, &remove]);
+    }
+    let title = form.text_of(Key::AddSentence);
+    let id = theme.id.clone();
+    let add = action(
+        form,
+        title,
+        &format!("{name}: {title}"),
+        runtime,
+        move |runtime| {
+            runtime.change_theme(&id, |theme| {
+                change_sentences(theme, |sentences| sentences.push(String::new()));
+            });
+        },
+    );
+    form.row("", &[&add]);
+}
+
+fn buttons(form: &mut Form<'_>, theme: &Theme, name: &str, runtime: &Weak<Runtime>) {
+    let language = form.language;
+    let title = form.text_of(Key::Duplicate);
+    let copy = copy_name(language, name);
+    let id = theme.id.clone();
+    let duplicate = action(
+        form,
+        title,
+        &format!("{name}: {title}"),
+        runtime,
+        move |runtime| runtime.duplicate_theme(&id, &copy),
+    );
+    let delete = delete_button(form, &theme.id, name, runtime);
+    form.row("", &[&duplicate, &delete]);
+}
+
+fn delete_button(
+    form: &mut Form<'_>,
+    id: &ThemeId,
+    name: &str,
+    runtime: &Weak<Runtime>,
+) -> Retained<NSButton> {
+    let language = form.language;
+    let mtm = form.mtm;
+    let title = form.text_of(Key::Delete);
+    let id = id.clone();
+    let question = name.to_owned();
+    action(
+        form,
+        title,
+        &format!("{name}: {title}"),
+        runtime,
+        move |runtime| {
+            if confirm_delete(&question, language, mtm) {
+                runtime.trash_theme(&id);
+            }
+        },
+    )
+}
+
+fn confirm_delete(name: &str, language: Language, mtm: MainThreadMarker) -> bool {
+    let question = Notice {
+        title: language.format(Key::DeleteThemeTitle, &[("name", name)]),
+        detail: language.text(Key::DeleteThemeDetail).to_owned(),
+    };
+    let buttons = [language.text(Key::Delete), language.text(Key::Cancel)];
+    question.ask(&buttons, mtm) == Some(0)
+}
+
+fn unreadable(form: &mut Form<'_>, id: &ThemeId, runtime: &Weak<Runtime>) {
+    let name = format!("{} ({})", form.text_of(Key::ThemeUnreadable), id.as_str());
+    form.subheading(&name);
+    let delete = delete_button(form, id, &name, runtime);
+    form.row("", &[&delete]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(sentences: &[&str]) -> Theme {
+        Theme {
+            id: ThemeId::new("u1"),
+            name: "Words".to_owned(),
+            kind: ThemeKind::Text {
+                sentences: sentences.iter().map(|&s| s.to_owned()).collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_changed_or_removed_by_its_place() {
+        let mut theme = with(&["a", "b"]);
+
+        set_sentence(&mut theme, 1, "c");
+        set_sentence(&mut theme, 9, "nowhere");
+        assert_eq!(theme, with(&["a", "c"]));
+
+        remove_sentence(&mut theme, 0);
+        remove_sentence(&mut theme, 9);
+        assert_eq!(theme, with(&["c"]));
+        assert_eq!(sentence_of(&theme, 0), Some("c"));
+        assert_eq!(sentence_of(&theme, 1), None);
+    }
+}

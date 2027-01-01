@@ -47,6 +47,10 @@ impl Notice {
         Self::new(Key::SettingsNotSavedTitle, detail, language)
     }
 
+    pub fn not_trashed(error: &str, language: Language) -> Self {
+        Self::new(Key::ThemeNotTrashedTitle, error.to_owned(), language)
+    }
+
     pub fn login_item_failed(error: &str, language: Language) -> Self {
         Self::new(Key::LoginItemFailedTitle, error.to_owned(), language)
     }
