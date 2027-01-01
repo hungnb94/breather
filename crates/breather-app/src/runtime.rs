@@ -25,6 +25,7 @@ use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
+use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
@@ -65,6 +66,8 @@ pub struct Runtime {
     hotkeys: OnceCell<GlobalHotkeys>,
     /// The configured shortcuts that could not be taken.
     refused_hotkeys: RefCell<Vec<HotkeyAction>>,
+    /// Set once the system is watched.
+    conditions: RefCell<Option<Conditions>>,
 }
 
 impl Runtime {
@@ -93,11 +96,21 @@ impl Runtime {
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
             refused_hotkeys: RefCell::default(),
+            conditions: RefCell::default(),
         })
     }
 
-    /// Follows sleep, wake, clock and screen changes from now on.
+    /// Follows sleep, wake, clock and screen changes, and what the rules ask
+    /// about, from now on.
     pub fn watch_system(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let runtime = Rc::downgrade(self);
+        let mut conditions = Conditions::new(mtm, move || {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.tick();
+            }
+        });
+        conditions.watch(self.engine.borrow().config().needs());
+        self.conditions.replace(Some(conditions));
         let runtime = Rc::downgrade(self);
         presence::observe(mtm, move |signal| {
             if let Some(runtime) = runtime.upgrade() {
@@ -234,7 +247,20 @@ impl Runtime {
                 shift: self.clock_mark.replace(now).clock_shift(&now),
             },
         };
+        self.read_conditions();
         self.dispatch(event);
+    }
+
+    /// Tells the engine what changed of the facts the rules ask about.
+    fn read_conditions(self: &Rc<Self>) {
+        let changes = self
+            .conditions
+            .borrow_mut()
+            .as_mut()
+            .and_then(Conditions::changes);
+        if let Some(snapshot) = changes {
+            self.dispatch(Event::Conditions(snapshot));
+        }
     }
 
     /// Shows the menu bar item; it fills on the next dispatch.
@@ -289,6 +315,8 @@ impl Runtime {
         let before = self.engine.borrow().config().general.clone();
         self.dispatch(Event::ConfigChanged(config));
         self.apply_general(&before);
+        // The rules may ask about something new.
+        self.tick();
     }
 
     /// Carries out the changes of the General page outside the break rules.
@@ -386,6 +414,7 @@ impl Runtime {
 
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
+        self.read_conditions();
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
         });
@@ -438,6 +467,9 @@ impl Runtime {
         match effect {
             Effect::Save(config) => {
                 self.actions.follow(&config);
+                if let Some(conditions) = self.conditions.borrow_mut().as_mut() {
+                    conditions.watch(config.needs());
+                }
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save(config);
                 }

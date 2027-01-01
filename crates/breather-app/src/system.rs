@@ -1,4 +1,6 @@
+pub mod apps;
 pub mod clock;
+pub mod conditions;
 pub mod hotkeys;
 pub mod idle;
 pub mod login_item;
