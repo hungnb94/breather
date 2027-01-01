@@ -88,7 +88,7 @@ pub fn to_csv(records: &[Record], language: Language) -> String {
             [
                 record.start.strftime("%Y-%m-%d %H:%M:%S").to_string(),
                 utc_offset(record.offset_secs),
-                record.name.clone(),
+                as_plain_text(&record.name),
                 record.secs.to_string(),
                 language.text(record.outcome.key()).to_owned(),
             ],
@@ -101,6 +101,13 @@ pub fn to_csv(records: &[Record], language: Language) -> String {
 /// held before.
 pub fn write_csv(path: &Path, records: &[Record], language: Language) -> Result<(), StoreError> {
     write_atomically(path, to_csv(records, language).as_bytes())
+}
+
+/// `name` with a `'` before it when a spreadsheet would run it as a formula.
+fn as_plain_text(name: &str) -> String {
+    let formula = name.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let mark = if formula { "'" } else { "" };
+    format!("{mark}{name}")
 }
 
 /// `+07:00`, to the minute.
@@ -149,6 +156,25 @@ mod tests {
             "\u{feff}Started,UTC offset,Break,Seconds,Result\r\n\
              2027-01-04 09:05:07,-03:30,\"Mắt, \"\"20-20\"\"\n眼睛\",20,Completed\r\n"
         );
+    }
+
+    #[test]
+    fn a_name_is_never_a_formula() {
+        let named = |name: &str| Record {
+            name: name.to_owned(),
+            start: "2027-01-04T09:05:07".parse().unwrap(),
+            offset_secs: -3600,
+            secs: 20,
+            outcome: Outcome::Completed,
+        };
+        for name in ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
+            let csv = to_csv(&[named(name)], Language::English);
+
+            assert!(csv.contains(&format!("'{name}")), "{csv:?}");
+            assert!(csv.contains(",-01:00,"), "{csv:?}");
+        }
+        let csv = to_csv(&[named("a=1")], Language::English);
+        assert!(csv.contains(",a=1,"), "{csv:?}");
     }
 
     #[test]
