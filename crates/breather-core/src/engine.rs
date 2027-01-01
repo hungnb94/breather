@@ -19,6 +19,7 @@ use crate::config::{
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
 use crate::schedule::{Rng, next_due, next_due_within};
+use crate::usage_store::{BreakUsage, UsageFile};
 
 pub use actions::ActionRun;
 pub use command::Command;
@@ -73,6 +74,8 @@ pub enum Effect {
     EndBreak(BreakId),
     MenuChanged(MenuView),
     Save(Config),
+    /// Today's counts changed and have to outlast a restart.
+    SaveUsage(UsageFile),
     RunAction(ActionRun),
     /// The sounds that repeat for this break have to stop. It follows the
     /// actions of that moment, so that one of them can fade the sounds out.
@@ -171,6 +174,7 @@ pub struct Engine {
     menu: Option<MenuView>,
     rng: Rng,
     unsaved: bool,
+    usage_changed: bool,
     /// The actions before a start that ran for the time now ahead.
     warned: Vec<(BreakId, ActionId)>,
     conditions: Snapshot,
@@ -198,6 +202,7 @@ impl Engine {
             menu: None,
             rng: Rng::new(seed),
             unsaved: false,
+            usage_changed: false,
             warned: Vec::new(),
             conditions: Snapshot::default(),
             checks: Vec::new(),
@@ -213,6 +218,32 @@ impl Engine {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Takes over the counts saved before the app was closed. Call before the
+    /// first event.
+    pub fn restore_usage(&mut self, saved: &UsageFile) {
+        for slot in &mut self.slots {
+            if let Some(kept) = saved.breaks.iter().find(|kept| kept.id == slot.id) {
+                slot.postpones = kept.postpones;
+                slot.skips = kept.skips;
+                slot.completions = kept.completions;
+            }
+        }
+    }
+
+    fn usage_file(&self) -> UsageFile {
+        let breaks = self
+            .slots
+            .iter()
+            .map(|slot| BreakUsage {
+                id: slot.id,
+                postpones: slot.postpones,
+                skips: slot.skips,
+                completions: slot.completions,
+            })
+            .collect();
+        UsageFile { breaks }
     }
 
     pub fn handle(&mut self, now: &ZonedDateTime, event: Event) -> Vec<Effect> {
@@ -236,6 +267,9 @@ impl Engine {
         self.follow_prompt(now, &mut effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
+        }
+        if std::mem::take(&mut self.usage_changed) {
+            effects.push(Effect::SaveUsage(self.usage_file()));
         }
         let menu = self.menu_view(now);
         if self.menu.as_ref() != Some(&menu) {
@@ -525,7 +559,7 @@ impl Engine {
         effects.push(Effect::EndBreak(self.slots[index].id));
         // Only one that stayed on screen has had its time when it is replaced.
         if self.awaits_end(now.timestamp()) {
-            self.slots[index].completions.record(now);
+            self.record_completion(index, now);
         }
         self.run_actions(index, Timing::End, effects);
         self.silence_loops(index, effects);
@@ -600,7 +634,7 @@ impl Engine {
         let mut over = None;
         if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
             if how == Timing::End && now.timestamp() >= ended.ends {
-                self.slots[index].completions.record(now);
+                self.record_completion(index, now);
             }
             self.run_actions(index, how, effects);
             self.silence_loops(index, effects);
@@ -611,6 +645,11 @@ impl Engine {
         if let Some(index) = over {
             self.restart_below(index, now);
         }
+    }
+
+    fn record_completion(&mut self, index: usize, now: &ZonedDateTime) {
+        self.slots[index].completions.record(now);
+        self.usage_changed = true;
     }
 
     /// Restarts the countdowns that waited for `ended` to be over.
@@ -631,6 +670,14 @@ impl Engine {
         }
         let old_slots = std::mem::take(&mut self.slots);
         self.unsaved = true;
+        // The id of a removed break can be given out again.
+        if old
+            .breaks
+            .iter()
+            .any(|b| self.config.break_by_id(b.id).is_none())
+        {
+            self.usage_changed = true;
+        }
         for index in 0..self.config.breaks.len() {
             let entry = &mut self.config.breaks[index];
             let previous = old_slots

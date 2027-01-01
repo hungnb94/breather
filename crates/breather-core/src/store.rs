@@ -26,7 +26,7 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Self::Encode(source) => write!(f, "cannot encode the configuration: {source}"),
+            Self::Encode(source) => write!(f, "cannot encode the file: {source}"),
             Self::Invalid(source) => write!(f, "invalid configuration: {source}"),
         }
     }

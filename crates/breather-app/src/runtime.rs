@@ -12,7 +12,6 @@ use breather_core::config::{
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
-use breather_core::store::ConfigStore;
 use breather_core::url::{self, Request};
 use jiff::SignedDuration;
 use objc2::MainThreadMarker;
@@ -34,6 +33,7 @@ use crate::system::timer::{self, Repeat};
 use crate::system::{self, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
+pub use saver::Stores;
 
 // A smaller step is the wall clock being kept in sync.
 const CLOCK_JUMP: Duration = Duration::from_secs(2);
@@ -75,9 +75,9 @@ pub struct Runtime {
 impl Runtime {
     /// Writes the configuration once, which creates it on a first run and
     /// replaces a file that was recovered.
-    pub fn new(engine: Engine, store: ConfigStore, language: Language) -> Rc<Self> {
+    pub fn new(engine: Engine, stores: Stores, language: Language) -> Rc<Self> {
         let (failed, save_failures) = mpsc::channel();
-        let saver = Saver::start(store, move |error| {
+        let saver = Saver::start(stores, move |error| {
             if failed.send(error).is_ok() {
                 announce_save_failure();
             }
@@ -519,6 +519,11 @@ impl Runtime {
                 let settings = self.settings.borrow().clone();
                 if let Some(settings) = settings {
                     settings.config_saved();
+                }
+            }
+            Effect::SaveUsage(usage) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.save_usage(usage);
                 }
             }
             Effect::MenuChanged(view) => {

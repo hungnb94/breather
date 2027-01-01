@@ -7,12 +7,15 @@ use crate::config::{
     Limit, Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
 };
 use crate::url::Request;
+use crate::usage_store::UsageFile;
 
 pub(super) struct Harness {
     pub engine: Engine,
     pub now: ZonedDateTime,
     /// The last menu the engine reported; `send` takes it out of the effects.
     pub menu: Option<MenuView>,
+    /// The last counts to save, taken out of the effects in the same way.
+    pub usage: Option<UsageFile>,
 }
 
 impl Harness {
@@ -27,6 +30,7 @@ impl Harness {
             engine,
             now,
             menu: None,
+            usage: None,
         }
     }
 
@@ -39,6 +43,10 @@ impl Harness {
         let mut effects = self.engine.handle(&self.now, event);
         if let Some(Effect::MenuChanged(menu)) = effects.last() {
             self.menu = Some(menu.clone());
+            effects.pop();
+        }
+        if let Some(Effect::SaveUsage(usage)) = effects.last() {
+            self.usage = Some(usage.clone());
             effects.pop();
         }
         effects
@@ -321,6 +329,37 @@ fn skip_ends_the_break_and_counts_the_full_interval() {
     command(&mut harness, Command::Skip);
 
     assert_eq!(harness.run(60), log(&[(60, "show a")]));
+}
+
+#[test]
+fn todays_counts_and_used_up_limits_survive_a_restart() {
+    let (mut harness, _) = on_break(|b| {
+        b.show_counts = true;
+        b.controls.skip_limit.per_day = Some(1);
+    });
+    command(&mut harness, Command::Skip);
+    let saved = harness.usage.clone().expect("the skip was saved");
+
+    let mut restarted = Harness::new(harness.engine.config().clone());
+    restarted.engine.restore_usage(&saved);
+    restarted.skip_ahead(120);
+    let view = running_view(&restarted.tick());
+
+    assert_eq!(view.skip, Button::Disabled);
+    assert_eq!(view.counts.map(|counts| counts.skipped), Some(1));
+}
+
+#[test]
+fn removing_a_break_saves_the_counts_without_it() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (20, 30)]));
+    let mut changed = harness.engine.config().clone();
+    changed.remove_break(BreakId(2));
+
+    harness.send(Event::ConfigChanged(changed));
+
+    let saved = harness.usage.expect("the counts were saved");
+    let ids: Vec<_> = saved.breaks.iter().map(|kept| kept.id).collect();
+    assert_eq!(ids, [BreakId(1)]);
 }
 
 #[test]

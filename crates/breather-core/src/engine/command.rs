@@ -128,6 +128,7 @@ impl Engine {
             Command::Postpone => self.postpone_running(index, now, effects),
             Command::Skip => {
                 self.slots[index].skips.record(now);
+                self.usage_changed = true;
                 self.finish(now, Timing::Skipped, effects);
             }
             _ => self.finish(now, Timing::End, effects),
@@ -139,6 +140,7 @@ impl Engine {
         let delay = self.postpone_delay(index);
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
+        self.usage_changed = true;
         let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
         slot.postponed = Some(Postponed::Length);
@@ -188,6 +190,7 @@ impl Engine {
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
+        self.usage_changed = true;
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
@@ -217,6 +220,7 @@ impl Engine {
         };
         let slot = &mut self.slots[index];
         slot.skips.record(now);
+        self.usage_changed = true;
         slot.next_occurrence();
         slot.postponed = None;
         let entry = &mut self.config.breaks[index];

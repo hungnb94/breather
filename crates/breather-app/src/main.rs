@@ -23,7 +23,7 @@ use objc2_foundation::{
 };
 
 use crate::notice::Notice;
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, Stores};
 
 struct DelegateIvars {
     runtime: Rc<Runtime>,
@@ -173,8 +173,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = NSApplication::sharedApplication(mtm);
     // Alerts may be needed before the configuration says otherwise.
     system::show_dock_icon(false, mtm);
-    let store = ConfigStore::new(dir);
-    let Some(loaded) = load(&store, mtm) else {
+    let stores = Stores::in_dir(&dir);
+    let Some(loaded) = load(&stores.config, mtm) else {
         return Ok(());
     };
     let general = &loaded.config.general;
@@ -183,8 +183,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     install_main_menu(&app, language, mtm);
 
     let seed = jiff::Timestamp::now().as_nanosecond() as u64;
-    let engine = Engine::new(loaded.config, &system::clock::now(), seed);
-    let runtime = Runtime::new(engine, store, language);
+    let mut engine = Engine::new(loaded.config, &system::clock::now(), seed);
+    match stores.usage.load() {
+        Ok(usage) => engine.restore_usage(&usage),
+        Err(error) => eprintln!("today's counts cannot be read: {error}"),
+    }
+    let runtime = Runtime::new(engine, stores, language);
     let notice = loaded
         .notice
         .as_ref()
