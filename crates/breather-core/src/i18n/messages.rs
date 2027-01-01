@@ -220,6 +220,18 @@ messages! {
     HeldAsRest: "{condition}: counts as a rest", "{condition}: tính là đang nghỉ", "{condition}：视为正在休息";
     CheckingRuleScript: "Checking a rule’s script…", "Đang hỏi script của rule…", "正在检查规则脚本…";
     CountingAsRest: "You are resting", "Đang nghỉ", "正在休息中";
+    RefusedMalformed: "Breather could not read the request", "Breather không đọc được yêu cầu", "Breather 无法读取该请求";
+    RefusedNotReady: "Breather is not ready yet", "Breather chưa sẵn sàng", "Breather 尚未就绪";
+    RefusedMinutes: "The minutes must be between 1 and 10080", "Số phút phải từ 1 đến 10080", "分钟数必须在 1 到 10080 之间";
+    RefusedBreakGone: "That break no longer exists", "Giờ nghỉ đó không còn nữa", "该休息已不存在";
+    RefusedBreakOff: "That break is switched off", "Giờ nghỉ đó đang tắt", "该休息已停用";
+    RefusedNoBreakShown: "No break is on screen", "Không có giờ nghỉ nào đang hiện", "当前没有正在显示的休息";
+    RefusedBreakOnScreen: "A break is on screen", "Đang có giờ nghỉ trên màn hình", "屏幕上正在显示休息";
+    RefusedLocked: "The buttons are still locked", "Các nút vẫn đang khóa", "按钮仍处于锁定状态";
+    RefusedNoneLeft: "There are no uses left", "Đã hết lượt", "次数已用完";
+    RefusedNotOffered: "This break does not offer that button", "Giờ nghỉ này không có nút đó", "该休息不提供此按钮";
+    RefusedPaused: "Breaks are paused", "Các giờ nghỉ đang tạm dừng", "休息已暂停";
+    RefusedUserAway: "The screen is off or locked", "Màn hình đang tắt hoặc bị khóa", "屏幕已关闭或锁定";
     Rules: "Rules", "Quy tắc", "规则";
     RulesIntro: "When a break is due, the first rule from the top that holds decides.", "Khi đến giờ nghỉ, quy tắc đúng đầu tiên tính từ trên xuống sẽ quyết định.", "休息时间到时，由从上往下第一条成立的规则决定。";
     AddRule: "Add a rule…", "Thêm quy tắc…", "添加规则…";
