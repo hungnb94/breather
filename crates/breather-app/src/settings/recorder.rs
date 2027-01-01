@@ -23,6 +23,22 @@ const SPACE: u16 = 49;
 const DELETE: u16 = 51;
 const ESCAPE: u16 = 53;
 const FORWARD_DELETE: u16 = 117;
+const LEFT: u16 = 123;
+const RIGHT: u16 = 124;
+const DOWN: u16 = 125;
+const UP: u16 = 126;
+/// The keys that write no letter to name them by.
+const SYMBOL_KEYS: [(u16, &str); 9] = [
+    (RETURN, "↩"),
+    (TAB, "⇥"),
+    (SPACE, "␣"),
+    (DELETE, "⌫"),
+    (ESCAPE, "⎋"),
+    (LEFT, "←"),
+    (RIGHT, "→"),
+    (DOWN, "↓"),
+    (UP, "↑"),
+];
 const FUNCTION_KEYS: [(u16, &str); 20] = [
     (122, "F1"),
     (120, "F2"),
@@ -65,29 +81,25 @@ fn pressed(key_code: u16, modifiers: Modifiers, typed: &str) -> Pressed {
         DELETE | FORWARD_DELETE if alone => return Pressed::Erase,
         _ => {}
     }
-    let function = FUNCTION_KEYS.iter().find(|(code, _)| *code == key_code);
+    let function = name_in(&FUNCTION_KEYS, key_code);
     let held = modifiers.command || modifiers.option || modifiers.control;
     if !held && function.is_none() {
         return Pressed::Ignore;
     }
-    let key = match (function, key_code) {
-        (Some((_, name)), _) => (*name).to_owned(),
-        (None, RETURN) => "↩".to_owned(),
-        (None, TAB) => "⇥".to_owned(),
-        (None, SPACE) => "␣".to_owned(),
-        (None, DELETE) => "⌫".to_owned(),
-        (None, ESCAPE) => "⎋".to_owned(),
-        (None, 123) => "←".to_owned(),
-        (None, 124) => "→".to_owned(),
-        (None, 125) => "↓".to_owned(),
-        (None, 126) => "↑".to_owned(),
-        (None, _) => typed.to_uppercase(),
-    };
+    let key = function
+        .or_else(|| name_in(&SYMBOL_KEYS, key_code))
+        .map_or_else(|| typed.to_uppercase(), str::to_owned);
     Pressed::Record(Hotkey {
         key_code,
         modifiers,
         key,
     })
+}
+
+fn name_in(keys: &[(u16, &'static str)], key_code: u16) -> Option<&'static str> {
+    keys.iter()
+        .find(|(code, _)| *code == key_code)
+        .map(|(_, name)| *name)
 }
 
 /// The shortcut as macOS writes it, such as `⌃⌥B`.
