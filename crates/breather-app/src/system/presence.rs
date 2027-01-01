@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ffi::c_int;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -87,6 +88,22 @@ fn session_locked() -> Option<bool> {
     }))
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+// SAFETY: the signatures are those of CoreGraphics. Both functions take and
+// return plain values, so no call of them can be unsound.
+unsafe extern "C" {
+    safe fn CGMainDisplayID() -> u32;
+    safe fn CGDisplayIsAsleep(display: u32) -> c_int;
+}
+
+/// What already holds when the app starts, as no notification tells it then.
+fn absence_at_launch() -> Absence {
+    Absence {
+        screens_off: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+        locked: session_locked().unwrap_or(false),
+    }
+}
+
 type Heard = Rc<dyn Fn(Change)>;
 
 define_class!(
@@ -137,9 +154,11 @@ fn observe_lock(mtm: MainThreadMarker, heard: Heard) {
     std::mem::forget(observer);
 }
 
-/// Calls `on_signal` on the main thread for the rest of the process.
+/// Calls `on_signal` on the main thread for the rest of the process, and at
+/// once with `Away` when the user is away already.
 pub fn observe(mtm: MainThreadMarker, on_signal: impl Fn(Signal) + Clone + 'static) {
-    let absence = Cell::new(Absence::default());
+    let at_launch = absence_at_launch();
+    let absence = Cell::new(at_launch);
     let presence = on_signal.clone();
     let heard: Heard = Rc::new(move |change| {
         let mut now = absence.get();
@@ -181,6 +200,9 @@ pub fn observe(mtm: MainThreadMarker, on_signal: impl Fn(Signal) + Clone + 'stat
             NSTimeZone::resetSystemTimeZone();
             on_signal(Signal::ClockChanged);
         });
+    }
+    if at_launch.is_away() {
+        on_signal(Signal::Away);
     }
 }
 
@@ -272,6 +294,22 @@ mod tests {
         absence.correct(Change::Locked, || unreachable!("only on wake"));
         absence.correct(Change::ScreensOn, || None);
         assert!(absence.locked);
+    }
+
+    #[test]
+    fn a_start_behind_a_dark_or_locked_screen_ends_like_any_absence() {
+        for (screens_off, locked, ends) in [
+            (true, false, Change::ScreensOn),
+            (false, true, Change::Unlocked),
+        ] {
+            let mut absence = Absence {
+                screens_off,
+                locked,
+            };
+
+            assert!(absence.is_away());
+            assert_eq!(absence.follow(ends), Some(Signal::Woke));
+        }
     }
 
     #[test]
