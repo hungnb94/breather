@@ -2,7 +2,6 @@ mod queue;
 mod saver;
 
 use std::cell::{Cell, RefCell};
-use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -16,9 +15,7 @@ use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{
-    NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string,
-};
+use objc2_foundation::{NSNotificationCenter, NSOperationQueue, NSTimer, ns_string};
 
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
@@ -26,6 +23,7 @@ use crate::overlay::Overlays;
 use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
 use crate::system::presence::{self, Signal, on_main_queue};
+use crate::system::timer::{self, Repeat};
 use crate::system::{self, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
@@ -344,8 +342,7 @@ impl Runtime {
         }
     }
 
-    /// One timer, set for the moment the engine asks for, in the common modes so
-    /// that an open menu does not hold it back.
+    /// One timer, set for the moment the engine asks for.
     fn arm_timer(self: &Rc<Self>) {
         if let Some(previous) = self.timer.take() {
             previous.invalidate();
@@ -353,20 +350,17 @@ impl Runtime {
         let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
             return;
         };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let runtime = Rc::downgrade(self);
-        let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+        let interval = wakeup.max(SHORTEST_TIMER);
+        let timer = timer::schedule(mtm, interval, Repeat::Once, move |_| {
             if let Some(runtime) = runtime.upgrade() {
                 runtime.tick();
             }
         });
-        let interval = wakeup.max(SHORTEST_TIMER).as_secs_f64();
-        // SAFETY: the timer is only added to the main run loop, so the block,
-        // which is not thread safe, runs on this thread.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(interval, false, &fire) };
         timer.setTolerance(tolerance(wakeup).as_secs_f64());
-        // SAFETY: `NSRunLoopCommonModes` is a constant that Foundation
-        // initialises before any code of the process runs.
-        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
         self.timer.replace(Some(timer));
     }
 }
@@ -404,6 +398,7 @@ fn tolerance(wakeup: Duration) -> Duration {
 mod tests {
     use super::*;
     use objc2_foundation::NSNotification;
+    use std::ptr::NonNull;
 
     #[test]
     fn reporting_a_failed_save_does_not_wait_for_the_main_thread() {

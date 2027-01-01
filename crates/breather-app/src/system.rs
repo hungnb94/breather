@@ -3,6 +3,7 @@ pub mod idle;
 pub mod login_item;
 pub mod presence;
 pub mod screens;
+pub mod timer;
 
 use std::fs::{self, File, TryLockError};
 use std::io;
