@@ -51,6 +51,7 @@ pub enum Field {
     NaturalBreak,
     Action,
     Start,
+    SkipBeforeUpper,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +214,10 @@ mod tests {
         assert_eq!(
             rejected_field(|b| b.start = StartMode::Ask { secs: 0 }),
             Some(Field::Start)
+        );
+        assert_eq!(
+            rejected_field(|b| b.skip_before_upper = Some(0)),
+            Some(Field::SkipBeforeUpper)
         );
         assert_eq!(
             rejected_field(|b| b.natural_break = NaturalBreak::ResetAfter { minutes: 0 }),

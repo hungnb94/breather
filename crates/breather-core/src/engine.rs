@@ -431,6 +431,10 @@ impl Engine {
                 self.defer(index);
                 continue;
             }
+            if self.gives_way(index, now.timestamp(), now) {
+                self.pass_over(index, now);
+                continue;
+            }
             if self.ask_scripts(index, now, effects) {
                 asking = true;
                 self.hold(index, now, &mut wanted);
@@ -469,6 +473,32 @@ impl Engine {
             self.replace(replaced, now, effects);
         }
         self.start(winner, now, effects);
+    }
+
+    /// Whether the break, due at `at`, is to be passed over because one above
+    /// it comes soon after. One that a rule rests is not coming.
+    fn gives_way(&self, index: usize, at: Timestamp, now: &ZonedDateTime) -> bool {
+        let Some(minutes) = self.config.breaks[index].skip_before_upper else {
+            return false;
+        };
+        let soon = rules::after(at, Span::from_minutes(minutes).duration().unsigned_abs());
+        (0..index).any(|upper| {
+            self.slots[upper].due.is_some_and(|due| due <= soon) && !self.rests_by_rule(upper, now)
+        })
+    }
+
+    /// Counts the breaks below `ended` again that ask for it.
+    fn restart_below(&mut self, ended: usize, now: &ZonedDateTime) {
+        for index in ended + 1..self.slots.len() {
+            let entry = &self.config.breaks[index];
+            let repeats = matches!(
+                entry.schedule,
+                Schedule::Every { .. } | Schedule::Random { .. }
+            );
+            if entry.restart_after_upper && repeats {
+                self.schedule(index, now);
+            }
+        }
     }
 
     /// Takes the running break off screen to make room for one above it.
@@ -541,6 +571,7 @@ impl Engine {
         for slot in &mut self.slots {
             slot.rest_floor = now.timestamp();
         }
+        let mut over = None;
         if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
             if how == Timing::End && now.timestamp() >= ended.ends {
                 self.slots[index].completions.record(now);
@@ -548,8 +579,12 @@ impl Engine {
             self.run_actions(index, how, effects);
             self.silence_loops(index, effects);
             self.slots[index].next_occurrence();
+            over = (how == Timing::End).then_some(index);
         }
         self.count_again(ended.id, now);
+        if let Some(index) = over {
+            self.restart_below(index, now);
+        }
     }
 
     /// Restarts the countdowns that waited for `ended` to be over.

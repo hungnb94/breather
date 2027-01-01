@@ -262,4 +262,7 @@ messages! {
     StayUntilEnded: "Keep the break screen until End Break is pressed", "Giữ màn nghỉ tới khi bấm Kết thúc", "休息画面保留到点按“结束休息”为止";
     ShowCounts: "Show today’s counts on the break screen", "Hiện số lần trong ngày trên màn nghỉ", "在休息画面显示今日次数";
     TodayCounts: "Today: {completed} completed, {postponed} postponed, {skipped} skipped", "Hôm nay: {completed} lần hoàn thành, {postponed} lần hoãn, {skipped} lần bỏ qua", "今天：完成 {completed} 次，推迟 {postponed} 次，跳过 {skipped} 次";
+    SkipBeforeUpper: "Skip before (min)", "Bỏ qua trước (phút)", "提前跳过（分钟）";
+    SkipBeforeUpperNote: "Skipped when a break above it in the list is due within this time. Empty turns this off.", "Bỏ qua nếu một giờ nghỉ xếp trên trong danh sách sẽ đến trong khoảng này. Để trống để tắt.", "如果列表中排在上方的休息将在此时间内到来，则跳过。留空表示关闭。";
+    RestartAfterUpper: "Count again after a break above it ends", "Đếm lại sau khi giờ nghỉ xếp trên kết thúc", "上方的休息结束后重新计时";
 }

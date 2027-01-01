@@ -217,6 +217,13 @@ pub struct BreakConfig {
     /// The break screen says how the break went today.
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_counts: bool,
+    /// Passed over when a break above it in the list is due within this many
+    /// minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_before_upper: Option<u32>,
+    /// Counts again once a break above it has ended.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restart_after_upper: bool,
 }
 
 impl BreakConfig {
@@ -254,6 +261,8 @@ impl BreakConfig {
             start: StartMode::Now,
             stay_until_ended: false,
             show_counts: false,
+            skip_before_upper: None,
+            restart_after_upper: false,
         }
     }
 
@@ -313,6 +322,11 @@ impl BreakConfig {
             ),
             (Field::NaturalBreak, natural_break_ok),
             (Field::Action, actions_ok),
+            (
+                Field::SkipBeforeUpper,
+                self.skip_before_upper
+                    .is_none_or(|minutes| DELAY_MINUTES.contains(&minutes)),
+            ),
             (
                 Field::Start,
                 !matches!(self.start, StartMode::Ask { secs } if !ASK_SECS.contains(&secs)),

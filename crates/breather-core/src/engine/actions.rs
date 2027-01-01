@@ -73,6 +73,7 @@ impl Engine {
             running.is_none_or(|running| warning.index < running)
                 && !self.warned.contains(&self.key(warning))
                 && !self.ruled_out(warning.index, now)
+                && !self.gives_way(warning.index, warning.due, now)
         })
     }
 

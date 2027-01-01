@@ -1682,3 +1682,28 @@ fn only_a_break_that_ran_its_full_time_counts_as_completed() {
         })
     );
 }
+
+#[test]
+fn a_break_gives_way_to_one_above_that_comes_soon() {
+    let mut config = config_of(&[(12, 30), (10, 10)]);
+    config.breaks[1].skip_before_upper = Some(3);
+
+    assert_eq!(
+        Harness::new(config).run(750),
+        log(&[(720, "show a"), (750, "end 1")])
+    );
+}
+
+#[test]
+fn a_break_can_count_again_after_one_above_it_ends() {
+    // The upper one comes every 10 minutes and keeps restarting the other.
+    for (restarts, shown_at) in [(false, Some(900)), (true, None)] {
+        let mut config = config_of(&[(10, 30), (15, 10)]);
+        config.breaks[1].restart_after_upper = restarts;
+        let log = Harness::new(config).run(1240);
+
+        let second = log.iter().find(|(_, what)| what == "show b");
+
+        assert_eq!(second.map(|(at, _)| *at), shown_at, "{restarts}");
+    }
+}

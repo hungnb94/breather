@@ -177,6 +177,51 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
             calendar_filter::rows(form, config, Owner::Break(id), name, runtime);
         }
     }
+    // The first break has none above it.
+    if config.breaks.first().is_some_and(|first| first.id != id) {
+        upper_rows(form, config, entry);
+    }
+}
+
+/// An empty text turns the choice off. `None` when it is not a number.
+fn parse_within(text: &str) -> Option<Option<u32>> {
+    let text = text.trim();
+    if text.is_empty() {
+        Some(None)
+    } else {
+        text.parse().ok().map(Some)
+    }
+}
+
+/// How the break goes by the breaks above it.
+fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    let id = entry.id;
+    let label = form.text_of(Key::SkipBeforeUpper);
+    let field = form.number(
+        label,
+        60.0,
+        move |config| {
+            let within = config.break_by_id(id)?.skip_before_upper;
+            Some(within.map_or_else(String::new, |minutes| minutes.to_string()))
+        },
+        config,
+        move |text, config| {
+            if let Some(within) = parse_within(text) {
+                edit_break(config, id, |entry| entry.skip_before_upper = within);
+            }
+        },
+    );
+    form.row(label, &[&field]);
+    form.wrapping_note(Key::SkipBeforeUpperNote);
+    if matches!(
+        entry.schedule,
+        Schedule::Every { .. } | Schedule::Random { .. }
+    ) {
+        let label = form.text_of(Key::RestartAfterUpper);
+        form.checkbox(label, entry.restart_after_upper, move |on, config| {
+            edit_break(config, id, |entry| entry.restart_after_upper = on);
+        });
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -338,6 +383,13 @@ mod tests {
 
         set_bound(&mut schedule, Bound::Max, minutes(8));
         assert_eq!(range(&schedule), (Some(minutes(5)), Some(minutes(8))));
+    }
+
+    #[test]
+    fn an_empty_time_before_an_upper_break_turns_the_choice_off() {
+        assert_eq!(parse_within(" "), Some(None));
+        assert_eq!(parse_within(" 5 "), Some(Some(5)));
+        assert_eq!(parse_within("x"), None);
     }
 
     #[test]
