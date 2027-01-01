@@ -7,7 +7,7 @@ use jiff::civil;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSView};
-use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming};
 
 use super::stage::{fix_size, hosting_view};
@@ -101,7 +101,12 @@ fn hand_layer(hand: &Hand, turned: f64) -> Retained<CALayer> {
 
     // Angles of a layer grow counterclockwise.
     let from = -TAU * turned;
-    let animation = CABasicAnimation::animationWithKeyPath(Some(&NSString::from_str(ANGLE)));
+    let angle = NSString::from_str(ANGLE);
+    // The layer itself holds the angle too, so that the hand still tells the
+    // time of its start when the animation is taken away.
+    // SAFETY: a rotation is a number.
+    unsafe { layer.setValue_forKeyPath(Some(&NSNumber::new_f64(from)), &angle) };
+    let animation = CABasicAnimation::animationWithKeyPath(Some(&angle));
     // SAFETY: a rotation is a number.
     unsafe {
         animation.setFromValue(Some(&NSNumber::new_f64(from)));
@@ -116,6 +121,18 @@ fn hand_layer(hand: &Hand, turned: f64) -> Retained<CALayer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hand_holds_its_angle_without_the_animation() {
+        let layer = hand_layer(&HANDS[0], 0.25);
+        layer.removeAllAnimations();
+
+        let angle = layer.valueForKeyPath(&NSString::from_str(ANGLE));
+
+        let angle = angle.and_then(|angle| angle.downcast::<NSNumber>().ok());
+        let angle = angle.expect("a number").as_f64();
+        assert!((angle + TAU / 4.0).abs() < 1e-9, "{angle}");
+    }
 
     #[test]
     fn the_hands_start_at_the_local_time() {
