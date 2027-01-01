@@ -1,20 +1,33 @@
 mod backdrop;
+mod breathing;
+mod clock_face;
+mod loads;
 mod panel;
+mod picture;
+mod preview;
 mod prompt;
+mod stage;
+mod web_page;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
 use std::rc::Weak;
 
+use breather_core::config::ScreenScope;
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
 use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
+use breather_core::theme::{Scene, ThemeId};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 
 use crate::runtime::Runtime;
 use crate::system::screens;
+use loads::Loads;
+pub use loads::STAGE_LOADED;
 use panel::Panel;
+use preview::Preview;
 use prompt::Prompt;
 
 /// The texts of a break screen that change while it is shown.
@@ -107,15 +120,24 @@ pub struct Overlays {
     target: Retained<OverlayTarget>,
     language: Cell<Language>,
     view: RefCell<Option<BreakView>>,
+    /// What the theme of that break draws, also on a screen plugged in later.
+    scene: RefCell<Scene>,
     panels: RefCell<Vec<Panel>>,
     /// The question on screen.
     asked: RefCell<Option<PromptView>>,
+    preview: RefCell<Option<Preview>>,
+    loads: Loads,
     /// Built for the first question.
     prompt: OnceCell<Prompt>,
 }
 
 impl Overlays {
-    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+    pub fn new(
+        runtime: Weak<Runtime>,
+        language: Language,
+        web_rules: PathBuf,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = OverlayTarget::alloc(mtm).set_ivars(runtime);
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let target = unsafe { msg_send![super(this), init] };
@@ -124,19 +146,76 @@ impl Overlays {
             target,
             language: Cell::new(language),
             view: RefCell::default(),
+            scene: RefCell::default(),
             panels: RefCell::default(),
             asked: RefCell::default(),
+            preview: RefCell::default(),
+            loads: Loads::new(web_rules),
             prompt: OnceCell::new(),
         }
     }
 
-    /// Opens the break's screens, or brings the open ones up to date.
-    pub fn show(&self, view: BreakView) {
+    pub fn open(&self, view: BreakView, scene: Scene) {
+        self.end_preview();
+        self.scene.replace(scene);
+        self.update(view);
+    }
+
+    /// Brings the open screens up to date.
+    pub fn update(&self, view: BreakView) {
         self.view.replace(Some(view));
         self.refresh();
     }
 
+    /// Shows `theme` on the screen in use. A break on screen or a question
+    /// comes first. `dismiss` is called when the user wants it gone.
+    pub fn preview(&self, theme: &ThemeId, scene: &Scene, dismiss: Box<dyn Fn()>) {
+        self.end_preview();
+        if self.view.borrow().is_some() || self.asked.borrow().is_some() {
+            return;
+        }
+        let displays = screens::displays(self.mtm);
+        let screen = reconcile(&[], &displays, ScreenScope::Active)
+            .into_iter()
+            .find_map(|change| match change {
+                OverlayChange::Open(overlay) => Some(screens::rect(overlay.frame)),
+                OverlayChange::Move(_) | OverlayChange::Close { .. } => None,
+            });
+        let Some(screen) = screen else {
+            return;
+        };
+        let language = self.language.get();
+        let note = preview::failure_note(theme, scene, language);
+        let preview = Preview::open(
+            screen,
+            scene,
+            note.as_deref(),
+            language,
+            dismiss,
+            &self.loads,
+            self.mtm,
+        );
+        self.preview.replace(Some(preview));
+    }
+
+    /// Hands what was loaded to the screens that wait for it.
+    pub fn show_loaded(&self) {
+        for loaded in self.loads.finished() {
+            for panel in self.panels.borrow_mut().iter_mut() {
+                panel.take_loaded(&loaded, self.mtm);
+            }
+            if let Some(preview) = self.preview.borrow_mut().as_mut() {
+                preview.take_loaded(&loaded, self.mtm);
+            }
+        }
+    }
+
+    pub fn end_preview(&self) {
+        self.preview.take();
+    }
+
     pub fn ask(&self, view: PromptView) {
+        self.end_preview();
         self.asked.replace(Some(view));
         self.show_question();
     }
@@ -165,7 +244,7 @@ impl Overlays {
 
     pub fn end(&self) {
         self.view.take();
-        for panel in self.panels.take() {
+        for mut panel in self.panels.take() {
             panel.close();
         }
     }
@@ -184,7 +263,16 @@ impl Overlays {
         for change in changes {
             match change {
                 OverlayChange::Open(overlay) => {
-                    let panel = Panel::open(overlay, view.appearance, &self.target, self.mtm);
+                    let scene = self.scene.borrow();
+                    let panel = Panel::open(
+                        overlay,
+                        view.appearance,
+                        &scene,
+                        self.language.get(),
+                        &self.loads,
+                        &self.target,
+                        self.mtm,
+                    );
                     panel.update(view, self.language.get());
                     let alone = panels.is_empty();
                     panel.show(alone || active.is_some_and(|d| d.id == overlay.display));
@@ -198,7 +286,7 @@ impl Overlays {
                         panel.move_to(overlay);
                     }
                 }
-                OverlayChange::Close { display } => panels.retain(|panel| {
+                OverlayChange::Close { display } => panels.retain_mut(|panel| {
                     let keep = panel.overlay().display != display;
                     if !keep {
                         panel.close();
@@ -223,6 +311,7 @@ mod tests {
 
     use breather_core::config::{BreakConfig, BreakId};
     use breather_core::engine::{Button, Counts};
+    use breather_core::theme::{Look, SIMPLE, ThemeId};
 
     fn view(remaining: u64, lock: u64) -> BreakView {
         let entry = BreakConfig::micro(BreakId(1));
@@ -237,6 +326,11 @@ mod tests {
             end_early: Button::Hidden,
             lock_remaining: Duration::from_secs(lock),
             counts: None,
+            look: Look {
+                theme: ThemeId::new(SIMPLE),
+                round: 0,
+                color: None,
+            },
         }
     }
 

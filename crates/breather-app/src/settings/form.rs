@@ -241,6 +241,11 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(&heading);
     }
 
+    /// A view of its own under the rows.
+    pub fn add(&mut self, view: &NSView) {
+        self.page.addArrangedSubview(view);
+    }
+
     /// The name of a group of rows, as long as it needs to be.
     pub fn subheading(&mut self, text: &str) {
         let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);

@@ -17,10 +17,20 @@ enum Fade {
 fn background(current: Background, kind: usize) -> Background {
     match (kind, current) {
         (0, Background::Color { color }) => Background::Color { color },
-        (0, Background::Blur) => Background::Color {
+        (0, Background::Blur | Background::RandomColor) => Background::Color {
             color: DEFAULT_COLOR,
         },
-        _ => Background::Blur,
+        (1, _) => Background::Blur,
+        _ => Background::RandomColor,
+    }
+}
+
+/// The place of the background's kind in the menu that `background` reads.
+fn kind_of(background: Background) -> usize {
+    match background {
+        Background::Color { .. } => 0,
+        Background::Blur => 1,
+        Background::RandomColor => 2,
     }
 }
 
@@ -60,8 +70,9 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let titles = [
         form.text_of(Key::BackgroundColor),
         form.text_of(Key::BackgroundBlur),
+        form.text_of(Key::BackgroundRandom),
     ];
-    let selected = usize::from(shown.background == Background::Blur);
+    let selected = kind_of(shown.background);
     form.popup(
         Key::BackgroundKind,
         &titles,
@@ -140,6 +151,9 @@ mod tests {
 
         assert_eq!(background(chosen, 0), chosen);
         assert_eq!(background(chosen, 1), Background::Blur);
+        for kind in 0..3 {
+            assert_eq!(kind_of(background(chosen, kind)), kind);
+        }
         assert_eq!(
             background(Background::Blur, 0),
             Background::Color {

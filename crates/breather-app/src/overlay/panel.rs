@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ptr::NonNull;
 use std::time::Duration;
 
@@ -6,20 +7,24 @@ use breather_core::config::Appearance;
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
+use breather_core::theme::Scene;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearanceCustomization, NSApplication,
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView,
-    NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
+    NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
+    NSBoxType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontWeightRegular,
+    NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField,
+    NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSRect, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
+use super::loads::{Loaded, Loads};
+use super::picture::Arrival;
+use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
 use crate::system::timer::{self, Repeat};
@@ -29,7 +34,7 @@ define_class!(
     // `Drop`.
     #[unsafe(super(NSPanel))]
     #[thread_kind = MainThreadOnly]
-    struct BreakPanel;
+    pub(super) struct BreakPanel;
 
     impl BreakPanel {
         // A borderless panel refuses the keyboard unless it says otherwise.
@@ -83,8 +88,77 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
+/// Between the controls and the edge of the dark plate behind them.
+const PLATE_PADDING: f64 = 24.0;
+const PLATE_FROM_BOTTOM: f64 = 48.0;
+
+/// The dark box that keeps the controls readable over any theme.
+fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
+    let plate = NSBox::new(mtm);
+    plate.setBoxType(NSBoxType::Custom);
+    plate.setTitlePosition(NSTitlePosition::NoTitle);
+    plate.setBorderWidth(0.0);
+    plate.setCornerRadius(16.0);
+    plate.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
+        0.0, 0.0, 0.0, 0.72,
+    ));
+    plate.setTranslatesAutoresizingMaskIntoConstraints(false);
+    plate
+}
+
+/// What `frame_controls` added, to take away again.
+pub(super) struct Framed {
+    plate: Retained<NSBox>,
+    bottom: Retained<NSLayoutConstraint>,
+}
+
+impl Framed {
+    fn remove(self, column: &NSStackView) {
+        self.bottom.setActive(false);
+        self.plate.removeFromSuperview();
+        column.setAppearance(None);
+    }
+}
+
+/// Puts the controls at the bottom on a plate, with light texts whatever the
+/// theme and the background are.
+pub(super) fn frame_controls(
+    content: &NSView,
+    column: &NSStackView,
+    mtm: MainThreadMarker,
+) -> Framed {
+    // SAFETY: the name is a constant that AppKit initialises before any code
+    // of the process runs.
+    let dark = unsafe { NSAppearanceNameDarkAqua };
+    column.setAppearance(NSAppearance::appearanceNamed(dark).as_deref());
+    let plate = plate(mtm);
+    content.addSubview_positioned_relativeTo(&plate, NSWindowOrderingMode::Below, Some(column));
+    let bottom = column.bottomAnchor().constraintEqualToAnchor_constant(
+        &content.bottomAnchor(),
+        -(PLATE_FROM_BOTTOM + PLATE_PADDING),
+    );
+    bottom.setActive(true);
+    for pin in [
+        plate
+            .topAnchor()
+            .constraintEqualToAnchor_constant(&column.topAnchor(), -PLATE_PADDING),
+        plate
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&column.bottomAnchor(), PLATE_PADDING),
+        plate
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&column.leadingAnchor(), -PLATE_PADDING),
+        plate
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&column.trailingAnchor(), PLATE_PADDING),
+    ] {
+        pin.setActive(true);
+    }
+    Framed { plate, bottom }
+}
+
 /// An empty borderless panel above everything, on every space.
-fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
+pub(super) fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
     let this = BreakPanel::alloc(mtm).set_ivars(());
     let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
     // SAFETY: the signature is that of `NSPanel`'s initialiser.
@@ -121,6 +195,12 @@ pub struct Panel {
     appearance: Appearance,
     window: Retained<BreakPanel>,
     backdrop: Option<Retained<NSView>>,
+    /// `None` for the Simple theme, and once a theme has failed.
+    stage: Option<Stage>,
+    column: Retained<NSStackView>,
+    /// Holds the controls in the middle, while they are not on the plate.
+    centered: Option<Retained<NSLayoutConstraint>>,
+    framed: Option<Framed>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
@@ -134,6 +214,9 @@ impl Panel {
     pub fn open(
         overlay: Overlay,
         appearance: Appearance,
+        scene: &Scene,
+        language: Language,
+        loads: &Loads,
         target: &OverlayTarget,
         mtm: MainThreadMarker,
     ) -> Self {
@@ -152,10 +235,22 @@ impl Panel {
                 )
             }
         };
+        let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
         let mut panel = Self {
             overlay,
             appearance,
             backdrop: None,
+            stage: Stage::new(
+                scene,
+                language,
+                bounds,
+                window.backingScaleFactor(),
+                loads,
+                mtm,
+            ),
+            column: NSStackView::new(mtm),
+            centered: None,
+            framed: None,
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
@@ -170,13 +265,13 @@ impl Panel {
         panel
     }
 
-    fn lay_out(&self, mtm: MainThreadMarker) {
+    fn lay_out(&mut self, mtm: MainThreadMarker) {
         let buttons = NSStackView::new(mtm);
         buttons.setSpacing(16.0);
         for button in [&self.postpone, &self.skip, &self.end_early] {
             buttons.addArrangedSubview(button);
         }
-        let column = NSStackView::new(mtm);
+        let column = self.column.clone();
         column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         column.setAlignment(NSLayoutAttribute::CenterX);
         column.setSpacing(24.0);
@@ -193,16 +288,60 @@ impl Panel {
         let Some(content) = self.window.contentView() else {
             return;
         };
+        if let Some(stage) = &self.stage {
+            content.addSubview(stage.view());
+        }
         column.setTranslatesAutoresizingMaskIntoConstraints(false);
         content.addSubview(&column);
         column
             .centerXAnchor()
             .constraintEqualToAnchor(&content.centerXAnchor())
             .setActive(true);
-        column
+        let centered = column
             .centerYAnchor()
-            .constraintEqualToAnchor(&content.centerYAnchor())
-            .setActive(true);
+            .constraintEqualToAnchor(&content.centerYAnchor());
+        centered.setActive(true);
+        self.centered = Some(centered);
+        if self.stage.as_ref().is_some_and(Stage::ready) {
+            self.frame(mtm);
+        }
+    }
+
+    fn frame(&mut self, mtm: MainThreadMarker) {
+        if self.framed.is_none()
+            && let Some(centered) = &self.centered
+            && let Some(content) = self.window.contentView()
+        {
+            centered.setActive(false);
+            self.framed = Some(frame_controls(&content, &self.column, mtm));
+        }
+    }
+
+    /// Takes the controls off the plate, back to the middle.
+    fn unframe(&mut self) {
+        if let Some(framed) = self.framed.take()
+            && let Some(centered) = &self.centered
+        {
+            framed.remove(&self.column);
+            centered.setActive(true);
+        }
+    }
+
+    /// Brings in what the theme waits for, or makes the screen Simple when
+    /// that cannot be shown.
+    pub fn take_loaded(&mut self, loaded: &Loaded, mtm: MainThreadMarker) {
+        let Some(stage) = &mut self.stage else {
+            return;
+        };
+        match stage.take(loaded) {
+            Arrival::Other => {}
+            Arrival::Shown => self.frame(mtm),
+            Arrival::Failed => {
+                stage.view().removeFromSuperview();
+                self.stage = None;
+                self.unframe();
+            }
+        }
     }
 
     pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
@@ -273,8 +412,10 @@ impl Panel {
     }
 
     /// Fades the overlay out. Clicks and keys reach the other apps at once.
-    /// The window goes away on a timer, whether or not the fade ran.
-    pub fn close(&self) {
+    /// The window goes away on a timer, whether or not the fade ran, and the
+    /// theme's view is released with it.
+    pub fn close(&mut self) {
+        let stage = self.stage.take();
         let on_screen = self
             .window
             .occlusionState()
@@ -287,8 +428,10 @@ impl Panel {
         self.window.orderFrontRegardless();
         animate_alpha(&self.window, 0.0, fade);
         let window = self.window.clone();
+        let stage = Cell::new(stage);
         timer::schedule(self.window.mtm(), fade, Repeat::Once, move |_| {
             window.orderOut(None);
+            drop(stage.take());
         });
     }
 }

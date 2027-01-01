@@ -22,6 +22,10 @@ impl Rest {
         }
     }
 
+    pub fn since(&self) -> Timestamp {
+        self.since
+    }
+
     /// Follows the wall clock when it is set to another time.
     pub fn shift(&mut self, by: SignedDuration) {
         self.since = self.since.checked_add(by).unwrap_or(self.since);

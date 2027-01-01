@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod conditions;
 pub mod config;
 pub mod displays;
@@ -7,4 +8,6 @@ pub mod idle;
 pub mod limits;
 pub mod schedule;
 pub mod store;
+pub mod theme;
 pub mod url;
+pub mod usage_store;

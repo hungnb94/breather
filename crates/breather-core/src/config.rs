@@ -18,7 +18,7 @@ pub use break_config::{
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -38,6 +38,33 @@ pub struct General {
     pub language: Option<Language>,
     #[serde(default, skip_serializing_if = "Hotkeys::is_empty")]
     pub hotkeys: Hotkeys,
+    #[serde(default, skip_serializing_if = "ActivityOptions::is_default")]
+    pub activity: ActivityOptions,
+}
+
+/// What is written down about the use of the Mac, on this Mac only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivityOptions {
+    /// Whether breaks are logged.
+    pub log: bool,
+    /// Whether the time in each app is counted.
+    pub apps: bool,
+}
+
+impl ActivityOptions {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for ActivityOptions {
+    fn default() -> Self {
+        Self {
+            log: true,
+            apps: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +111,7 @@ impl Default for General {
             hide_dock_icon: true,
             language: None,
             hotkeys: Hotkeys::default(),
+            activity: ActivityOptions::default(),
         }
     }
 }

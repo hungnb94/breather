@@ -1,12 +1,14 @@
+pub(crate) mod atomic;
 mod migration;
 mod recovery;
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError};
+use atomic::write_atomically;
 
 pub use recovery::LoadNotice;
 
@@ -24,7 +26,7 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Self::Encode(source) => write!(f, "cannot encode the configuration: {source}"),
+            Self::Encode(source) => write!(f, "cannot encode the file: {source}"),
             Self::Invalid(source) => write!(f, "invalid configuration: {source}"),
         }
     }
@@ -62,26 +64,9 @@ impl ConfigStore {
         config.validate().map_err(StoreError::Invalid)?;
         let bytes = serde_json::to_vec_pretty(config).map_err(StoreError::Encode)?;
         fs::create_dir_all(&self.dir).map_err(|source| io_error(&self.dir, source))?;
-        self.write_atomically(&self.dir.join(PRIMARY), &bytes)?;
-        self.write_atomically(&self.dir.join(BACKUP), &bytes)
+        write_atomically(&self.dir.join(PRIMARY), &bytes)?;
+        write_atomically(&self.dir.join(BACKUP), &bytes)
     }
-
-    fn write_atomically(&self, target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-        let mut temporary = target.as_os_str().to_owned();
-        temporary.push(".tmp");
-        let write = || -> io::Result<()> {
-            let mut file = File::create(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            fs::rename(&temporary, target)?;
-            sync_dir(&self.dir)
-        };
-        write().map_err(|source| io_error(target, source))
-    }
-}
-
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
 }
 
 fn io_error(path: &Path, source: io::Error) -> StoreError {
@@ -288,6 +273,27 @@ mod tests {
         assert_eq!(
             fs::read(dir.path().join("config.v2.json")).unwrap(),
             VERSION_2
+        );
+    }
+
+    const VERSION_3: &[u8] = include_bytes!("../tests/fixtures/config-v3.json");
+
+    #[test]
+    fn a_version_3_file_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_3).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.config.rules.len(), 2);
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_3).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v3.json")).unwrap(),
+            VERSION_3
         );
     }
 

@@ -1,11 +1,14 @@
 use jiff::{ZonedDateTime, civil};
+use serde::{Deserialize, Serialize};
 
 use crate::config::Limit;
 
 /// How often one action was used on one break: since its current occurrence
-/// began, in this clock hour and on this local day. Kept in memory only.
-#[derive(Debug, Clone, Copy, Default)]
+/// began, in this clock hour and on this local day.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    // A restart makes a new occurrence of every break.
+    #[serde(skip)]
     occurrence: u32,
     hour: Option<((civil::Date, i8), u32)>,
     day: Option<(civil::Date, u32)>,

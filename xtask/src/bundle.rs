@@ -172,6 +172,23 @@ mod tests {
     }
 
     #[test]
+    fn the_app_asks_for_nothing_a_web_theme_could_use() {
+        let plist = info_plist();
+
+        for key in [
+            "NSCameraUsageDescription",
+            "NSMicrophoneUsageDescription",
+            "NSLocation",
+            "NSAppTransportSecurity",
+        ] {
+            assert!(!plist.contains(key), "{key}");
+            for reasons in &REASONS {
+                assert!(!info_strings(reasons).contains(key), "{key}");
+            }
+        }
+    }
+
+    #[test]
     fn every_language_says_why_scripts_control_other_apps() {
         for reasons in &REASONS {
             assert!(info_strings(reasons).contains("\"NSAppleEventsUsageDescription\""));

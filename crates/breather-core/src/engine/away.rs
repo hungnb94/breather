@@ -26,10 +26,11 @@ impl Engine {
             .max(slept);
         self.finish_if_over(now, effects);
         self.end_expired_pause(now);
-        self.follow_rest(now, absent);
+        self.follow_rest(now, absent, effects);
         for slot in &mut self.slots {
             slot.end_rest(now_at);
         }
+        self.close_natural_break(now, effects);
         self.look_up_fixed_times(now, |_, schedule, due| {
             due <= now_at && !matches!(schedule, Schedule::Once { .. })
         });
@@ -49,6 +50,9 @@ impl Engine {
             }
             if let Some(rest) = &mut slot.rest {
                 rest.shift(shift);
+            }
+            if let Some(stood_in) = &mut slot.stood_in {
+                stood_in.since = moved(stood_in.since);
             }
             slot.rest_floor = moved(slot.rest_floor);
             slot.asking_since = slot.asking_since.map(moved);

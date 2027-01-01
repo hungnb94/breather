@@ -1,18 +1,25 @@
 use jiff::SignedDuration;
 
 use super::*;
+use crate::activity::{Outcome, Record};
 use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
-    Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
-    Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
+    Action, ActionKind, AppliesTo, Background, CalendarFilter, Condition, EventEdge, HotkeyAction,
+    Limit, Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
 };
+use crate::theme::{ThemeChoice, ThemeId, ThemeOrder};
 use crate::url::Request;
+use crate::usage_store::UsageFile;
 
 pub(super) struct Harness {
     pub engine: Engine,
     pub now: ZonedDateTime,
     /// The last menu the engine reported; `send` takes it out of the effects.
     pub menu: Option<MenuView>,
+    /// The last counts to save, taken out of the effects in the same way.
+    pub usage: Option<UsageFile>,
+    /// Every record logged so far, taken out of the effects too.
+    pub log: Vec<Record>,
 }
 
 impl Harness {
@@ -27,6 +34,8 @@ impl Harness {
             engine,
             now,
             menu: None,
+            usage: None,
+            log: Vec::new(),
         }
     }
 
@@ -37,8 +46,19 @@ impl Harness {
 
     pub fn send(&mut self, event: Event) -> Vec<Effect> {
         let mut effects = self.engine.handle(&self.now, event);
+        effects.retain(|effect| match effect {
+            Effect::Log(record) => {
+                self.log.push(record.clone());
+                false
+            }
+            _ => true,
+        });
         if let Some(Effect::MenuChanged(menu)) = effects.last() {
             self.menu = Some(menu.clone());
+            effects.pop();
+        }
+        if let Some(Effect::SaveUsage(usage)) = effects.last() {
+            self.usage = Some(usage.clone());
             effects.pop();
         }
         effects
@@ -287,6 +307,23 @@ fn command(harness: &mut Harness, command: Command) -> Vec<Effect> {
 }
 
 #[test]
+fn a_random_background_is_one_color_for_a_break_and_another_for_the_next() {
+    let (mut harness, first) = on_break(|b| b.appearance.background = Background::RandomColor);
+    harness.skip_ahead(1);
+    let later = running_view(&harness.tick());
+    harness.run(29);
+    harness.skip_ahead(60);
+    let next = running_view(&harness.tick());
+
+    let color = |view: &BreakView| match view.appearance.background {
+        Background::Color { color } => color,
+        other => panic!("a color is drawn, not {other:?}"),
+    };
+    assert_eq!(color(&later), color(&first));
+    assert_ne!(color(&next), color(&first));
+}
+
+#[test]
 fn postpone_brings_the_break_back_after_the_set_minutes() {
     let (mut harness, _) = on_break(|b| b.controls.postpone_minutes = 3);
 
@@ -304,6 +341,63 @@ fn skip_ends_the_break_and_counts_the_full_interval() {
     command(&mut harness, Command::Skip);
 
     assert_eq!(harness.run(60), log(&[(60, "show a")]));
+}
+
+#[test]
+fn todays_counts_and_used_up_limits_survive_a_restart() {
+    let (mut harness, _) = on_break(|b| {
+        b.show_counts = true;
+        b.controls.skip_limit.per_day = Some(1);
+    });
+    command(&mut harness, Command::Skip);
+    let saved = harness.usage.clone().expect("the skip was saved");
+
+    let mut restarted = Harness::new(harness.engine.config().clone());
+    restarted.engine.restore_usage(&saved);
+    restarted.skip_ahead(120);
+    let view = running_view(&restarted.tick());
+
+    assert_eq!(view.skip, Button::Disabled);
+    assert_eq!(view.counts.map(|counts| counts.skipped), Some(1));
+}
+
+#[test]
+fn removing_a_break_saves_the_counts_without_it() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (20, 30)]));
+    let mut changed = harness.engine.config().clone();
+    changed.remove_break(BreakId(2));
+
+    harness.send(Event::ConfigChanged(changed));
+
+    let saved = harness.usage.expect("the counts were saved");
+    let ids: Vec<_> = saved.breaks.iter().map(|kept| kept.id).collect();
+    assert_eq!(ids, [BreakId(1)]);
+}
+
+#[test]
+fn themes_take_turns_and_go_on_after_a_restart() {
+    let themes = ThemeChoice {
+        themes: vec![ThemeId::new("clock"), ThemeId::new("reminders")],
+        order: ThemeOrder::InTurn,
+    };
+    let (mut harness, first) = on_break(|b| b.themes = themes);
+    harness.run(30);
+    harness.skip_ahead(60);
+    let second = running_view(&harness.tick());
+
+    let mut restarted = Harness::new(harness.engine.config().clone());
+    restarted
+        .engine
+        .restore_usage(&harness.usage.expect("the turn was saved"));
+    restarted.skip_ahead(60);
+    let third = running_view(&restarted.tick());
+
+    let shown = [first, second, third].map(|view| (view.look.theme, view.look.round));
+    let turn = |id, round| (ThemeId::new(id), round);
+    assert_eq!(
+        shown,
+        [turn("clock", 0), turn("reminders", 0), turn("clock", 1)]
+    );
 }
 
 #[test]
@@ -1816,4 +1910,163 @@ fn a_script_asked_later_does_not_make_the_break_wait_longer() {
     assert_eq!(asked(&harness.tick()), [(below, 2)]);
 
     assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+fn logged(harness: &Harness) -> Vec<(String, u32, Outcome)> {
+    let records = harness.log.iter();
+    records
+        .map(|record| (record.name.clone(), record.secs, record.outcome))
+        .collect()
+}
+
+fn entry(name: &str, secs: u32, outcome: Outcome) -> (String, u32, Outcome) {
+    (name.to_owned(), secs, outcome)
+}
+
+#[test]
+fn a_break_is_logged_with_the_time_it_was_on_screen() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.allow_end_early = true;
+    let mut harness = Harness::new(config);
+
+    harness.run(630);
+    harness.send(Event::Command(Command::StartNext));
+    harness.skip_ahead(7);
+    harness.send(Event::Command(Command::EndEarly));
+
+    assert_eq!(
+        logged(&harness),
+        [
+            entry("a", 30, Outcome::Completed),
+            entry("a", 7, Outcome::EndedEarly)
+        ]
+    );
+    let first = &harness.log[0];
+    assert_eq!(first.start, "2027-01-04T09:10:00".parse().unwrap());
+    assert_eq!(first.offset_secs, 0);
+}
+
+#[test]
+fn putting_off_and_skipping_are_logged_on_screen_and_off_it() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+
+    harness.send(Event::Command(Command::StartNext));
+    harness.skip_ahead(3);
+    harness.send(Event::Command(Command::Postpone));
+    harness.send(Event::Command(Command::StartNext));
+    harness.skip_ahead(4);
+    harness.send(Event::Command(Command::Skip));
+    harness.send(Event::Command(Command::PostponeNext));
+    harness.send(Event::Command(Command::SkipNext));
+
+    assert_eq!(
+        logged(&harness),
+        [
+            entry("a", 3, Outcome::Postponed),
+            entry("a", 4, Outcome::Skipped),
+            entry("a", 0, Outcome::Postponed),
+            entry("a", 0, Outcome::Skipped)
+        ]
+    );
+}
+
+#[test]
+fn a_break_cut_short_by_quitting_is_logged_once() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.send(Event::Command(Command::StartNext));
+    harness.skip_ahead(5);
+
+    assert_eq!(harness.send(Event::Quitting), []);
+    assert_eq!(harness.send(Event::Quitting), []);
+
+    assert_eq!(logged(&harness), [entry("a", 5, Outcome::EndedEarly)]);
+}
+
+#[test]
+fn quitting_counts_a_break_that_stayed_past_its_time() {
+    let mut harness = staying(true);
+    let completions =
+        |harness: &Harness| harness.usage.as_ref().expect("saved").breaks[0].completions;
+    let before = completions(&harness);
+    harness.skip_ahead(40);
+
+    assert_eq!(harness.send(Event::Quitting), []);
+
+    assert_ne!(completions(&harness), before);
+    assert_eq!(logged(&harness), [entry("a", 40, Outcome::Completed)]);
+}
+
+#[test]
+fn a_replaced_or_removed_break_ended_early() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (9, 600)]));
+    harness.run(605);
+    let mut config = harness.engine.config().clone();
+    config.breaks.remove(0);
+    harness.send(Event::ConfigChanged(config));
+
+    assert_eq!(
+        logged(&harness),
+        [
+            entry("b", 60, Outcome::EndedEarly),
+            entry("a", 5, Outcome::EndedEarly)
+        ]
+    );
+}
+
+#[test]
+fn a_break_that_ran_out_during_sleep_is_logged_to_its_end() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.send(Event::Command(Command::StartNext));
+
+    sleep(&mut harness, 3600);
+
+    assert_eq!(logged(&harness), [entry("a", 30, Outcome::Completed)]);
+}
+
+#[test]
+fn a_natural_break_is_logged_once_when_the_rest_is_over() {
+    let mut config = config_of(&[(60, 30), (20, 10)]);
+    config.breaks[0].natural_break = NaturalBreak::ResetAfter { minutes: 2 };
+    config.breaks[1].natural_break = NaturalBreak::ResetAfter { minutes: 1 };
+    let mut harness = Harness::new(config);
+
+    for idle in 1..=300 {
+        harness.skip_ahead(1);
+        harness.send(Event::Tick {
+            idle: Duration::from_secs(idle),
+        });
+    }
+    assert_eq!(logged(&harness), []);
+    harness.skip_ahead(1);
+    harness.tick();
+    harness.tick();
+
+    // Without input up to the second of the tick that saw it again.
+    assert_eq!(logged(&harness), [entry("a", 301, Outcome::NaturalBreak)]);
+    assert_eq!(harness.log[0].start, "2027-01-04T09:00:00".parse().unwrap());
+}
+
+#[test]
+fn a_rest_too_short_for_any_break_is_not_logged() {
+    let mut config = config_of(&[(60, 30)]);
+    config.breaks[0].natural_break = NaturalBreak::ResetAfter { minutes: 2 };
+    let mut harness = Harness::new(config);
+
+    sleep(&mut harness, 60);
+    harness.tick();
+
+    assert_eq!(logged(&harness), []);
+}
+
+#[test]
+fn nothing_is_logged_while_the_log_is_off() {
+    let mut config = config_of(&[(10, 30)]);
+    config.general.activity.log = false;
+    let mut harness = Harness::new(config);
+
+    harness.run(630);
+    harness.send(Event::Command(Command::SkipNext));
+
+    assert_eq!(logged(&harness), []);
+    assert!(harness.usage.is_some());
 }

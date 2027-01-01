@@ -2,6 +2,7 @@ pub mod apps;
 pub mod calendar;
 pub mod clock;
 pub mod conditions;
+pub mod front_app;
 pub mod full_screen;
 pub mod hotkeys;
 pub mod idle;

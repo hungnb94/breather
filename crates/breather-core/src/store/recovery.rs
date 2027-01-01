@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::atomic::{unused_path, write_atomically};
 use super::{BACKUP, ConfigStore, Loaded, PRIMARY, StoreError, io_error, migration};
 use crate::config::{CONFIG_VERSION, Config};
 
@@ -76,26 +77,16 @@ impl ConfigStore {
     }
 
     fn keep_original(&self, version: u32, bytes: &[u8]) -> Result<(), StoreError> {
-        let path = self.unused_path(&format!("config.v{version}"));
-        self.write_atomically(&path, bytes)
+        let path = unused_path(&self.dir, &format!("config.v{version}"));
+        write_atomically(&path, bytes)
     }
 
     fn set_aside(&self, name: &str) -> Result<PathBuf, StoreError> {
-        let target = self.unused_path(&format!("config.corrupt-{}", Timestamp::now().as_second()));
+        let stem = format!("config.corrupt-{}", Timestamp::now().as_second());
+        let target = unused_path(&self.dir, &stem);
         let source = self.dir.join(name);
         fs::rename(&source, &target).map_err(|error| io_error(&source, error))?;
         Ok(target)
-    }
-
-    /// `<stem>.json`, or `<stem>-<n>.json` when that name is taken.
-    pub(super) fn unused_path(&self, stem: &str) -> PathBuf {
-        let mut path = self.dir.join(format!("{stem}.json"));
-        let mut attempt = 1_u32;
-        while path.exists() {
-            path = self.dir.join(format!("{stem}-{attempt}.json"));
-            attempt += 1;
-        }
-        path
     }
 }
 

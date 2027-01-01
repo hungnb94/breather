@@ -1,9 +1,13 @@
+mod app_time;
+mod log;
 mod queue;
 mod saver;
+mod themes;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use breather_core::config::{
@@ -12,9 +16,10 @@ use breather_core::config::{
 };
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
-use breather_core::store::ConfigStore;
+use breather_core::theme::library::Library;
 use breather_core::url::{self, Request};
 use jiff::SignedDuration;
+use jiff::civil::Date;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
@@ -23,7 +28,7 @@ use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_str
 use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
-use crate::overlay::Overlays;
+use crate::overlay::{Overlays, STAGE_LOADED};
 use crate::settings::Settings;
 use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
@@ -32,8 +37,13 @@ use crate::system::hotkeys::GlobalHotkeys;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
 use crate::system::{self, idle, login_item, screens};
+use app_time::{AppTimer, LONGEST_UNCOUNTED};
+pub use log::ReadLog;
+use log::{FromLog, LOG_READ};
 use queue::EventQueue;
 use saver::Saver;
+pub use saver::{Logged, Stores};
+use themes::{THEME_COPIED, THEME_REMOVED, Themes};
 
 // A smaller step is the wall clock being kept in sync.
 const CLOCK_JUMP: Duration = Duration::from_secs(2);
@@ -55,7 +65,11 @@ pub struct Runtime {
     queue: EventQueue<Event>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
+    themes: Themes,
+    web_rules: PathBuf,
     save_failures: Receiver<String>,
+    /// What the writer says about the log.
+    logs: (Sender<FromLog>, Receiver<FromLog>),
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
     overlays: RefCell<Option<Overlays>>,
@@ -64,6 +78,9 @@ pub struct Runtime {
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
+    /// The day on which the log was last rid of old records.
+    pruned_on: Cell<Option<Date>>,
+    app_timer: RefCell<Option<AppTimer>>,
     actions: Actions,
     hotkeys: OnceCell<GlobalHotkeys>,
     /// The configured shortcuts that could not be taken.
@@ -75,9 +92,11 @@ pub struct Runtime {
 impl Runtime {
     /// Writes the configuration once, which creates it on a first run and
     /// replaces a file that was recovered.
-    pub fn new(engine: Engine, store: ConfigStore, language: Language) -> Rc<Self> {
+    pub fn new(engine: Engine, stores: Stores, library: Library, language: Language) -> Rc<Self> {
         let (failed, save_failures) = mpsc::channel();
-        let saver = Saver::start(store, move |error| {
+        let themes = Themes::new(stores.themes.clone(), library);
+        let web_rules = stores.web_rules.clone();
+        let saver = Saver::start(stores, move |error| {
             if failed.send(error).is_ok() {
                 announce_save_failure();
             }
@@ -88,13 +107,18 @@ impl Runtime {
             queue: EventQueue::default(),
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
+            themes,
+            web_rules,
             save_failures,
+            logs: mpsc::channel(),
             menu_bar: RefCell::default(),
             language: Cell::new(language),
             overlays: RefCell::default(),
             settings: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
+            pruned_on: Cell::new(None),
+            app_timer: RefCell::default(),
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
             refused_hotkeys: RefCell::default(),
@@ -112,6 +136,7 @@ impl Runtime {
             }
         });
         conditions.watch(self.engine.borrow().config().needs());
+        self.follow_app_time(mtm);
         self.conditions.replace(Some(conditions));
         let runtime = Rc::downgrade(self);
         presence::observe(mtm, move |signal| {
@@ -122,9 +147,23 @@ impl Runtime {
         self.when_posted(mtm, ns_string!(SAVE_FAILED), |runtime| {
             runtime.report_save_failures();
         });
+        self.when_posted(mtm, ns_string!(LOG_READ), |runtime| {
+            runtime.take_log_answers();
+        });
         self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
             runtime.actions.collect_reports();
             runtime.show_failures();
+        });
+        self.when_posted(mtm, ns_string!(STAGE_LOADED), |runtime| {
+            if let Some(overlays) = runtime.overlays.borrow().as_ref() {
+                overlays.show_loaded();
+            }
+        });
+        self.when_posted(mtm, ns_string!(THEME_COPIED), |runtime| {
+            runtime.take_copies();
+        });
+        self.when_posted(mtm, ns_string!(THEME_REMOVED), |runtime| {
+            runtime.take_removals();
         });
         self.when_posted(mtm, ns_string!(SCRIPT_CHECKED), |runtime| {
             runtime.take_script_answers();
@@ -239,6 +278,7 @@ impl Runtime {
         let now = Mark::now();
         let event = match signal {
             Signal::Away => {
+                self.end_preview();
                 self.away_mark.set(self.away_mark.get().or(Some(now)));
                 Event::Away
             }
@@ -258,6 +298,11 @@ impl Runtime {
             && let Some(conditions) = self.conditions.borrow_mut().as_mut()
         {
             conditions.refresh_calendar();
+        }
+        match signal {
+            Signal::Away => self.meter_app_time(|meter, at, idle| meter.set_away(at, idle, true)),
+            Signal::Woke => self.meter_app_time(|meter, at, idle| meter.set_away(at, idle, false)),
+            Signal::ClockChanged => self.meter_app_time(|meter, at, _| meter.skip_to(at)),
         }
         self.read_conditions();
         self.dispatch(event);
@@ -282,7 +327,8 @@ impl Runtime {
     }
 
     pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
-        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), mtm);
+        let web_rules = self.web_rules.clone();
+        let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), web_rules, mtm);
         self.overlays.replace(Some(overlays));
     }
 
@@ -369,6 +415,9 @@ impl Runtime {
         };
         let now = self.engine.borrow().config().general.clone();
         let settings = self.settings.borrow().clone();
+        if before.activity.apps != now.activity.apps {
+            self.follow_app_time(mtm);
+        }
         if before.hotkeys != now.hotkeys {
             self.take_hotkeys();
         }
@@ -457,6 +506,8 @@ impl Runtime {
 
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
+        self.prune_daily();
+        self.meter_app_time(|meter, at, idle| meter.count(at, idle));
         self.read_conditions();
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
@@ -480,7 +531,7 @@ impl Runtime {
     }
 
     /// Writes any pending change. Call before the process exits.
-    pub fn shut_down(&self) {
+    pub fn shut_down(self: &Rc<Self>) {
         let settings = self.settings.borrow().clone();
         if let Some(settings) = settings {
             settings.flush();
@@ -489,6 +540,9 @@ impl Runtime {
             self.actions.stop_sounds(mtm);
         }
         self.actions.stop_scripts();
+        self.save_app_time();
+        // The log gets the break that quitting cuts short.
+        self.dispatch(Event::Quitting);
         drop(self.saver.take());
         self.report_save_failures();
     }
@@ -521,17 +575,35 @@ impl Runtime {
                     settings.config_saved();
                 }
             }
+            Effect::SaveUsage(usage) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.save_usage(usage);
+                }
+            }
+            Effect::Log(record) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.record(record);
+                }
+            }
             Effect::MenuChanged(view) => {
                 if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
                     menu_bar.show(view);
                 }
             }
-            Effect::ShowBreak(view) | Effect::UpdateBreak(view) => {
+            Effect::ShowBreak(view) => {
+                self.meter_app_time(|meter, at, idle| meter.set_break(at, idle, true));
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
-                    overlays.show(view);
+                    let scene = self.library().scene(&view.look, self.language.get());
+                    overlays.open(view, scene);
+                }
+            }
+            Effect::UpdateBreak(view) => {
+                if let Some(overlays) = self.overlays.borrow().as_ref() {
+                    overlays.update(view);
                 }
             }
             Effect::EndBreak(_) => {
+                self.meter_app_time(|meter, at, idle| meter.set_break(at, idle, false));
                 if let Some(overlays) = self.overlays.borrow().as_ref() {
                     overlays.end();
                 }
@@ -599,7 +671,9 @@ impl Runtime {
         if let Some(previous) = self.timer.take() {
             previous.invalidate();
         }
-        let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
+        let uncounted = self.app_timer.borrow().is_some() && self.away_mark.get().is_none();
+        let wakeup = self.engine.borrow().next_wakeup(&clock::now());
+        let Some(wakeup) = wakeup.or(uncounted.then_some(LONGEST_UNCOUNTED)) else {
             return;
         };
         let Some(mtm) = MainThreadMarker::new() else {

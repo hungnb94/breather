@@ -3,6 +3,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
+use crate::activity::Outcome;
 use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
 use crate::url::Request;
@@ -97,10 +98,10 @@ impl Engine {
             }
             Command::PostponeNext => self.postpone_next(now, effects),
             Command::SkipNext => self.skip_next(now, effects),
-            Command::Pause(length) => self.pause_for(length, now),
+            Command::Pause(length) => self.pause_for(length, now, effects),
             Command::Resume => self.resume(now),
             Command::TogglePause if self.pause.is_some() => self.resume(now),
-            Command::TogglePause => self.pause_for(None, now),
+            Command::TogglePause => self.pause_for(None, now, effects),
             Command::Reset => {
                 for index in 0..self.slots.len() {
                     self.slots[index].skipped = None;
@@ -128,6 +129,7 @@ impl Engine {
             Command::Postpone => self.postpone_running(index, now, effects),
             Command::Skip => {
                 self.slots[index].skips.record(now);
+                self.usage_changed = true;
                 self.finish(now, Timing::Skipped, effects);
             }
             _ => self.finish(now, Timing::End, effects),
@@ -135,10 +137,13 @@ impl Engine {
     }
 
     fn postpone_running(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
-        self.running = None;
+        if let Some(ended) = self.running.take() {
+            self.log_ended(&ended, Outcome::Postponed, now, effects);
+        }
         let delay = self.postpone_delay(index);
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
+        self.usage_changed = true;
         let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
         slot.postponed = Some(Postponed::Length);
@@ -188,12 +193,14 @@ impl Engine {
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
+        self.usage_changed = true;
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
         slot.due = slot
             .due
             .and_then(|due| due.max(from).checked_add(delay).ok());
+        self.log_unshown(index, Outcome::Postponed, now, effects);
         self.run_actions(index, Timing::Postponed, effects);
     }
 
@@ -215,8 +222,10 @@ impl Engine {
         let Some(due) = self.slots[index].due.map(|due| due.max(from)) else {
             return;
         };
+        self.log_unshown(index, Outcome::Skipped, now, effects);
         let slot = &mut self.slots[index];
         slot.skips.record(now);
+        self.usage_changed = true;
         slot.next_occurrence();
         slot.postponed = None;
         let entry = &mut self.config.breaks[index];
@@ -236,7 +245,13 @@ impl Engine {
         self.run_actions(index, Timing::Skipped, effects);
     }
 
-    fn pause_for(&mut self, length: Option<Duration>, now: &ZonedDateTime) {
+    fn pause_for(
+        &mut self,
+        length: Option<Duration>,
+        now: &ZonedDateTime,
+        effects: &mut Vec<Effect>,
+    ) {
+        self.close_natural_break(now, effects);
         let now = now.timestamp();
         let since = self.pause.map_or(now, |pause| pause.since);
         let until = length.and_then(|length| now.checked_add(length).ok());

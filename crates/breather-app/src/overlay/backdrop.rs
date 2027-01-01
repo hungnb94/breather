@@ -1,4 +1,4 @@
-use breather_core::config::{Appearance, Background, Rgb};
+use breather_core::config::{Appearance, Background, DEFAULT_COLOR, Rgb};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -12,7 +12,14 @@ use objc2_foundation::NSRect;
 /// countdown and the buttons stay solid.
 pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -> Retained<NSView> {
     let alpha = f64::from(appearance.opacity) / 100.0;
-    match appearance.background {
+    // The engine draws the color of a random background before it gets here.
+    let background = match appearance.background {
+        Background::RandomColor => Background::Color {
+            color: DEFAULT_COLOR,
+        },
+        chosen => chosen,
+    };
+    match background {
         Background::Color { color } => {
             let view = NSBox::initWithFrame(NSBox::alloc(mtm), frame);
             view.setBoxType(NSBoxType::Custom);
@@ -26,7 +33,7 @@ pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -
             ));
             Retained::into_super(view)
         }
-        Background::Blur => {
+        Background::Blur | Background::RandomColor => {
             let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
             view.setMaterial(NSVisualEffectMaterial::FullScreenUI);
             view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);

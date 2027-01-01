@@ -1,4 +1,5 @@
 use super::{AppliesTo, BreakConfig, BreakId, Config};
+use crate::theme::{ThemeChoice, ThemeId};
 
 impl Config {
     /// Appends a break with the Normal defaults and returns its id.
@@ -65,6 +66,17 @@ impl Config {
         true
     }
 
+    /// Takes a removed theme from every break. One left without a theme is
+    /// Simple again.
+    pub fn forget_theme(&mut self, theme: &ThemeId) {
+        for entry in &mut self.breaks {
+            entry.themes.themes.retain(|kept| kept != theme);
+            if entry.themes.themes.is_empty() {
+                entry.themes.themes = ThemeChoice::default().themes;
+            }
+        }
+    }
+
     pub fn break_by_id(&self, id: BreakId) -> Option<&BreakConfig> {
         self.breaks.iter().find(|entry| entry.id == id)
     }
@@ -109,6 +121,20 @@ mod tests {
         assert!(config.remove_break(copy));
         assert!(!config.remove_break(copy));
         assert_eq!(names(&config), ["Normal", "Micro", "Walk"]);
+    }
+
+    #[test]
+    fn a_forgotten_theme_leaves_every_break_with_one_to_show() {
+        let mut config = Config::default();
+        let theme = ThemeId::new("u1");
+        let kept = ThemeId::new("clock");
+        config.breaks[0].themes.themes = vec![theme.clone(), kept.clone()];
+        config.breaks[1].themes.themes = vec![theme.clone()];
+
+        config.forget_theme(&theme);
+
+        assert_eq!(config.breaks[0].themes.themes, [kept]);
+        assert_eq!(config.breaks[1].themes, ThemeChoice::default());
     }
 
     #[test]
