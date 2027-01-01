@@ -286,9 +286,16 @@ impl Engine {
             } => self.script_answered(rule, check, matched, now.timestamp()),
             Event::Quitting => return self.quit(now),
         }
+        self.settle(now, &mut effects);
+        effects
+    }
+
+    /// Brings what follows from the state up to date, and reports what of it
+    /// changed.
+    fn settle(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         self.settle_waiting(now);
-        self.warn(now, &mut effects);
-        self.follow_prompt(now, &mut effects);
+        self.warn(now, effects);
+        self.follow_prompt(now, effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
         }
@@ -300,7 +307,6 @@ impl Engine {
             self.menu = Some(menu.clone());
             effects.push(Effect::MenuChanged(menu));
         }
-        effects
     }
 
     /// A calendar break follows its events while its time is still ahead. One
