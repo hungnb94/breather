@@ -45,7 +45,10 @@ impl Stage {
         frame: NSRect,
         mtm: MainThreadMarker,
     ) -> Option<Self> {
-        if *scene == Scene::Simple {
+        if matches!(
+            scene,
+            Scene::Simple | Scene::Picture { .. } | Scene::Page { .. } | Scene::Site(_)
+        ) {
             return None;
         }
         let this = StageView::alloc(mtm).set_ivars(());
@@ -56,7 +59,7 @@ impl Stage {
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         match scene {
-            Scene::Simple => {}
+            Scene::Simple | Scene::Picture { .. } | Scene::Page { .. } | Scene::Site(_) => {}
             Scene::Sentence(sentence) => {
                 let label = sentence_label(sentence, frame.size.width, mtm);
                 center_in_band(&view, &label);

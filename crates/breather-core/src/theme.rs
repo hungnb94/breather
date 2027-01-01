@@ -1,10 +1,15 @@
 //! What a break screen shows behind its controls.
 
+pub mod library;
+
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::config::Rgb;
 use crate::i18n::{Key, Language};
 use crate::schedule::Rng;
+use library::PictureFit;
 
 /// The ids of the built-in themes.
 pub const SIMPLE: &str = "simple";
@@ -95,6 +100,17 @@ pub enum Scene {
     Sentence(String),
     Clock,
     Breathing,
+    Picture {
+        path: PathBuf,
+        fit: PictureFit,
+    },
+    /// A page on this Mac, which may read its folder only.
+    Page {
+        folder: PathBuf,
+        file: String,
+    },
+    /// A web page, by its https address.
+    Site(String),
 }
 
 const REMINDER_SENTENCES: [Key; 10] = [
