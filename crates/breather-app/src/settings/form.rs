@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use breather_core::config::{Config, Rgb, Span};
+use breather_core::config::{BreakConfig, BreakId, Config, Rgb, Span};
 use breather_core::i18n::{Key, Language};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
@@ -401,6 +401,13 @@ pub fn seconds_from_civil(at: civil::DateTime, zone: &TimeZone) -> i64 {
 pub fn civil_from_seconds(seconds: i64, zone: &TimeZone) -> Option<civil::DateTime> {
     let at = Timestamp::from_second(seconds - seconds.rem_euclid(60)).ok()?;
     Some(zone.to_datetime(at))
+}
+
+/// Changes the break with `id`, if it is still there.
+pub fn edit_break(config: &mut Config, id: BreakId, change: impl FnOnce(&mut BreakConfig)) {
+    if let Some(entry) = config.break_mut(id) {
+        change(entry);
+    }
 }
 
 pub fn column(mtm: MainThreadMarker) -> Retained<NSStackView> {

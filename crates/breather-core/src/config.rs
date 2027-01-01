@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Language;
 
 pub use break_config::{
-    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, Limit, Minute, NaturalBreak,
-    Rgb, Schedule, ScreenScope, Span,
+    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, Limit, Minute,
+    NaturalBreak, Rgb, Schedule, ScreenScope, Span,
 };
 
 pub const CONFIG_VERSION: u32 = 1;

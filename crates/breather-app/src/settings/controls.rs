@@ -3,7 +3,7 @@ use breather_core::i18n::Key;
 use objc2_app_kit::{NSTextField, NSView};
 use objc2_foundation::NSString;
 
-use super::form::Form;
+use super::form::{Form, edit_break};
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
@@ -63,9 +63,7 @@ fn parse_limit(text: &str) -> Option<Option<u32>> {
 }
 
 fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Controls)) {
-    if let Some(entry) = config.break_mut(id) {
-        change(&mut entry.controls);
-    }
+    edit_break(config, id, |entry| change(&mut entry.controls));
 }
 
 pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {

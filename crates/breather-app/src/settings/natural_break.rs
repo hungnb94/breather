@@ -1,7 +1,7 @@
 use breather_core::config::{BreakConfig, BreakId, Config, NaturalBreak};
 use breather_core::i18n::Key;
 
-use super::form::Form;
+use super::form::{Form, edit_break};
 
 const KINDS: [Key; 4] = [
     Key::NaturalIgnore,
@@ -34,9 +34,9 @@ fn switched(current: NaturalBreak, kind: usize) -> NaturalBreak {
 }
 
 fn set(config: &mut Config, id: BreakId, choice: impl FnOnce(NaturalBreak) -> NaturalBreak) {
-    if let Some(entry) = config.break_mut(id) {
+    edit_break(config, id, |entry| {
         entry.natural_break = choice(entry.natural_break);
-    }
+    });
 }
 
 pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {

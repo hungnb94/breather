@@ -1,16 +1,11 @@
 use breather_core::config::{
-    Appearance, Background, BreakConfig, BreakId, Config, Rgb, ScreenScope,
+    Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, ScreenScope,
 };
 use breather_core::i18n::Key;
 
-use super::form::Form;
+use super::form::{Form, edit_break};
 
 const SCOPES: [ScreenScope; 2] = [ScreenScope::All, ScreenScope::Active];
-const DEFAULT_COLOR: Rgb = Rgb {
-    red: 30,
-    green: 30,
-    blue: 46,
-};
 
 #[derive(Debug, Clone, Copy)]
 enum Fade {
@@ -43,9 +38,7 @@ fn format_seconds(millis: u32) -> String {
 }
 
 fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Appearance)) {
-    if let Some(entry) = config.break_mut(id) {
-        change(&mut entry.appearance);
-    }
+    edit_break(config, id, |entry| change(&mut entry.appearance));
 }
 
 pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
@@ -122,6 +115,7 @@ fn fade_field(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, fad
 #[cfg(test)]
 mod tests {
     use super::*;
+    use breather_core::config::Rgb;
 
     #[test]
     fn seconds_are_read_with_either_decimal_mark() {

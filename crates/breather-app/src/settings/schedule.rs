@@ -3,7 +3,7 @@ use breather_core::i18n::Key;
 use jiff::civil;
 use objc2_app_kit::NSDatePickerElementFlags;
 
-use super::form::{Form, civil_from_seconds, seconds_from_civil};
+use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::system::clock;
 
 const KINDS: [Key; 5] = [
@@ -84,9 +84,7 @@ fn format_minutes(minutes: &[Minute]) -> String {
 }
 
 fn set_schedule(config: &mut Config, entry: &BreakConfig, schedule: Schedule) {
-    if let Some(entry) = config.break_mut(entry.id) {
-        entry.schedule = schedule;
-    }
+    edit_break(config, entry.id, |entry| entry.schedule = schedule);
 }
 
 pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
@@ -97,9 +95,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         config,
         move |config| config.break_by_id(id).map(|entry| entry.duration),
         move |span, config| {
-            if let Some(entry) = config.break_mut(id) {
-                entry.duration = span;
-            }
+            edit_break(config, id, |entry| entry.duration = span);
         },
     );
 
@@ -110,11 +106,11 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         &titles,
         kind_of(&entry.schedule),
         move |kind, config| {
-            if let Some(entry) = config.break_mut(id) {
+            edit_break(config, id, |entry| {
                 // Taken when chosen: the page may have been open for hours.
                 let soon = an_hour_after(clock::now().datetime());
                 entry.schedule = switched(&entry.schedule, kind, soon);
-            }
+            });
         },
     );
 
@@ -203,9 +199,9 @@ fn interval_field(
         config,
         move |config| bound_of(&config.break_by_id(id)?.schedule, bound),
         move |span, config| {
-            if let Some(entry) = config.break_mut(id) {
+            edit_break(config, id, |entry| {
                 set_bound(&mut entry.schedule, bound, span);
-            }
+            });
         },
     );
 }
@@ -221,12 +217,13 @@ fn anchor_popup(form: &mut Form<'_>, entry: &BreakConfig, from: Anchor) {
         let Some(chosen) = ANCHORS.get(index) else {
             return;
         };
-        if let Some(entry) = config.break_mut(id)
-            && let Schedule::Every { from, .. } | Schedule::Random { from, .. } =
+        edit_break(config, id, |entry| {
+            if let Schedule::Every { from, .. } | Schedule::Random { from, .. } =
                 &mut entry.schedule
-        {
-            *from = *chosen;
-        }
+            {
+                *from = *chosen;
+            }
+        });
     });
 }
 

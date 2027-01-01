@@ -106,6 +106,13 @@ pub struct Rgb {
     pub blue: u8,
 }
 
+/// The background of a new break with a color.
+pub const DEFAULT_COLOR: Rgb = Rgb {
+    red: 30,
+    green: 30,
+    blue: 46,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Background {
@@ -168,11 +175,7 @@ impl BreakConfig {
             appearance: Appearance {
                 screens: ScreenScope::All,
                 background: Background::Color {
-                    color: Rgb {
-                        red: 30,
-                        green: 30,
-                        blue: 46,
-                    },
+                    color: DEFAULT_COLOR,
                 },
                 opacity: 92,
                 fade_in_ms: 1000,

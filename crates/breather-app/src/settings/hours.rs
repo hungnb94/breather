@@ -5,7 +5,7 @@ use jiff::civil;
 use jiff::tz::TimeZone;
 use objc2_app_kit::{NSDatePickerElementFlags, NSView};
 
-use super::form::{Form, civil_from_seconds, seconds_from_civil};
+use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::system::clock;
 
 const DAYS: [Key; 7] = [
@@ -36,9 +36,7 @@ fn limited(range: Option<TimeRange>, on: bool) -> Option<TimeRange> {
 }
 
 fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut ActiveHours)) {
-    if let Some(entry) = config.break_mut(id) {
-        change(&mut entry.active_hours);
-    }
+    edit_break(config, id, |entry| change(&mut entry.active_hours));
 }
 
 pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
