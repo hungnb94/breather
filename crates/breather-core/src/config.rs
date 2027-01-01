@@ -1,0 +1,198 @@
+mod break_config;
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub use break_config::{
+    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, Limit, Minute, NaturalBreak,
+    Rgb, Schedule, ScreenScope, Span,
+};
+
+pub const CONFIG_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    pub version: u32,
+    pub breaks: Vec<BreakConfig>,
+    pub general: General,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct General {
+    pub launch_at_login: bool,
+    pub hide_dock_icon: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Duration,
+    Schedule,
+    Opacity,
+    Fade,
+    PostponeMinutes,
+    LockSeconds,
+    NaturalBreak,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    DuplicateId(BreakId),
+    OutOfRange { id: BreakId, field: Field },
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateId(id) => write!(f, "two breaks share the id {}", id.0),
+            Self::OutOfRange { id, field } => {
+                write!(f, "break {}: {field:?} is out of range", id.0)
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            launch_at_login: false,
+            hide_dock_icon: true,
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            breaks: vec![
+                BreakConfig::normal(BreakId(1)),
+                BreakConfig::micro(BreakId(2)),
+            ],
+            general: General::default(),
+        }
+    }
+}
+
+impl Config {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (index, entry) in self.breaks.iter().enumerate() {
+            if self.breaks[..index]
+                .iter()
+                .any(|other| other.id == entry.id)
+            {
+                return Err(ConfigError::DuplicateId(entry.id));
+            }
+            entry.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_run_has_normal_and_micro_breaks_enabled() {
+        let config = Config::default();
+        let summary: Vec<_> = config
+            .breaks
+            .iter()
+            .map(|b| (b.name.as_str(), b.enabled, b.duration, b.schedule.clone()))
+            .collect();
+        let every = |minutes| Schedule::Every {
+            interval: Span::from_minutes(minutes),
+            from: Anchor::BreakEnd,
+        };
+
+        assert_eq!(
+            summary,
+            [
+                ("Normal", true, Span::from_minutes(10), every(60)),
+                ("Micro", true, Span::from_secs(15), every(15)),
+            ]
+        );
+        assert_eq!(config.validate(), Ok(()));
+        assert!(config.general.hide_dock_icon);
+    }
+
+    fn rejected_field(change: impl FnOnce(&mut BreakConfig)) -> Option<Field> {
+        let mut config = Config::default();
+        change(&mut config.breaks[0]);
+        match config.validate() {
+            Err(ConfigError::OutOfRange { field, .. }) => Some(field),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn values_outside_their_range_are_rejected() {
+        let every = |secs| Schedule::Every {
+            interval: Span::from_secs(secs),
+            from: Anchor::BreakStart,
+        };
+
+        assert_eq!(
+            rejected_field(|b| b.duration = Span::from_secs(0)),
+            Some(Field::Duration)
+        );
+        assert_eq!(
+            rejected_field(|b| b.schedule = every(0)),
+            Some(Field::Schedule)
+        );
+        assert_eq!(rejected_field(|b| b.schedule = every(1)), None);
+        assert_eq!(
+            rejected_field(|b| {
+                b.schedule = Schedule::Random {
+                    min: Span::from_minutes(2),
+                    max: Span::from_minutes(1),
+                    from: Anchor::BreakEnd,
+                }
+            }),
+            Some(Field::Schedule)
+        );
+        assert_eq!(
+            rejected_field(|b| b.schedule = Schedule::Hourly { minutes: vec![] }),
+            Some(Field::Schedule)
+        );
+        assert_eq!(
+            rejected_field(|b| b.appearance.opacity = 9),
+            Some(Field::Opacity)
+        );
+        assert_eq!(
+            rejected_field(|b| b.appearance.fade_in_ms = 10_001),
+            Some(Field::Fade)
+        );
+        assert_eq!(
+            rejected_field(|b| b.controls.postpone_minutes = 0),
+            Some(Field::PostponeMinutes)
+        );
+        assert_eq!(
+            rejected_field(|b| b.controls.lock_seconds = 86_401),
+            Some(Field::LockSeconds)
+        );
+        assert_eq!(
+            rejected_field(|b| b.natural_break = NaturalBreak::ResetAfter { minutes: 0 }),
+            Some(Field::NaturalBreak)
+        );
+    }
+
+    #[test]
+    fn duplicate_ids_are_rejected_and_an_empty_list_is_valid() {
+        let mut config = Config::default();
+        config.breaks[1].id = config.breaks[0].id;
+        assert_eq!(config.validate(), Err(ConfigError::DuplicateId(BreakId(1))));
+
+        config.breaks.clear();
+        assert_eq!(config.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_minute_past_59_is_rejected() {
+        assert!(Minute::try_from(59).is_ok());
+        assert!(Minute::try_from(60).is_err());
+    }
+}
