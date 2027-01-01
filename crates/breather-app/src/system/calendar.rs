@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime};
 use block2::RcBlock;
 use breather_core::conditions::CalendarEvent;
 use jiff::Timestamp;
-use objc2::MainThreadMarker;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::Bool;
+use objc2::{MainThreadMarker, msg_send};
 use objc2_event_kit::{
     EKAuthorizationStatus, EKEntityType, EKEvent, EKEventStatus, EKEventStore,
     EKEventStoreChangedNotification, EKParticipantStatus,
@@ -264,14 +264,20 @@ fn taken_part_in(event: &EKEvent) -> Option<CalendarEvent> {
         if !counts(event.isAllDay(), canceled, declined) {
             return None;
         }
+        // The header leaves the nullability of these three open, and the
+        // bindings panic on nil.
+        let title: Option<Retained<NSString>> = msg_send![event, title];
+        let start: Option<Retained<NSDate>> = msg_send![event, startDate];
+        let end: Option<Retained<NSDate>> = msg_send![event, endDate];
+        let (start, end) = span(start, end)?;
         Some(CalendarEvent {
             calendar: event.calendar()?.calendarIdentifier().to_string(),
-            title: composed(&event.title()),
+            title: text_of(title),
             location: text_of(event.location()),
             notes: text_of(event.notes()),
             url: text_of(event.URL().and_then(|url| url.absoluteString())),
-            start: timestamp(&event.startDate())?,
-            end: timestamp(&event.endDate())?,
+            start,
+            end,
         })
     }
 }
@@ -285,6 +291,15 @@ pub fn composed(text: &NSString) -> String {
 /// Empty for a text the event does not have.
 fn text_of(field: Option<Retained<NSString>>) -> String {
     field.map_or_else(String::new, |text| composed(&text))
+}
+
+/// `None` without both times, as such an event can time nothing.
+fn span(
+    start: Option<Retained<NSDate>>,
+    end: Option<Retained<NSDate>>,
+) -> Option<(Timestamp, Timestamp)> {
+    let (start, end) = (start?, end?);
+    Some((timestamp(&start)?, timestamp(&end)?))
 }
 
 fn timestamp(date: &NSDate) -> Option<Timestamp> {
@@ -323,6 +338,17 @@ mod tests {
         ] {
             assert!(!counts(all_day, canceled, declined));
         }
+    }
+
+    #[test]
+    fn an_event_without_a_title_or_a_time_is_read_without_a_panic() {
+        let date = || Some(NSDate::dateWithTimeIntervalSince1970(60.0));
+        let minute = Timestamp::from_second(60).unwrap();
+
+        assert_eq!(text_of(None), "");
+        assert_eq!(span(date(), date()), Some((minute, minute)));
+        assert_eq!(span(None, date()), None);
+        assert_eq!(span(date(), None), None);
     }
 
     #[test]
