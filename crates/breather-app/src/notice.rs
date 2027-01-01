@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use breather_core::i18n::{Key, Language};
 use breather_core::store::LoadNotice;
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication};
 use objc2_foundation::NSString;
 
@@ -50,14 +51,19 @@ impl Notice {
         Self::new(Key::LoginItemFailedTitle, error.to_owned(), language)
     }
 
-    /// Waits for the user and returns the index of the chosen button.
-    pub fn ask(&self, buttons: &[&str], mtm: MainThreadMarker) -> usize {
+    fn alert(&self, buttons: &[&str], mtm: MainThreadMarker) -> Retained<NSAlert> {
         let alert = NSAlert::new(mtm);
         alert.setMessageText(&NSString::from_str(&self.title));
         alert.setInformativeText(&NSString::from_str(&self.detail));
         for button in buttons {
             alert.addButtonWithTitle(&NSString::from_str(button));
         }
+        alert
+    }
+
+    /// Waits for the user and returns the index of the chosen button.
+    pub fn ask(&self, buttons: &[&str], mtm: MainThreadMarker) -> usize {
+        let alert = self.alert(buttons, mtm);
         NSApplication::sharedApplication(mtm).activate();
         usize::try_from(alert.runModal() - NSAlertFirstButtonReturn).unwrap_or(0)
     }
