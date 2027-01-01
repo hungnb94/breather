@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use breather_core::config::{Config, Span};
+use breather_core::config::{Config, Rgb, Span};
 use breather_core::i18n::{Key, Language};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
@@ -8,10 +8,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSControl, NSControlStateValueOff, NSControlStateValueOn,
-    NSDatePicker, NSDatePickerElementFlags, NSDatePickerStyle, NSFont, NSLayoutAttribute,
-    NSPopUpButton, NSStackView, NSTextAlignment, NSTextField, NSTextFieldDelegate,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
+    NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
+    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
+    NSTextAlignment, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{NSDate, NSRect, NSString};
 
@@ -274,6 +274,56 @@ impl<'a> Form<'a> {
         self.row(label, &[&picker]);
     }
 
+    pub fn color(&mut self, label: Key, shown: Rgb, apply: impl Fn(Rgb, &mut Config) + 'static) {
+        let label = self.text_of(label);
+        let well = NSColorWell::initWithFrame(NSColorWell::alloc(self.mtm), NSRect::ZERO);
+        let part = |value: u8| f64::from(value) / 255.0;
+        well.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
+            part(shown.red),
+            part(shown.green),
+            part(shown.blue),
+            1.0,
+        ));
+        fix_width(&well, 60.0);
+        let read = move |control: &NSControl, config: &mut Config| {
+            let chosen = control
+                .downcast_ref::<NSColorWell>()
+                .and_then(|well| rgb(&well.color()));
+            if let Some(chosen) = chosen {
+                apply(chosen, config);
+            }
+        };
+        self.bind(&well, label, Box::new(read), None, false);
+        self.row(label, &[&well]);
+    }
+
+    /// A slider from 10 to 100 with its value next to it.
+    pub fn percent(&mut self, label: Key, shown: u8, apply: impl Fn(u8, &mut Config) + 'static) {
+        let label = self.text_of(label);
+        // SAFETY: the target and the action are set by `bind`.
+        let slider = unsafe {
+            NSSlider::sliderWithValue_minValue_maxValue_target_action(
+                f64::from(shown),
+                10.0,
+                100.0,
+                None,
+                None,
+                self.mtm,
+            )
+        };
+        fix_width(&slider, 200.0);
+        let percent = |value: u8| NSString::from_str(&format!("{value}%"));
+        let value = NSTextField::labelWithString(&percent(shown), self.mtm);
+        let shown_value = value.clone();
+        let read = move |control: &NSControl, config: &mut Config| {
+            let chosen = control.doubleValue().round() as u8;
+            shown_value.setStringValue(&percent(chosen));
+            apply(chosen, config);
+        };
+        self.bind(&slider, label, Box::new(read), None, false);
+        self.row(label, &[&slider, &value]);
+    }
+
     /// A line of explanation below the label column.
     pub fn note(&mut self, key: Key) {
         let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
@@ -330,6 +380,17 @@ impl Part {
     }
 }
 
+/// The sRGB parts of a color. `None` for a pattern, which has none.
+fn rgb(color: &NSColor) -> Option<Rgb> {
+    let color = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    let byte = |part: f64| (part * 255.0).round().clamp(0.0, 255.0) as u8;
+    Some(Rgb {
+        red: byte(color.redComponent()),
+        green: byte(color.greenComponent()),
+        blue: byte(color.blueComponent()),
+    })
+}
+
 pub fn seconds_from_civil(at: civil::DateTime, zone: &TimeZone) -> i64 {
     zone.to_timestamp(at).map_or(0, |at| at.as_second())
 }
@@ -375,6 +436,18 @@ mod tests {
         assert_eq!(Part::Seconds.replaced(span, 0), Some(Span::from_secs(60)));
         assert_eq!(Part::Seconds.replaced(span, 60), None);
         assert_eq!(Part::Minutes.replaced(span, u32::MAX), None);
+    }
+
+    #[test]
+    fn a_picked_color_is_stored_in_srgb() {
+        let color = NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 0.5, 0.0, 1.0);
+
+        let expected = Rgb {
+            red: 255,
+            green: 128,
+            blue: 0,
+        };
+        assert_eq!(rgb(&color), Some(expected));
     }
 
     #[test]

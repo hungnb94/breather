@@ -1,3 +1,4 @@
+mod appearance;
 mod form;
 mod hours;
 mod schedule;
@@ -625,6 +626,7 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Reta
     );
     schedule::section(form, config, entry);
     hours::section(form, entry);
+    appearance::section(form, config, entry);
     enabled
 }
 

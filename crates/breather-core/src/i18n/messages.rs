@@ -116,4 +116,15 @@ messages! {
     LimitHours: "Only between two times", "Chỉ trong một khung giờ", "仅限指定时段";
     From: "From", "Từ", "从";
     To: "To", "Đến", "到";
+    AppearanceHeading: "Break screen", "Màn hình nghỉ", "休息画面";
+    Cover: "Cover", "Phủ", "覆盖";
+    AllScreens: "All screens", "Mọi màn hình", "所有屏幕";
+    ActiveScreen: "Only the screen in use", "Chỉ màn hình đang dùng", "仅当前屏幕";
+    BackgroundKind: "Background", "Nền", "背景";
+    BackgroundColor: "Solid color", "Màu đơn sắc", "纯色";
+    BackgroundBlur: "Blur", "Làm mờ", "模糊";
+    Color: "Color", "Màu", "颜色";
+    Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
+    FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";
+    FadeOut: "Fade out (seconds)", "Mờ dần (giây)", "淡出（秒）";
 }
