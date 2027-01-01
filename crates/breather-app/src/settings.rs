@@ -554,21 +554,14 @@ impl Controller {
         );
         let table = self.build_table(content, list);
 
-        // A stack gives each button the width of its title in every language.
-        let bar = NSStackView::new(self.mtm());
-        bar.setSpacing(4.0);
-        bar.setFrame(frame(12.0, 12.0, SIDEBAR_WIDTH, 28.0));
-        content.addSubview(&bar);
         let add = self.list_button(Key::AddBreak, sel!(addBreak:));
         let duplicate = self.list_button(Key::Duplicate, sel!(duplicateBreak:));
         let delete = self.list_button(Key::Delete, sel!(deleteBreak:));
-        for button in [&add, &duplicate, &delete] {
-            bar.addArrangedSubview(button);
-        }
+        self.button_row(content, 12.0, &[&add, &duplicate, &delete]);
 
-        let half = SIDEBAR_WIDTH / 2.0;
         let up = self.list_button(Key::MoveUp, sel!(moveBreakUp:));
         let down = self.list_button(Key::MoveDown, sel!(moveBreakDown:));
+        let half = SIDEBAR_WIDTH / 2.0;
         for (button, x) in [(&up, 0.0), (&down, half)] {
             button.setFrame(frame(12.0 + x, 44.0, half, 28.0));
             content.addSubview(button);
@@ -615,6 +608,18 @@ impl Controller {
         table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
         table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
         table
+    }
+
+    /// Buttons side by side under the list. A stack gives each the width of
+    /// its title in every language.
+    fn button_row(&self, content: &NSView, y: f64, buttons: &[&NSButton]) {
+        let row = NSStackView::new(self.mtm());
+        row.setSpacing(4.0);
+        row.setFrame(frame(12.0, y, SIDEBAR_WIDTH, 28.0));
+        for button in buttons {
+            row.addArrangedSubview(button);
+        }
+        content.addSubview(&row);
     }
 
     fn list_button(&self, title: Key, action: Sel) -> Retained<NSButton> {
