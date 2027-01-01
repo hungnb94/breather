@@ -95,18 +95,7 @@ pub fn model(view: &MenuView, language: Language) -> Model {
             view.can_skip_next,
         ));
     }
-    if matches!(view.status, Status::Paused { .. }) {
-        entries.push(item(
-            text(Key::Resume),
-            Action::Engine(Command::Resume),
-            true,
-        ));
-    } else {
-        entries.push(Entry::Submenu {
-            title: text(Key::Pause).to_owned(),
-            entries: pause_entries(language, idle),
-        });
-    }
+    entries.push(pause_or_resume(&view.status, language));
     entries.extend([
         item(text(Key::Reset), Action::Engine(Command::Reset), idle),
         Entry::Separator,
@@ -122,6 +111,18 @@ pub fn model(view: &MenuView, language: Language) -> Model {
 
 fn start_item(id: BreakId, name: &str) -> Entry {
     item(name, Action::Engine(Command::Start(id)), true)
+}
+
+fn pause_or_resume(status: &Status, language: Language) -> Entry {
+    if matches!(status, Status::Paused { .. }) {
+        let title = language.text(Key::Resume);
+        return item(title, Action::Engine(Command::Resume), true);
+    }
+    let idle = !matches!(status, Status::OnBreak { .. });
+    Entry::Submenu {
+        title: language.text(Key::Pause).to_owned(),
+        entries: pause_entries(language, idle),
+    }
 }
 
 fn pause_entries(language: Language, enabled: bool) -> Vec<Entry> {
