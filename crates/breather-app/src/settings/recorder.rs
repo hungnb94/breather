@@ -218,7 +218,16 @@ impl Recorder {
             .config()
             .and_then(|config| config.general.hotkeys.get(ivars.action).map(shown));
         let title = stored.unwrap_or_else(|| ivars.language.text(Key::RecordShortcut).to_owned());
-        self.setTitle(&NSString::from_str(&title));
+        self.show(&title);
+    }
+
+    /// Sets the title, and the value that VoiceOver reads after the label.
+    fn show(&self, text: &str) {
+        let text = NSString::from_str(text);
+        self.setTitle(&text);
+        let value: &AnyObject = &text;
+        // SAFETY: a button takes a text as its accessibility value.
+        unsafe { self.setAccessibilityValue(Some(value)) };
     }
 
     fn start(&self) {
@@ -236,7 +245,7 @@ impl Recorder {
         }
         runtime.suspend_hotkeys();
         set_failure(&ivars.problem, None);
-        self.setTitle(&NSString::from_str(ivars.language.text(Key::TypeShortcut)));
+        self.show(ivars.language.text(Key::TypeShortcut));
     }
 
     fn stop(&self) {
