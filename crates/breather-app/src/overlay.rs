@@ -1,3 +1,4 @@
+mod backdrop;
 mod panel;
 
 use std::cell::{Cell, RefCell};
@@ -121,7 +122,7 @@ impl Overlays {
         for change in changes {
             match change {
                 OverlayChange::Open(overlay) => {
-                    let panel = Panel::open(overlay, &self.target, self.mtm);
+                    let panel = Panel::open(overlay, view.appearance, &self.target, self.mtm);
                     panel.update(view, self.language.get());
                     let alone = panels.is_empty();
                     panel.show(alone || active.is_some_and(|d| d.id == overlay.display));
@@ -144,7 +145,10 @@ impl Overlays {
                 }),
             }
         }
-        for panel in panels.iter() {
+        for panel in panels.iter_mut() {
+            if panel.appearance() != view.appearance {
+                panel.paint(view.appearance, self.mtm);
+            }
             panel.update(view, self.language.get());
         }
     }

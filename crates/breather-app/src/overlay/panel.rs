@@ -1,3 +1,8 @@
+use std::ptr::NonNull;
+use std::time::Duration;
+
+use block2::RcBlock;
+use breather_core::config::Appearance;
 use breather_core::displays::{Frame, Overlay};
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
@@ -5,13 +10,15 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSBackingStoreType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont,
-    NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearanceCustomization, NSApplication,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSButton, NSColor, NSEvent,
+    NSEventModifierFlags, NSFont, NSFontWeightRegular, NSLayoutAttribute, NSPanel, NSStackView,
+    NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
+use super::backdrop::{backdrop, text_appearance};
 use super::{OverlayTarget, PanelText};
 
 define_class!(
@@ -45,6 +52,23 @@ define_class!(
     }
 );
 
+fn animate_alpha(
+    window: &Retained<BreakPanel>,
+    alpha: f64,
+    length: Duration,
+    then: impl Fn() + 'static,
+) {
+    let window = window.clone();
+    let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
+        // SAFETY: AppKit passes the current context, which lives during the
+        // call.
+        unsafe { context.as_ref() }.setDuration(length.as_secs_f64());
+        window.animator().setAlphaValue(alpha);
+    });
+    let done = RcBlock::new(then);
+    NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&done));
+}
+
 fn rect(frame: Frame) -> NSRect {
     NSRect::new(
         NSPoint::new(frame.x, frame.y),
@@ -66,7 +90,9 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
 /// The overlay of one screen.
 pub struct Panel {
     overlay: Overlay,
+    appearance: Appearance,
     window: Retained<BreakPanel>,
+    backdrop: Option<Retained<NSView>>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
     lock: Retained<NSTextField>,
@@ -76,7 +102,12 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn open(overlay: Overlay, target: &OverlayTarget, mtm: MainThreadMarker) -> Self {
+    pub fn open(
+        overlay: Overlay,
+        appearance: Appearance,
+        target: &OverlayTarget,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = BreakPanel::alloc(mtm).set_ivars(());
         let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
         // SAFETY: the signature is that of `NSPanel`'s initialiser.
@@ -100,13 +131,7 @@ impl Panel {
         );
         window.setHidesOnDeactivate(false);
         window.setOpaque(false);
-        window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            0.08, 0.08, 0.12, 0.95,
-        )));
-        // SAFETY: the name is a constant that AppKit initialises before any
-        // code of the process runs.
-        let dark = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
-        window.setAppearance(dark.as_deref());
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
 
         let button = |action: Sel| {
             let target: &AnyObject = target;
@@ -121,8 +146,10 @@ impl Panel {
                 )
             }
         };
-        let panel = Self {
+        let mut panel = Self {
             overlay,
+            appearance,
+            backdrop: None,
             name: label(34.0, mtm),
             countdown: label(96.0, mtm),
             lock: label(15.0, mtm),
@@ -132,6 +159,7 @@ impl Panel {
             window,
         };
         panel.lay_out(mtm);
+        panel.paint(appearance, mtm);
         panel
     }
 
@@ -164,15 +192,45 @@ impl Panel {
             .setActive(true);
     }
 
+    /// Replaces the background.
+    pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
+        self.appearance = appearance;
+        self.window
+            .setAppearance(text_appearance(appearance.background).as_deref());
+        if let Some(previous) = self.backdrop.take() {
+            previous.removeFromSuperview();
+        }
+        let Some(content) = self.window.contentView() else {
+            return;
+        };
+        let view = backdrop(&appearance, content.bounds(), mtm);
+        view.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
+        self.backdrop = Some(view);
+    }
+
+    pub fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
     pub fn overlay(&self) -> Overlay {
         self.overlay
     }
 
-    /// Puts the overlay on screen without activating the app.
+    /// Fades the overlay in without activating the app.
     pub fn show(&self, take_keyboard: bool) {
+        let fade = Duration::from_millis(u64::from(self.appearance.fade_in_ms));
+        self.window
+            .setAlphaValue(if fade.is_zero() { 1.0 } else { 0.0 });
         self.window.orderFrontRegardless();
         if take_keyboard {
             self.window.makeKeyWindow();
+        }
+        if !fade.is_zero() {
+            animate_alpha(&self.window, 1.0, fade, || {});
         }
     }
 
@@ -200,7 +258,16 @@ impl Panel {
         }
     }
 
+    /// Fades the overlay out. Clicks and keys reach the other apps at once.
     pub fn close(&self) {
+        let fade = Duration::from_millis(u64::from(self.appearance.fade_out_ms));
+        self.window.setIgnoresMouseEvents(true);
         self.window.orderOut(None);
+        if fade.is_zero() {
+            return;
+        }
+        self.window.orderFrontRegardless();
+        let window = self.window.clone();
+        animate_alpha(&self.window, 0.0, fade, move || window.orderOut(None));
     }
 }
