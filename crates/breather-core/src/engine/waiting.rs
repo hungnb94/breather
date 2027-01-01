@@ -12,7 +12,6 @@ const IDLE_ENOUGH: Duration = Duration::from_secs(15);
 /// After this long the break starts whatever the user does.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
-/// Only one break waits at a time.
 /// What the panel shows that asks whether a break may start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptView {
@@ -24,6 +23,7 @@ pub struct PromptView {
     pub skip: Button,
 }
 
+/// Only one break waits at a time.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Waiting {
     id: BreakId,
