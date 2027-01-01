@@ -1,0 +1,122 @@
+use std::error::Error;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const BUNDLE_NAME: &str = "Breather.app";
+const EXECUTABLE: &str = "Breather";
+const BUNDLE_ID: &str = "local.breather.Breather";
+const MINIMUM_MACOS: &str = "26.0";
+
+/// Builds the release binary and wraps it into `Breather.app` next to it.
+pub fn release() -> Result<PathBuf, Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("xtask has no parent directory")?;
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    run(Command::new(cargo)
+        .current_dir(root)
+        .args([
+            "build",
+            "--release",
+            "--package",
+            "breather-app",
+            "--target-dir",
+        ])
+        .arg(&target))?;
+    let release = target.join("release");
+    bundle(&release.join("breather"), &release)
+}
+
+/// Assembles and ad-hoc signs the bundle in `directory`.
+pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let app = directory.join(BUNDLE_NAME);
+    if app.exists() {
+        fs::remove_dir_all(&app)?;
+    }
+    let contents = app.join("Contents");
+    let executables = contents.join("MacOS");
+    fs::create_dir_all(&executables)?;
+    fs::copy(binary, executables.join(EXECUTABLE))?;
+    fs::write(contents.join("Info.plist"), info_plist())?;
+    run(Command::new("codesign")
+        .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
+        .arg(&app))?;
+    Ok(app)
+}
+
+fn info_plist() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>{EXECUTABLE}</string>
+    <key>CFBundleIdentifier</key>
+    <string>{BUNDLE_ID}</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>vi</string>
+        <string>zh-Hans</string>
+    </array>
+    <key>CFBundleName</key>
+    <string>Breather</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>{version}</string>
+    <key>CFBundleVersion</key>
+    <string>{version}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>{MINIMUM_MACOS}</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+"#
+    )
+}
+
+fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{command:?} failed: {status}").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bundle_is_complete_and_its_signature_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = std::env::current_exe().unwrap();
+
+        let app = bundle(&binary, dir.path()).unwrap();
+        // A second run replaces the first one.
+        bundle(&binary, dir.path()).unwrap();
+
+        assert!(app.join("Contents/MacOS/Breather").is_file());
+        run(Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app))
+        .unwrap();
+        run(Command::new("plutil")
+            .args(["-lint", "-s"])
+            .arg(app.join("Contents/Info.plist")))
+        .unwrap();
+    }
+}
