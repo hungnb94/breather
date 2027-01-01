@@ -1,5 +1,7 @@
 mod messages;
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 pub use messages::Key;
@@ -54,6 +56,18 @@ impl Language {
     }
 }
 
+/// `m:ss`, or `h:mm:ss` from an hour on. A started second counts in full, so a
+/// countdown shows zero only when it is over.
+pub fn clock(left: Duration) -> String {
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    let (hours, minutes, seconds) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours == 0 {
+        format!("{minutes}:{seconds:02}")
+    } else {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +110,16 @@ mod tests {
             Language::resolve(Some(Language::Vietnamese), &["zh-CN"]),
             Language::Vietnamese
         );
+    }
+
+    #[test]
+    fn a_countdown_rounds_up_to_whole_seconds() {
+        let shown = |millis| clock(Duration::from_millis(millis));
+
+        assert_eq!(shown(0), "0:00");
+        assert_eq!(shown(1), "0:01");
+        assert_eq!(shown(754_000), "12:34");
+        assert_eq!(shown(3_600_000), "1:00:00");
     }
 
     #[test]

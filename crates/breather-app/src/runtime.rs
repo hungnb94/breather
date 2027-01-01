@@ -9,10 +9,14 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use breather_core::config::Config;
 use breather_core::engine::{Effect, Engine, Event};
+use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 
+use crate::menu_bar::{Action, MenuBar};
 use crate::system::clock;
 
 const SAVE_DELAY: Duration = Duration::from_millis(300);
@@ -84,12 +88,14 @@ pub struct Runtime {
     dispatching: Cell<bool>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
+    menu_bar: RefCell<Option<MenuBar>>,
+    language: Cell<Language>,
 }
 
 impl Runtime {
     /// Writes the configuration once, which creates it on a first run and
     /// replaces a file that was recovered.
-    pub fn new(engine: Engine, store: ConfigStore) -> Rc<Self> {
+    pub fn new(engine: Engine, store: ConfigStore, language: Language) -> Rc<Self> {
         let saver = Saver::start(store);
         saver.save(engine.config().clone());
         Rc::new(Self {
@@ -98,7 +104,40 @@ impl Runtime {
             dispatching: Cell::new(false),
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
+            menu_bar: RefCell::default(),
+            language: Cell::new(language),
         })
+    }
+
+    /// Shows the menu bar item; it fills on the next dispatch.
+    pub fn show_menu_bar(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let menu_bar = MenuBar::new(Rc::downgrade(self), self.language.get(), mtm);
+        self.menu_bar.replace(Some(menu_bar));
+    }
+
+    pub fn run_action(self: &Rc<Self>, action: Action) {
+        match action {
+            Action::Engine(command) => self.dispatch(Event::Command(command)),
+            Action::NewBreak => {
+                let name = self.language.get().text(Key::NewBreakName);
+                self.edit_config(|config| {
+                    config.add_break(name);
+                });
+            }
+            Action::Quit => {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    NSApplication::sharedApplication(mtm).terminate(None);
+                }
+            }
+        }
+    }
+
+    /// Applies `change` to a fresh copy of the configuration, because the
+    /// engine itself switches off a one-time break that has run.
+    pub fn edit_config(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
+        let mut config = self.engine.borrow().config().clone();
+        change(&mut config);
+        self.dispatch(Event::ConfigChanged(config));
     }
 
     /// An event raised while effects run waits in the queue, so the engine is
@@ -141,11 +180,13 @@ impl Runtime {
                     saver.save(config);
                 }
             }
-            // Nothing draws a break or a menu bar item yet.
-            Effect::ShowBreak(_)
-            | Effect::UpdateBreak(_)
-            | Effect::EndBreak(_)
-            | Effect::MenuChanged(_) => {}
+            Effect::MenuChanged(view) => {
+                if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+                    menu_bar.show(view);
+                }
+            }
+            // Nothing draws a break yet.
+            Effect::ShowBreak(_) | Effect::UpdateBreak(_) | Effect::EndBreak(_) => {}
         }
     }
 

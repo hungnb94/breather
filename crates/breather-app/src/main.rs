@@ -1,3 +1,4 @@
+mod menu_bar;
 mod runtime;
 mod system;
 
@@ -101,7 +102,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let seed = jiff::Timestamp::now().as_nanosecond() as u64;
     let engine = Engine::new(loaded.config, &system::clock::now(), seed);
-    let runtime = Runtime::new(engine, store);
+    let runtime = Runtime::new(engine, store, language);
     let delegate = AppDelegate::new(mtm, Rc::clone(&runtime));
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     // SAFETY: `showRequested:` takes the notification, and `delegate` lives
@@ -113,6 +114,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
         &NSString::from_str("Breaks must start on time"),
     );
+    runtime.show_menu_bar(mtm);
     runtime.tick();
     app.run();
     runtime.shut_down();
