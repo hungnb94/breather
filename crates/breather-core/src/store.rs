@@ -94,7 +94,9 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::BreakId;
+    use crate::config::{
+        Action, ActionId, ActionKind, BreakId, Hotkey, HotkeyAction, Modifiers, SoundSource, Timing,
+    };
 
     fn changed_config() -> Config {
         let mut config = Config::default();
@@ -242,6 +244,66 @@ mod tests {
             fs::read(dir.path().join("config.v0.json")).unwrap(),
             VERSION_0
         );
+    }
+
+    const VERSION_1: &[u8] = include_bytes!("../tests/fixtures/config-v1.json");
+
+    #[test]
+    fn a_version_1_file_gains_no_actions_and_no_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_1).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.config.version, 2);
+        assert!(loaded.config.breaks.iter().all(|b| b.actions.is_empty()));
+        assert!(loaded.config.general.hotkeys.is_empty());
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_1).unwrap();
+        expected["version"] = 2.into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v1.json")).unwrap(),
+            VERSION_1
+        );
+    }
+
+    #[test]
+    fn actions_and_shortcuts_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut config = changed_config();
+        config.breaks[0].actions = vec![
+            Action {
+                id: ActionId(1),
+                timing: Timing::BeforeStart { secs: 30 },
+                kind: ActionKind::Sound {
+                    source: SoundSource::File {
+                        path: "/tmp/gõ.aiff".to_owned(),
+                    },
+                    volume: 40,
+                    repeat: true,
+                },
+            },
+            Action {
+                id: ActionId(2),
+                timing: Timing::Skipped,
+                kind: ActionKind::RestoreVolume,
+            },
+        ];
+        config.general.hotkeys.set(
+            HotkeyAction::Pause,
+            Some(Hotkey {
+                key_code: 35,
+                modifiers: Modifiers::default(),
+                key: "P".to_owned(),
+            }),
+        );
+
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().config, config);
     }
 
     #[test]

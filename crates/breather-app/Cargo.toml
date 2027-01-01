@@ -14,10 +14,28 @@ block2 = "0.6"
 breather-core = { path = "../breather-core" }
 jiff = "1.2"
 objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = [
+    "std",
+    "AVSpeechSynthesis",
+] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+    "std",
+    "AudioHardware",
+] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "CGEventSource",
     "CGEventTypes",
+] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
 ] }
 objc2-service-management = { version = "0.3", default-features = false, features = [
     "std",
@@ -43,6 +61,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSPasteboard",
     "NSPasteboardItem",
     "NSScrollView",
+    "NSTableCellView",
     "NSTableColumn",
     "NSTableHeaderView",
     "NSUserInterfaceItemIdentification",
@@ -60,14 +79,18 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSGraphics",
     "NSLayoutAnchor",
     "NSLayoutConstraint",
+    "NSOpenPanel",
     "NSPanel",
+    "NSSavePanel",
     "NSScreen",
+    "NSSound",
     "NSStackView",
     "NSText",
     "NSTextField",
     "NSUserInterfaceLayout",
     "NSWindow",
     "NSButton",
+    "NSButtonCell",
     "NSCell",
     "NSControl",
     "NSImage",
@@ -85,6 +108,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "block2",
     "NSArray",
+    "NSBundle",
     "NSDate",
     "NSDictionary",
     "NSDistributedNotificationCenter",
@@ -103,6 +127,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSString",
     "NSTimeZone",
     "NSTimer",
+    "NSURL",
 ] }
 
 [dev-dependencies]

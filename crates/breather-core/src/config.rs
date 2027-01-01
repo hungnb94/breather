@@ -1,5 +1,7 @@
+mod action;
 mod break_config;
 mod break_list;
+mod hotkey;
 
 use std::fmt;
 
@@ -7,12 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 
+pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
 pub use break_config::{
     Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, Limit, Minute,
     NaturalBreak, Rgb, Schedule, ScreenScope, Span,
 };
+pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -27,6 +31,8 @@ pub struct General {
     pub hide_dock_icon: bool,
     /// `None` follows the system language.
     pub language: Option<Language>,
+    #[serde(default, skip_serializing_if = "Hotkeys::is_empty")]
+    pub hotkeys: Hotkeys,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +44,7 @@ pub enum Field {
     PostponeMinutes,
     LockSeconds,
     NaturalBreak,
+    Action,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,7 @@ impl Default for General {
             launch_at_login: false,
             hide_dock_icon: true,
             language: None,
+            hotkeys: Hotkeys::default(),
         }
     }
 }

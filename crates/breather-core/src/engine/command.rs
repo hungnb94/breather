@@ -3,8 +3,9 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
-use crate::config::{BreakId, Schedule, Span};
+use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
+use crate::url::Request;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -20,6 +21,8 @@ pub enum Command {
     /// `None` pauses until `Resume`.
     Pause(Option<Duration>),
     Resume,
+    /// Pauses until resumed, or resumes.
+    TogglePause,
     /// Counts every break again from now.
     Reset,
 }
@@ -31,8 +34,42 @@ pub(super) struct Pause {
 }
 
 impl Engine {
-    /// A running break takes only its own buttons; the other commands come
-    /// from the menu, which the overlay covers.
+    /// What a URL asks of the break rules now. `None` for the Settings
+    /// window, and for a name that no enabled break has.
+    pub fn command_asked(&self, request: &Request) -> Option<Command> {
+        Some(match request {
+            Request::Start { name: None } => Command::StartNext,
+            Request::Start { name: Some(name) } => {
+                let named = |b: &&crate::config::BreakConfig| b.enabled && b.name == *name;
+                Command::Start(self.config.breaks.iter().find(named)?.id)
+            }
+            Request::Postpone => self.command_for(HotkeyAction::Postpone),
+            Request::Skip => self.command_for(HotkeyAction::Skip),
+            Request::Pause { minutes } => {
+                Command::Pause(minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60)))
+            }
+            Request::Resume => Command::Resume,
+            Request::Reset => Command::Reset,
+            Request::Settings => return None,
+        })
+    }
+
+    /// What a press of the shortcut for `action` means now: the button of the
+    /// running break, or else the next one.
+    pub fn command_for(&self, action: HotkeyAction) -> Command {
+        match (action, self.running.is_some()) {
+            (HotkeyAction::StartNext, _) => Command::StartNext,
+            (HotkeyAction::Postpone, true) => Command::Postpone,
+            (HotkeyAction::Postpone, false) => Command::PostponeNext,
+            (HotkeyAction::Skip, true) => Command::Skip,
+            (HotkeyAction::Skip, false) => Command::SkipNext,
+            (HotkeyAction::Pause, _) => Command::TogglePause,
+        }
+    }
+
+    /// A running break takes only its own buttons; every other command is
+    /// ignored then, wherever it comes from. No break is started while the
+    /// user is away.
     pub(super) fn command(
         &mut self,
         command: Command,
@@ -45,6 +82,7 @@ impl Engine {
                 self.press(command, now, effects);
             }
             _ if running => {}
+            Command::StartNext | Command::Start(_) if self.away_since.is_some() => {}
             Command::StartNext => {
                 let first_enabled = || self.config.breaks.iter().position(|b| b.enabled);
                 if let Some(index) = self.next_index().or_else(first_enabled) {
@@ -57,10 +95,12 @@ impl Engine {
                     self.start(index, now, effects);
                 }
             }
-            Command::PostponeNext => self.postpone_next(now),
-            Command::SkipNext => self.skip_next(now),
+            Command::PostponeNext => self.postpone_next(now, effects),
+            Command::SkipNext => self.skip_next(now, effects),
             Command::Pause(length) => self.pause_for(length, now),
             Command::Resume => self.resume(now),
+            Command::TogglePause if self.pause.is_some() => self.resume(now),
+            Command::TogglePause => self.pause_for(None, now),
             Command::Reset => {
                 for index in 0..self.slots.len() {
                     self.slots[index].skipped = None;
@@ -88,9 +128,9 @@ impl Engine {
             Command::Postpone => self.postpone_running(index, now, effects),
             Command::Skip => {
                 self.slots[index].skips.record(now);
-                self.finish(now, effects);
+                self.finish(now, Timing::Skipped, effects);
             }
-            _ => self.finish(now, effects),
+            _ => self.finish(now, Timing::End, effects),
         }
     }
 
@@ -104,6 +144,8 @@ impl Engine {
         slot.postponed = Some(Postponed::Length);
         let id = slot.id;
         effects.push(Effect::EndBreak(id));
+        self.run_actions(index, Timing::Postponed, effects);
+        self.silence_loops(index, effects);
         self.count_again(id, now);
     }
 
@@ -130,7 +172,7 @@ impl Engine {
         self.slots[index].skips.allows(limit, now)
     }
 
-    fn postpone_next(&mut self, now: &ZonedDateTime) {
+    fn postpone_next(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let Some(index) = self.next_index() else {
             return;
         };
@@ -145,10 +187,11 @@ impl Engine {
             slot.postponed = Some(Postponed::Time);
         }
         slot.due = slot.due.and_then(|due| due.checked_add(delay).ok());
+        self.run_actions(index, Timing::Postponed, effects);
     }
 
     /// Treats the next break as taken at its due time.
-    fn skip_next(&mut self, now: &ZonedDateTime) {
+    fn skip_next(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let Some(index) = self.next_index() else {
             return;
         };
@@ -177,6 +220,7 @@ impl Engine {
             entry.enabled = false;
             self.unsaved = true;
         }
+        self.run_actions(index, Timing::Skipped, effects);
     }
 
     fn pause_for(&mut self, length: Option<Duration>, now: &ZonedDateTime) {

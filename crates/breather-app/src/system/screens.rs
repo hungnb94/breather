@@ -1,7 +1,7 @@
 use breather_core::displays::{Display, Frame};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationDidChangeScreenParametersNotification, NSScreen};
-use objc2_foundation::{NSNotificationCenter, NSNumber, ns_string};
+use objc2_foundation::{NSNotificationCenter, NSNumber, NSPoint, NSRect, NSSize, ns_string};
 
 use super::presence::on_main_queue;
 
@@ -35,6 +35,14 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
             })
         })
         .collect()
+}
+
+/// The AppKit form of a screen's frame.
+pub fn rect(frame: Frame) -> NSRect {
+    NSRect::new(
+        NSPoint::new(frame.x, frame.y),
+        NSSize::new(frame.width, frame.height),
+    )
 }
 
 fn display_id(screen: &NSScreen) -> Option<u32> {

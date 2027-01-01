@@ -1,7 +1,8 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::config::{Minute, NaturalBreak};
+use crate::config::{HotkeyAction, Minute, NaturalBreak};
+use crate::url::Request;
 
 pub(super) struct Harness {
     pub engine: Engine,
@@ -867,4 +868,116 @@ fn a_long_rest_replaces_a_break_postponed_on_screen() {
     assert_eq!(stay_away(&mut harness, 5 * 60), []);
 
     assert_eq!(status(&harness), next("a", 55 * 60));
+}
+
+#[test]
+fn a_one_time_break_due_during_sleep_shows_on_return() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+
+    assert_eq!(sleep(&mut harness, 3600), []);
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+    harness.run(30);
+    assert!(!harness.engine.config().breaks[0].enabled);
+}
+
+#[test]
+fn a_clock_report_ahead_of_the_wake_keeps_a_one_time_break() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    harness.send(Event::Away);
+    harness.skip_ahead(3600);
+
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::from_secs(2),
+    });
+    harness.send(Event::Woke {
+        slept: Duration::from_secs(3600),
+    });
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_clock_report_right_after_the_wake_keeps_a_one_time_break() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    sleep(&mut harness, 3600);
+
+    harness.send(Event::ClockChanged {
+        shift: SignedDuration::from_secs(2),
+    });
+
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_start_command_shows_nothing_while_the_screens_are_off() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.send(Event::Away);
+
+    assert_eq!(command(&mut harness, Command::StartNext), []);
+    assert_eq!(command(&mut harness, Command::Start(BreakId(1))), []);
+}
+
+#[test]
+fn a_shortcut_presses_the_running_break_or_the_next_one() {
+    let mut harness = Harness::new(config_of(&[(1, 30)]));
+    let meant =
+        |harness: &Harness| HotkeyAction::ALL.map(|action| harness.engine.command_for(action));
+
+    assert_eq!(
+        meant(&harness),
+        [
+            Command::StartNext,
+            Command::PostponeNext,
+            Command::SkipNext,
+            Command::TogglePause
+        ]
+    );
+    harness.run(60);
+    assert_eq!(
+        meant(&harness),
+        [
+            Command::StartNext,
+            Command::Postpone,
+            Command::Skip,
+            Command::TogglePause
+        ]
+    );
+}
+
+#[test]
+fn toggling_the_pause_pauses_and_resumes() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+
+    command(&mut harness, Command::TogglePause);
+    assert_eq!(status(&harness), Status::Paused { remaining: None });
+    command(&mut harness, Command::TogglePause);
+    assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_url_starts_an_enabled_break_by_its_name() {
+    let mut config = config_of(&[(10, 30), (10, 30)]);
+    config.breaks[1].enabled = false;
+    let harness = Harness::new(config);
+    let asked = |name: &str| {
+        harness.engine.command_asked(&Request::Start {
+            name: Some(name.to_owned()),
+        })
+    };
+
+    assert_eq!(asked("a"), Some(Command::Start(BreakId(1))));
+    assert_eq!(asked("b"), None);
+    assert_eq!(asked("c"), None);
+    assert_eq!(harness.engine.command_asked(&Request::Settings), None);
+}
+
+#[test]
+fn a_url_skip_is_held_to_the_limit() {
+    let (mut harness, _) = on_break(|b| b.controls.skip_limit.per_day = Some(0));
+    let asked = harness.engine.command_asked(&Request::Skip).unwrap();
+
+    assert_eq!(asked, Command::Skip);
+    assert_eq!(command(&mut harness, asked), []);
+    assert!(matches!(status(&harness), Status::OnBreak { .. }));
 }

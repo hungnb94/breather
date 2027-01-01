@@ -115,7 +115,7 @@ fn number_field(
     set: fn(&mut Controls, u32),
 ) {
     let label = form.text_of(label);
-    let field = form.field(
+    let field = form.number(
         label,
         60.0,
         move |config| Some(get(&config.break_by_id(id)?.controls).to_string()),
@@ -140,7 +140,7 @@ fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, acti
     let mut views = Vec::with_capacity(2 * periods.len());
     for (period, unit) in periods {
         let unit = form.text_of(unit);
-        let field = form.field(
+        let field = form.number(
             &format!("{label} {unit}"),
             44.0,
             move |config| {

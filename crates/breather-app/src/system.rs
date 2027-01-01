@@ -1,18 +1,22 @@
 pub mod clock;
+pub mod hotkeys;
 pub mod idle;
 pub mod login_item;
 pub mod presence;
 pub mod screens;
+pub mod timer;
 
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::runtime::{AnyObject, Sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 use objc2_foundation::{
-    NSDistributedNotificationCenter, NSLocale, NSNotificationSuspensionBehavior, NSString,
+    NSDistributedNotificationCenter, NSLocale, NSNotificationCenter,
+    NSNotificationSuspensionBehavior, NSOperationQueue, NSString,
 };
 
 const SHOW_REQUEST: &str = "local.breather.Breather.show";
@@ -72,6 +76,18 @@ pub unsafe fn observe_show_requests(observer: &AnyObject, selector: Sel) {
                 NSNotificationSuspensionBehavior::DeliverImmediately,
             );
     }
+}
+
+/// Posts the notification `name` on the main thread without waiting for it.
+pub fn post_on_main(name: &'static str) {
+    let post = RcBlock::new(move || {
+        let name = NSString::from_str(name);
+        // SAFETY: there is no object and no user info.
+        unsafe { NSNotificationCenter::defaultCenter().postNotificationName_object(&name, None) };
+    });
+    // SAFETY: the block captures only a static text, so it can run on any
+    // thread.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&post) };
 }
 
 pub fn show_dock_icon(shown: bool, mtm: MainThreadMarker) {

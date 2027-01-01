@@ -1,9 +1,11 @@
+mod actions;
 mod appearance;
 mod controls;
 mod form;
 mod general;
 mod hours;
 mod natural_break;
+mod recorder;
 mod schedule;
 mod sidebar;
 
@@ -14,22 +16,24 @@ use breather_core::config::{BreakConfig, BreakId, Config};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
     NSControlTextEditingDelegate, NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo,
     NSEventModifierFlags, NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView,
-    NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
-    NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
-    NSWindow, NSWindowStyleMask,
+    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSTextFieldDelegate,
+    NSUpArrowFunctionKey, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 
+use crate::actions::ActionKey;
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, Form, set_checked};
+use form::{Binding, FailureLine, Form, Page, Typing, set_checked};
+use recorder::Recorder;
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
@@ -65,6 +69,9 @@ struct Views {
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
+    failures: RefCell<Vec<(ActionKey, FailureLine)>>,
+    /// Whose page is shown.
+    shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
     previous_page: RefCell<Option<Retained<NSView>>>,
     /// The same for the whole content, replaced when the language changes.
@@ -77,6 +84,7 @@ struct Ivars {
     selection: Cell<Selection>,
     rows: RefCell<Vec<Row>>,
     bindings: RefCell<Vec<Rc<Binding>>>,
+    typing: Typing,
     /// Set while the table is filled, which is not a choice of the user.
     filling: Cell<bool>,
     views: Views,
@@ -98,6 +106,20 @@ define_class!(
 
     // SAFETY: every method is optional.
     unsafe impl NSTextFieldDelegate for Controller {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            self.flush();
+            self.stop_recording();
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            self.stop_recording();
+        }
+    }
 
     // SAFETY: the signature matches the protocol's.
     unsafe impl NSTableViewDataSource for Controller {
@@ -165,19 +187,23 @@ define_class!(
     impl Controller {
         #[unsafe(method(changed:))]
         fn changed(&self, sender: &NSControl) {
-            self.apply(sender);
+            self.flush();
+            if let Some(binding) = self.binding(sender) {
+                self.apply(&binding);
+            }
         }
 
         #[unsafe(method(controlTextDidChange:))]
         fn text_changed(&self, notification: &NSNotification) {
             if let Some(control) = control_of(notification) {
-                self.apply(&control);
+                self.typed(&control);
             }
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
         fn editing_ended(&self, notification: &NSNotification) {
             if let Some(control) = control_of(notification) {
+                self.flush();
                 self.restore(&control);
             }
         }
@@ -299,7 +325,7 @@ impl Controller {
         if row.dimmed {
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
-        Some(Retained::into_super(Retained::into_super(label)))
+        Some(centered(&label, self.mtm()))
     }
 
     fn config(&self) -> Option<Config> {
@@ -314,32 +340,79 @@ impl Controller {
         self.ivars().bindings.borrow().get(tag).cloned()
     }
 
-    fn apply(&self, control: &NSControl) {
-        let Some(runtime) = self.ivars().runtime.upgrade() else {
+    /// A key was typed into a text field.
+    fn typed(&self, control: &NSControl) {
+        let Some(binding) = self.binding(control) else {
             return;
         };
-        let Some(binding) = self.binding(control) else {
+        if !binding.waits() {
+            self.apply(&binding);
+            return;
+        }
+        let controller = self.retain();
+        let other = self
+            .ivars()
+            .typing
+            .wait(binding, self.mtm(), move || controller.flush());
+        if let Some(other) = other {
+            self.apply(&other);
+        }
+    }
+
+    /// Takes the keyboard from a shortcut being recorded, which gives the
+    /// global shortcuts back.
+    fn stop_recording(&self) {
+        let Some(window) = self.ivars().views.window.get() else {
+            return;
+        };
+        let recording = window
+            .firstResponder()
+            .is_some_and(|responder| responder.downcast_ref::<Recorder>().is_some());
+        if recording {
+            window.makeFirstResponder(None);
+        }
+    }
+
+    /// Applies the number that still waits for the typing to stop.
+    fn flush(&self) {
+        if let Some(binding) = self.ivars().typing.take() {
+            self.apply(&binding);
+        }
+    }
+
+    fn apply(&self, binding: &Binding) {
+        let Some(runtime) = self.ivars().runtime.upgrade() else {
             return;
         };
         let before = runtime.config();
         let mut config = before.clone();
-        binding.apply(control, &mut config);
+        binding.apply(&mut config);
         let (changed, rebuild) = outcome(&before, config, binding.is_text(), binding.rebuilds());
+        let applied = changed.is_some();
         if let Some(config) = changed {
             runtime.apply_config(config);
         }
         if rebuild {
             self.show_page();
+        } else if applied && binding.is_text() {
+            self.show_dragged(binding, &runtime.config());
+        }
+    }
+
+    /// Updates the fields whose values an edit of `edited` moved along, but
+    /// not one the user is typing in.
+    fn show_dragged(&self, edited: &Binding, config: &Config) {
+        let typing = &self.ivars().typing;
+        for other in self.ivars().bindings.borrow().iter() {
+            if other.as_ref() != edited && !typing.is_waiting(other) {
+                other.show_stored(config);
+            }
         }
     }
 
     fn restore(&self, control: &NSControl) {
-        let stored = self
-            .binding(control)
-            .zip(self.config())
-            .and_then(|(binding, config)| binding.stored_text(&config));
-        if let Some(stored) = stored {
-            control.setStringValue(&NSString::from_str(&stored));
+        if let Some((binding, config)) = self.binding(control).zip(self.config()) {
+            binding.show_stored(&config);
         }
     }
 
@@ -347,6 +420,7 @@ impl Controller {
         let Some(runtime) = self.ivars().runtime.upgrade() else {
             return;
         };
+        self.flush();
         let mut config = runtime.config();
         let Some(selection) = change(&mut config) else {
             return;
@@ -430,6 +504,7 @@ impl Controller {
     }
 
     fn show_page(&self) {
+        self.flush();
         let Some(config) = self.config() else {
             return;
         };
@@ -440,22 +515,33 @@ impl Controller {
             self.language(),
             self.mtm(),
         );
-        let enabled = match self.ivars().selection.get() {
+        let selection = self.ivars().selection.get();
+        let enabled = match selection {
             Selection::Break(id) => config
                 .break_by_id(id)
-                .map(|entry| break_page(&mut form, &config, entry)),
+                .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
             Selection::General => {
                 general::section(&mut form, &config);
+                recorder::section(&mut form, &self.ivars().runtime);
                 None
             }
         };
-        let (page, bindings) = form.finish();
+        let Page {
+            view,
+            bindings,
+            failures,
+        } = form.finish();
         self.ivars().bindings.replace(bindings);
-        self.ivars().views.enabled.replace(enabled);
-        self.install_page(&page);
+        let views = &self.ivars().views;
+        views.enabled.replace(enabled);
+        views.failures.replace(failures);
+        let same = views.shown.replace(Some(selection)) == Some(selection);
+        self.install_page(&view, same);
     }
 
-    fn install_page(&self, page: &NSStackView) {
+    /// With `keep_position` the new page is scrolled like the old one, as it
+    /// shows the same thing.
+    fn install_page(&self, page: &NSStackView, keep_position: bool) {
         let views = &self.ivars().views;
         let Some(scroll) = views.detail.borrow().clone() else {
             return;
@@ -470,6 +556,7 @@ impl Controller {
         document.addSubview(page);
         document.setTranslatesAutoresizingMaskIntoConstraints(false);
         page.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let position = scroll.contentView().bounds().origin;
         views.previous_page.replace(scroll.documentView());
         scroll.setDocumentView(Some(&document));
         let clip = scroll.contentView();
@@ -494,6 +581,10 @@ impl Controller {
         for pin in pins {
             pin.setActive(true);
         }
+        if keep_position {
+            scroll.layoutSubtreeIfNeeded();
+            document.scrollPoint(position);
+        }
     }
 
     fn build_window(&self) {
@@ -514,6 +605,7 @@ impl Controller {
         // SAFETY: the controller owns the window, so closing must not release it.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setAutorecalculatesKeyViewLoop(true);
+        window.setDelegate(Some(ProtocolObject::from_ref(self)));
         window.center();
         self.fill_window(&window);
         let _ = self.ivars().views.window.set(window);
@@ -542,6 +634,7 @@ impl Controller {
         let views = &self.ivars().views;
         views.detail.replace(Some(detail));
         views.previous_content.replace(window.contentView());
+        views.shown.set(None);
         window.setContentView(Some(&content));
     }
 
@@ -554,25 +647,14 @@ impl Controller {
         );
         let table = self.build_table(content, list);
 
-        // A stack gives each button the width of its title in every language.
-        let bar = NSStackView::new(self.mtm());
-        bar.setSpacing(4.0);
-        bar.setFrame(frame(12.0, 12.0, SIDEBAR_WIDTH, 28.0));
-        content.addSubview(&bar);
         let add = self.list_button(Key::AddBreak, sel!(addBreak:));
         let duplicate = self.list_button(Key::Duplicate, sel!(duplicateBreak:));
         let delete = self.list_button(Key::Delete, sel!(deleteBreak:));
-        for button in [&add, &duplicate, &delete] {
-            bar.addArrangedSubview(button);
-        }
+        self.button_row(content, 12.0, &[&add, &duplicate, &delete]);
 
-        let half = SIDEBAR_WIDTH / 2.0;
         let up = self.list_button(Key::MoveUp, sel!(moveBreakUp:));
         let down = self.list_button(Key::MoveDown, sel!(moveBreakDown:));
-        for (button, x) in [(&up, 0.0), (&down, half)] {
-            button.setFrame(frame(12.0 + x, 44.0, half, 28.0));
-            content.addSubview(button);
-        }
+        self.button_row(content, 44.0, &[&up, &down]);
         // Command-Option with the arrows moves the selected break.
         for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
             let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
@@ -617,6 +699,18 @@ impl Controller {
         table
     }
 
+    /// Buttons side by side under the list. A stack gives each the width of
+    /// its title in every language.
+    fn button_row(&self, content: &NSView, y: f64, buttons: &[&NSButton]) {
+        let row = NSStackView::new(self.mtm());
+        row.setSpacing(4.0);
+        row.setFrame(frame(12.0, y, SIDEBAR_WIDTH, 28.0));
+        for button in buttons {
+            row.addArrangedSubview(button);
+        }
+        content.addSubview(&row);
+    }
+
     fn list_button(&self, title: Key, action: Sel) -> Retained<NSButton> {
         let target: &AnyObject = self;
         // SAFETY: the action takes the sender, and the controller owns the
@@ -632,11 +726,40 @@ impl Controller {
     }
 }
 
+/// The table gives a row's view its whole height, where a label alone would
+/// sit at the top. A cell view also turns the text light on a selected row.
+fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
+    let row = NSTableCellView::new(mtm);
+    // SAFETY: the label is a subview of the cell, which keeps it alive.
+    unsafe { row.setTextField(Some(label)) };
+    label.setTranslatesAutoresizingMaskIntoConstraints(false);
+    row.addSubview(label);
+    for pin in [
+        label
+            .leadingAnchor()
+            .constraintEqualToAnchor(&row.leadingAnchor()),
+        label
+            .trailingAnchor()
+            .constraintEqualToAnchor(&row.trailingAnchor()),
+        label
+            .centerYAnchor()
+            .constraintEqualToAnchor(&row.centerYAnchor()),
+    ] {
+        pin.setActive(true);
+    }
+    Retained::into_super(row)
+}
+
 fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
-fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> EnabledCheckbox {
+fn break_page(
+    form: &mut Form<'_>,
+    config: &Config,
+    entry: &BreakConfig,
+    runtime: &Weak<Runtime>,
+) -> EnabledCheckbox {
     let id = entry.id;
     let name = form.text_of(Key::Name);
     let field = form.field(
@@ -661,6 +784,7 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Enab
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
     natural_break::section(form, config, entry);
+    actions::section(form, config, entry, runtime);
     enabled
 }
 
@@ -676,6 +800,7 @@ impl Settings {
             selection: Cell::new(Selection::General),
             rows: RefCell::default(),
             bindings: RefCell::default(),
+            typing: Typing::default(),
             filling: Cell::new(false),
             views: Views::default(),
         });
@@ -716,6 +841,25 @@ impl Settings {
         }
         NSApplication::sharedApplication(controller.mtm()).activate();
         window.makeKeyAndOrderFront(None);
+    }
+
+    /// Brings the failure lines of the actions up to date.
+    pub fn show_failures(&self) {
+        let ivars = self.controller.ivars();
+        let Some(runtime) = ivars.runtime.upgrade() else {
+            return;
+        };
+        for (action, line) in ivars.views.failures.borrow().iter() {
+            let message = runtime
+                .action_failure(*action)
+                .map(|failure| failure.message(ivars.language.get()));
+            line.show(message);
+        }
+    }
+
+    /// Applies what is still being typed. Call before the app quits.
+    pub fn flush(&self) {
+        self.controller.flush();
     }
 
     /// Brings the sidebar and the Enabled checkbox up to date, without touching

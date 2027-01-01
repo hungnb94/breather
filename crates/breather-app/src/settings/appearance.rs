@@ -25,7 +25,7 @@ fn background(current: Background, kind: usize) -> Background {
 }
 
 /// Seconds such as `1.5`, as milliseconds.
-fn parse_seconds(text: &str) -> Option<u32> {
+pub(super) fn parse_seconds(text: &str) -> Option<u32> {
     let seconds: f64 = text.trim().replace(',', ".").parse().ok()?;
     let millis = (seconds * 1000.0).round();
     (0.0..=f64::from(u32::MAX))
@@ -33,7 +33,7 @@ fn parse_seconds(text: &str) -> Option<u32> {
         .then_some(millis as u32)
 }
 
-fn format_seconds(millis: u32) -> String {
+pub(super) fn format_seconds(millis: u32) -> String {
     (f64::from(millis) / 1000.0).to_string()
 }
 
@@ -89,7 +89,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
 
 fn fade_field(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, fade: Fade) {
     let label = form.text_of(label);
-    let field = form.field(
+    let field = form.number(
         label,
         60.0,
         move |config| {

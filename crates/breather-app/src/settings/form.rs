@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use breather_core::config::{BreakConfig, BreakId, Config, Rgb, Span};
 use breather_core::i18n::{Key, Language};
@@ -6,16 +8,100 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
     NSTextAlignment, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{NSDate, NSRect, NSString};
+use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
+
+use crate::actions::ActionKey;
+use crate::system::timer::{self, Repeat};
 
 const LABEL_WIDTH: f64 = 150.0;
+const FAILURE_WIDTH: f64 = 380.0;
+/// A number takes effect once nothing was typed for this long. With the delay
+/// of the writer it is on disk within a second of the last key.
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
+
+/// When the text of a field takes effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    AsTyped,
+    /// A number passes through other numbers while it is typed.
+    AfterPause,
+}
+
+/// The value typed last and not applied yet.
+struct Debounce<T>(Option<T>);
+
+impl<T> Default for Debounce<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: PartialEq> Debounce<T> {
+    /// Makes `value` wait. Returns another field's value that was waiting,
+    /// which has to be applied now.
+    fn typed(&mut self, value: T) -> Option<T> {
+        self.0
+            .replace(value)
+            .filter(|before| self.0.as_ref() != Some(before))
+    }
+
+    fn take(&mut self) -> Option<T> {
+        self.0.take()
+    }
+}
+
+impl PartialEq for Binding {
+    fn eq(&self, other: &Self) -> bool {
+        Retained::as_ptr(&self.control) == Retained::as_ptr(&other.control)
+    }
+}
+
+/// The number field that waits for the typing to stop.
+#[derive(Default)]
+pub struct Typing {
+    waiting: RefCell<Debounce<Rc<Binding>>>,
+    timer: RefCell<Option<Retained<NSTimer>>>,
+}
+
+impl Typing {
+    /// Makes the field wait and calls `pause_over` once the typing stops.
+    /// Returns another field, which has to be applied now.
+    pub fn wait(
+        &self,
+        binding: Rc<Binding>,
+        mtm: MainThreadMarker,
+        pause_over: impl Fn() + 'static,
+    ) -> Option<Rc<Binding>> {
+        let other = self.waiting.borrow_mut().typed(binding);
+        self.stop_timer();
+        let timer = timer::schedule(mtm, TYPING_PAUSE, Repeat::Once, move |_| pause_over());
+        self.timer.replace(Some(timer));
+        other
+    }
+
+    pub fn is_waiting(&self, binding: &Binding) -> bool {
+        self.waiting.borrow().0.as_deref() == Some(binding)
+    }
+
+    /// The field to apply without waiting any longer.
+    pub fn take(&self) -> Option<Rc<Binding>> {
+        self.stop_timer();
+        self.waiting.borrow_mut().take()
+    }
+
+    fn stop_timer(&self) {
+        if let Some(timer) = self.timer.take() {
+            timer.invalidate();
+        }
+    }
+}
 
 /// The value a text field goes back to when editing ends.
 type Show = Box<dyn Fn(&Config) -> Option<String>>;
@@ -23,16 +109,27 @@ type Show = Box<dyn Fn(&Config) -> Option<String>>;
 /// Writes a control's value into the configuration.
 type Apply = Box<dyn Fn(&NSControl, &mut Config)>;
 
-/// What one control does to the configuration.
+/// A control and what it does to the configuration.
 pub struct Binding {
+    control: Retained<NSControl>,
     apply: Apply,
     show: Option<Show>,
+    takes: Takes,
     rebuild: bool,
 }
 
 impl Binding {
-    pub fn apply(&self, control: &NSControl, config: &mut Config) {
-        (self.apply)(control, config);
+    /// Puts the stored text back into a text field that shows another one.
+    pub fn show_stored(&self, config: &Config) {
+        if let Some(stored) = self.stored_text(config)
+            && self.control.stringValue().to_string() != stored
+        {
+            self.control.setStringValue(&NSString::from_str(&stored));
+        }
+    }
+
+    pub fn apply(&self, config: &mut Config) {
+        (self.apply)(&self.control, config);
     }
 
     /// The stored text, for a text field.
@@ -44,10 +141,40 @@ impl Binding {
         self.show.is_some()
     }
 
+    /// Whether the value waits for the typing to stop.
+    pub fn waits(&self) -> bool {
+        self.takes == Takes::AfterPause
+    }
+
     /// Whether the page has other controls after this one changed.
     pub fn rebuilds(&self) -> bool {
         self.rebuild
     }
+}
+
+/// A red line that takes up room only while it says why something failed.
+pub struct FailureLine {
+    row: Retained<NSStackView>,
+    text: Retained<NSTextField>,
+}
+
+impl FailureLine {
+    /// The row is hidden, not only the text, as an empty row still has a
+    /// height.
+    pub fn show(&self, message: Option<String>) {
+        self.row.setHidden(message.is_none());
+        self.text
+            .setStringValue(&NSString::from_str(&message.unwrap_or_default()));
+    }
+}
+
+/// A built page and the parts of it that change later.
+pub struct Page {
+    pub view: Retained<NSStackView>,
+    /// Indexed by the tag of their controls.
+    pub bindings: Vec<Rc<Binding>>,
+    /// Where the last failure of each action shows.
+    pub failures: Vec<(ActionKey, FailureLine)>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -59,7 +186,8 @@ pub struct Form<'a> {
     target: &'a AnyObject,
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
-    bindings: Vec<Rc<Binding>>,
+    bindings: Vec<Binding>,
+    failures: Vec<(ActionKey, FailureLine)>,
 }
 
 impl<'a> Form<'a> {
@@ -77,12 +205,16 @@ impl<'a> Form<'a> {
             delegate,
             page,
             bindings: Vec::new(),
+            failures: Vec::new(),
         }
     }
 
-    /// The page and the bindings, indexed by the tag of their controls.
-    pub fn finish(self) -> (Retained<NSStackView>, Vec<Rc<Binding>>) {
-        (self.page, self.bindings)
+    pub fn finish(self) -> Page {
+        Page {
+            view: self.page,
+            bindings: self.bindings.into_iter().map(Rc::new).collect(),
+            failures: self.failures,
+        }
     }
 
     pub fn text_of(&self, key: Key) -> &'static str {
@@ -96,8 +228,52 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(&heading);
     }
 
+    /// The name of a group of rows, as long as it needs to be.
+    pub fn subheading(&mut self, text: &str) {
+        let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
+        self.page.addArrangedSubview(&title);
+    }
+
+    pub fn failure(&mut self, action: ActionKey, message: Option<String>) {
+        let line = self.failure_line(message);
+        self.failures.push((action, line));
+    }
+
+    pub fn failure_line(&mut self, message: Option<String>) -> FailureLine {
+        let text = NSTextField::wrappingLabelWithString(&NSString::new(), self.mtm);
+        text.setTextColor(Some(&NSColor::systemRedColor()));
+        fix_width(&text, FAILURE_WIDTH);
+        let row = self.row("", &[&text]);
+        let line = FailureLine { row, text };
+        line.show(message);
+        line
+    }
+
+    /// A push button, which applies `apply` and rebuilds the page.
+    pub fn button(
+        &mut self,
+        title: &str,
+        label: &str,
+        enabled: bool,
+        apply: impl Fn(&mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        // SAFETY: the target and the action are set by `bind`.
+        let button = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(title),
+                None,
+                None,
+                self.mtm,
+            )
+        };
+        button.setEnabled(enabled);
+        let pressed = move |_: &NSControl, config: &mut Config| apply(config);
+        self.bind(&button, label, Box::new(pressed), None, true);
+        button
+    }
+
     /// `label` on the left of `views`.
-    pub fn row(&mut self, label: &str, views: &[&NSView]) {
+    pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
         let row = NSStackView::new(self.mtm);
         row.setSpacing(8.0);
         let title = NSTextField::labelWithString(&NSString::from_str(label), self.mtm);
@@ -108,6 +284,7 @@ impl<'a> Form<'a> {
             row.addArrangedSubview(view);
         }
         self.page.addArrangedSubview(&row);
+        row
     }
 
     /// A checkbox on its own row. It shows its own label.
@@ -174,6 +351,30 @@ impl<'a> Form<'a> {
         config: &Config,
         apply: impl Fn(&str, &mut Config) + 'static,
     ) -> Retained<NSTextField> {
+        self.text_field(label, width, show, config, apply, Takes::AsTyped)
+    }
+
+    /// Like `field`, for numbers: it saves once the typing stops.
+    pub fn number(
+        &mut self,
+        label: &str,
+        width: f64,
+        show: impl Fn(&Config) -> Option<String> + 'static,
+        config: &Config,
+        apply: impl Fn(&str, &mut Config) + 'static,
+    ) -> Retained<NSTextField> {
+        self.text_field(label, width, show, config, apply, Takes::AfterPause)
+    }
+
+    fn text_field(
+        &mut self,
+        label: &str,
+        width: f64,
+        show: impl Fn(&Config) -> Option<String> + 'static,
+        config: &Config,
+        apply: impl Fn(&str, &mut Config) + 'static,
+        takes: Takes,
+    ) -> Retained<NSTextField> {
         let value = show(config).unwrap_or_default();
         let field = NSTextField::textFieldWithString(&NSString::from_str(&value), self.mtm);
         fix_width(&field, width);
@@ -182,7 +383,9 @@ impl<'a> Form<'a> {
         let read = move |control: &NSControl, config: &mut Config| {
             apply(&control.stringValue().to_string(), config);
         };
-        self.bind(&field, label, Box::new(read), Some(Box::new(show)), false);
+        let show: Show = Box::new(show);
+        let binding = self.bind(&field, label, Box::new(read), Some(show), false);
+        binding.takes = takes;
         // Only typing saves, so that an unchanged field never writes.
         // SAFETY: removing the action has no requirements.
         unsafe { field.setAction(None) };
@@ -201,7 +404,7 @@ impl<'a> Form<'a> {
         let mut part = |unit: Key, part: Part| {
             let unit = self.text_of(unit);
             let set = set.clone();
-            let field = self.field(
+            let field = self.number(
                 &format!("{label} ({unit})"),
                 60.0,
                 move |config| get(config).map(|span| part.of(span).to_string()),
@@ -234,6 +437,18 @@ impl<'a> Form<'a> {
         apply: impl Fn(usize, &mut Config) + 'static,
     ) {
         let label = self.text_of(label);
+        let popup = self.inline_popup(label, titles, selected, apply);
+        self.row(label, &[&popup]);
+    }
+
+    /// A pop-up menu for the caller to place in a row.
+    pub fn inline_popup(
+        &mut self,
+        label: &str,
+        titles: &[&str],
+        selected: usize,
+        apply: impl Fn(usize, &mut Config) + 'static,
+    ) -> Retained<NSPopUpButton> {
         let popup = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(self.mtm),
             NSRect::ZERO,
@@ -252,7 +467,7 @@ impl<'a> Form<'a> {
             }
         };
         self.bind(&popup, label, Box::new(read), None, true);
-        self.row(label, &[&popup]);
+        popup
     }
 
     /// A date or time picker, which works in seconds since 1970.
@@ -339,7 +554,7 @@ impl<'a> Form<'a> {
         apply: Apply,
         show: Option<Show>,
         rebuild: bool,
-    ) {
+    ) -> &mut Binding {
         control.setTag(self.bindings.len().cast_signed());
         // SAFETY: `changed:` takes the sending control, and the target outlives
         // the page.
@@ -348,11 +563,15 @@ impl<'a> Form<'a> {
             control.setAction(Some(sel!(changed:)));
         }
         control.setAccessibilityLabel(Some(&NSString::from_str(label)));
-        self.bindings.push(Rc::new(Binding {
+        self.bindings.push(Binding {
+            control: control.retain(),
             apply,
             show,
+            takes: Takes::AsTyped,
             rebuild,
-        }));
+        });
+        let last = self.bindings.len() - 1;
+        &mut self.bindings[last]
     }
 }
 
@@ -435,6 +654,17 @@ pub fn set_checked(checkbox: &NSButton, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_waits_until_the_typing_stops_or_another_field_takes_over() {
+        let mut typing = Debounce::default();
+
+        assert_eq!(typing.typed(1), None);
+        assert_eq!(typing.typed(1), None);
+        assert_eq!(typing.typed(2), Some(1));
+        assert_eq!(typing.take(), Some(2));
+        assert_eq!(typing.take(), None);
+    }
 
     #[test]
     fn minutes_and_seconds_change_separately() {

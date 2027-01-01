@@ -1,31 +1,33 @@
 mod queue;
 mod saver;
 
-use std::cell::{Cell, RefCell};
-use std::ptr::NonNull;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use block2::RcBlock;
-use breather_core::config::{Config, General};
-use breather_core::engine::{Effect, Engine, Event};
+use breather_core::config::{
+    Action as BreakAction, ActionKind, BreakConfig, Config, General, Hotkey, HotkeyAction,
+};
+use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
+use breather_core::url::{self, Request};
 use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{
-    NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes, NSTimer, ns_string,
-};
+use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
 
+use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
+use crate::system::hotkeys::GlobalHotkeys;
 use crate::system::presence::{self, Signal, on_main_queue};
+use crate::system::timer::{self, Repeat};
 use crate::system::{self, idle, login_item, screens};
 use queue::EventQueue;
 use saver::Saver;
@@ -38,19 +40,10 @@ const SHORTEST_TIMER: Duration = Duration::from_millis(50);
 
 const SAVE_FAILED: &str = "local.breather.Breather.saveFailed";
 
-/// Posts `SAVE_FAILED` on the main thread without waiting for it. Posting from
-/// the writer would wait for the main thread, which waits for the writer when
-/// the app quits.
+/// Posting from the writer would wait for the main thread, which waits for the
+/// writer when the app quits.
 fn announce_save_failure() {
-    let post = RcBlock::new(|| {
-        // SAFETY: there is no object and no user info.
-        unsafe {
-            NSNotificationCenter::defaultCenter()
-                .postNotificationName_object(ns_string!(SAVE_FAILED), None);
-        }
-    });
-    // SAFETY: the block captures nothing, so it can run on any thread.
-    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&post) };
+    system::post_on_main(SAVE_FAILED);
 }
 
 /// Feeds the engine with events and carries out the effects it returns.
@@ -68,6 +61,10 @@ pub struct Runtime {
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
+    actions: Actions,
+    hotkeys: OnceCell<GlobalHotkeys>,
+    /// The configured shortcuts that could not be taken.
+    refused_hotkeys: RefCell<Vec<HotkeyAction>>,
 }
 
 impl Runtime {
@@ -93,6 +90,9 @@ impl Runtime {
             settings: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
+            actions: Actions::default(),
+            hotkeys: OnceCell::new(),
+            refused_hotkeys: RefCell::default(),
         })
     }
 
@@ -116,6 +116,18 @@ impl Runtime {
             },
         );
         let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            ns_string!(FAILED_LATER),
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.actions.collect_reports();
+                    runtime.show_failures();
+                }
+            },
+        );
+        let runtime = Rc::downgrade(self);
         screens::observe_changes(mtm, move || {
             if let Some(runtime) = runtime.upgrade()
                 && let Some(overlays) = runtime.overlays.borrow().as_ref()
@@ -123,6 +135,75 @@ impl Runtime {
                 overlays.refresh();
             }
         });
+    }
+
+    /// Takes the global shortcuts of the configuration from now on.
+    pub fn register_hotkeys(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let runtime = Rc::downgrade(self);
+        let installed = GlobalHotkeys::install(mtm, move |action| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.press(action);
+            }
+        });
+        match installed {
+            Ok(hotkeys) => {
+                // Only the first call installs; there is no second one.
+                let _ = self.hotkeys.set(hotkeys);
+                self.take_hotkeys();
+            }
+            Err(status) => eprintln!("global shortcuts are not available: error {status}"),
+        }
+    }
+
+    fn take_hotkeys(&self) {
+        let Some(hotkeys) = self.hotkeys.get() else {
+            return;
+        };
+        let wanted = self.engine.borrow().config().general.hotkeys.clone();
+        self.refused_hotkeys.replace(hotkeys.set(&wanted));
+    }
+
+    /// Lets the keys through while a shortcut is being recorded.
+    pub fn suspend_hotkeys(&self) {
+        if let Some(hotkeys) = self.hotkeys.get() {
+            hotkeys.clear();
+        }
+    }
+
+    pub fn resume_hotkeys(&self) {
+        self.take_hotkeys();
+    }
+
+    /// Call while the shortcuts are suspended.
+    pub fn hotkey_is_free(&self, hotkey: &Hotkey) -> bool {
+        self.hotkeys
+            .get()
+            .is_none_or(|hotkeys| hotkeys.is_free(hotkey))
+    }
+
+    pub fn hotkey_refused(&self, action: HotkeyAction) -> bool {
+        self.refused_hotkeys.borrow().contains(&action)
+    }
+
+    fn press(self: &Rc<Self>, action: HotkeyAction) {
+        let command = self.engine.borrow().command_for(action);
+        self.dispatch(Event::Command(command));
+    }
+
+    /// Does what a `breather://` URL asks; one that asks for nothing known is
+    /// ignored.
+    pub fn open_url(self: &Rc<Self>, url: &str) {
+        let Some(request) = url::parse(url) else {
+            return;
+        };
+        if request == Request::Settings {
+            self.show_settings();
+            return;
+        }
+        let command = self.engine.borrow().command_asked(&request);
+        if let Some(command) = command {
+            self.dispatch(Event::Command(command));
+        }
     }
 
     fn signal(self: &Rc<Self>, signal: Signal) {
@@ -206,6 +287,9 @@ impl Runtime {
         };
         let now = self.engine.borrow().config().general.clone();
         let settings = self.settings.borrow().clone();
+        if before.hotkeys != now.hotkeys {
+            self.take_hotkeys();
+        }
         if before.language != now.language {
             self.relocalize(now.language, mtm);
         }
@@ -298,6 +382,14 @@ impl Runtime {
 
     /// Writes any pending change. Call before the process exits.
     pub fn shut_down(&self) {
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.flush();
+        }
+        if let Some(mtm) = MainThreadMarker::new() {
+            self.actions.stop_sounds(mtm);
+        }
+        self.actions.stop_scripts();
         drop(self.saver.take());
         self.report_save_failures();
     }
@@ -318,6 +410,7 @@ impl Runtime {
     fn perform(&self, effect: Effect) {
         match effect {
             Effect::Save(config) => {
+                self.actions.follow(&config);
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save(config);
                 }
@@ -341,11 +434,51 @@ impl Runtime {
                     overlays.end();
                 }
             }
+            Effect::RunAction(run) => self.run_break_action(&run),
+            Effect::SilenceLoops(id) => self.actions.silence_loops(id),
         }
     }
 
-    /// One timer, set for the moment the engine asks for, in the common modes so
-    /// that an open menu does not hold it back.
+    fn run_break_action(&self, run: &ActionRun) {
+        if let Some(mtm) = MainThreadMarker::new() {
+            self.actions.run(run, mtm);
+        }
+        self.show_failures();
+    }
+
+    /// Runs an action of `entry` now, as the Settings window asks. A sound
+    /// plays once, as no break is there to end a loop.
+    pub fn try_action(&self, entry: &BreakConfig, action: &BreakAction) {
+        let mut action = action.clone();
+        if let ActionKind::Sound { repeat, .. } = &mut action.kind {
+            *repeat = false;
+        }
+        if matches!(action.kind, ActionKind::Notify { .. }) {
+            self.actions.ask_to_notify();
+        }
+        self.run_break_action(&ActionRun {
+            id: entry.id,
+            break_name: entry.name.clone(),
+            action,
+        });
+    }
+
+    pub fn ask_to_notify(&self) {
+        self.actions.ask_to_notify();
+    }
+
+    pub fn action_failure(&self, action: ActionKey) -> Option<Failure> {
+        self.actions.failure(action)
+    }
+
+    fn show_failures(&self) {
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.show_failures();
+        }
+    }
+
+    /// One timer, set for the moment the engine asks for.
     fn arm_timer(self: &Rc<Self>) {
         if let Some(previous) = self.timer.take() {
             previous.invalidate();
@@ -353,20 +486,17 @@ impl Runtime {
         let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
             return;
         };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let runtime = Rc::downgrade(self);
-        let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+        let interval = wakeup.max(SHORTEST_TIMER);
+        let timer = timer::schedule(mtm, interval, Repeat::Once, move |_| {
             if let Some(runtime) = runtime.upgrade() {
                 runtime.tick();
             }
         });
-        let interval = wakeup.max(SHORTEST_TIMER).as_secs_f64();
-        // SAFETY: the timer is only added to the main run loop, so the block,
-        // which is not thread safe, runs on this thread.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(interval, false, &fire) };
         timer.setTolerance(tolerance(wakeup).as_secs_f64());
-        // SAFETY: `NSRunLoopCommonModes` is a constant that Foundation
-        // initialises before any code of the process runs.
-        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
         self.timer.replace(Some(timer));
     }
 }
@@ -403,7 +533,9 @@ fn tolerance(wakeup: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2_foundation::NSNotification;
+    use block2::RcBlock;
+    use objc2_foundation::{NSNotification, NSOperationQueue};
+    use std::ptr::NonNull;
 
     #[test]
     fn reporting_a_failed_save_does_not_wait_for_the_main_thread() {
