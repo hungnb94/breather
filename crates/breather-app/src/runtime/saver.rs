@@ -507,7 +507,7 @@ mod tests {
         };
 
         saver.record(record.clone());
-        assert_eq!(read(&saver), [record.clone()]);
+        assert_eq!(read(&saver), std::slice::from_ref(&record));
 
         saver.record(record);
         saver.clear_log();

@@ -81,10 +81,14 @@ fn height(count: u32, most: u32) -> f64 {
     BAR_HEIGHT * f64::from(count) / f64::from(most.max(1))
 }
 
+/// The counts of the breaks and the apps used longest, over one length of
+/// time.
+type SpanStats = (Stats, Vec<(String, u64)>);
+
 pub struct Ivars {
     language: Language,
     /// One for each of `SPANS`.
-    stats: RefCell<Vec<(Stats, Vec<(String, u64)>)>>,
+    stats: RefCell<Vec<SpanStats>>,
     span: OnceCell<Retained<NSPopUpButton>>,
     /// Holds what is built from the chosen stats.
     body: OnceCell<Retained<NSStackView>>,
