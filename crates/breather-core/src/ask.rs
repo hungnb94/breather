@@ -1,11 +1,21 @@
 //! What another app may ask of the breaks, and what it gets back.
 
+use std::ops::RangeInclusive;
+use std::time::Duration;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::config::BreakId;
 use crate::i18n::{Key, Language};
+
+/// Up to a week, for Shortcuts and for URLs.
+pub(crate) const ASKED_MINUTES: RangeInclusive<u32> = 1..=7 * 24 * 60;
+
+pub(crate) fn length_of(minutes: u32) -> Duration {
+    Duration::from_secs(u64::from(minutes) * 60)
+}
 
 /// What arrives from outside the app, as a JSON object that `ask` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

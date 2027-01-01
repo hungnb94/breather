@@ -1,15 +1,10 @@
 //! Answers what another app asks, and says why when nothing can be done.
 
-use std::ops::RangeInclusive;
-use std::time::Duration;
-
 use jiff::ZonedDateTime;
 
 use super::{Button, Command, Effect, Engine};
-use crate::ask::{Answer, Ask, BreakStatus, Refusal};
+use crate::ask::{ASKED_MINUTES, Answer, Ask, BreakStatus, Refusal, length_of};
 use crate::config::BreakId;
-
-const ASKED_MINUTES: RangeInclusive<u32> = 1..=7 * 24 * 60;
 
 /// The buttons of the break on screen that can be asked for.
 #[derive(Debug, Clone, Copy)]
@@ -93,7 +88,7 @@ impl Engine {
 
     fn asked_pause(&self, id: Option<BreakId>, minutes: Option<u32>) -> Result<Command, Refusal> {
         minutes.map_or(Ok(()), in_range)?;
-        let length = minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60));
+        let length = minutes.map(length_of);
         let one = |id| Command::PauseBreak { id, length };
         self.asked_of(id, Command::Pause(length), one)
     }

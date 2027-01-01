@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
 use crate::activity::Outcome;
+use crate::ask::length_of;
 use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
 use crate::url::Request;
@@ -58,9 +59,7 @@ impl Engine {
             }
             Request::Postpone => self.command_for(HotkeyAction::Postpone),
             Request::Skip => self.command_for(HotkeyAction::Skip),
-            Request::Pause { minutes } => {
-                Command::Pause(minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60)))
-            }
+            Request::Pause { minutes } => Command::Pause(minutes.map(length_of)),
             Request::Resume => Command::Resume,
             Request::Reset => Command::Reset,
             Request::Settings => return None,

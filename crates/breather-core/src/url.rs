@@ -1,8 +1,9 @@
 //! What a `breather://` URL may ask for. Anything else asks for nothing, as
 //! any app or web page can open such a URL.
 
+use crate::ask::ASKED_MINUTES;
+
 const SCHEME: &str = "breather://";
-const PAUSE_MINUTES: std::ops::RangeInclusive<u32> = 1..=7 * 24 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -39,7 +40,7 @@ pub fn parse(url: &str) -> Option<Request> {
         ("skip", None) => Request::Skip,
         ("pause", None) => Request::Pause { minutes: None },
         ("pause", Some(("minutes", minutes))) => Request::Pause {
-            minutes: Some(whole_number(minutes).filter(|n| PAUSE_MINUTES.contains(n))?),
+            minutes: Some(whole_number(minutes).filter(|n| ASKED_MINUTES.contains(n))?),
         },
         ("resume", None) => Request::Resume,
         ("reset", None) => Request::Reset,
