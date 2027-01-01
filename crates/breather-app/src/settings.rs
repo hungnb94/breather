@@ -554,16 +554,25 @@ impl Controller {
         );
         let table = self.build_table(content, list);
 
-        let third = SIDEBAR_WIDTH / 3.0;
+        // A stack gives each button the width of its title in every language.
+        let bar = NSStackView::new(self.mtm());
+        bar.setSpacing(4.0);
+        bar.setFrame(frame(12.0, 12.0, SIDEBAR_WIDTH, 28.0));
+        content.addSubview(&bar);
+        let add = self.list_button(Key::AddBreak, sel!(addBreak:));
+        let duplicate = self.list_button(Key::Duplicate, sel!(duplicateBreak:));
+        let delete = self.list_button(Key::Delete, sel!(deleteBreak:));
+        for button in [&add, &duplicate, &delete] {
+            bar.addArrangedSubview(button);
+        }
+
         let half = SIDEBAR_WIDTH / 2.0;
-        let button = |title, action, x, y, width| {
-            self.list_button(content, title, action, frame(12.0 + x, y, width, 28.0))
-        };
-        button(Key::AddBreak, sel!(addBreak:), 0.0, 12.0, third);
-        let duplicate = button(Key::Duplicate, sel!(duplicateBreak:), third, 12.0, third);
-        let delete = button(Key::Delete, sel!(deleteBreak:), 2.0 * third, 12.0, third);
-        let up = button(Key::MoveUp, sel!(moveBreakUp:), 0.0, 44.0, half);
-        let down = button(Key::MoveDown, sel!(moveBreakDown:), half, 44.0, half);
+        let up = self.list_button(Key::MoveUp, sel!(moveBreakUp:));
+        let down = self.list_button(Key::MoveDown, sel!(moveBreakDown:));
+        for (button, x) in [(&up, 0.0), (&down, half)] {
+            button.setFrame(frame(12.0 + x, 44.0, half, 28.0));
+            content.addSubview(button);
+        }
         // Command-Option with the arrows moves the selected break.
         for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
             let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
@@ -608,27 +617,18 @@ impl Controller {
         table
     }
 
-    fn list_button(
-        &self,
-        content: &NSView,
-        title: Key,
-        action: Sel,
-        place: NSRect,
-    ) -> Retained<NSButton> {
+    fn list_button(&self, title: Key, action: Sel) -> Retained<NSButton> {
         let target: &AnyObject = self;
         // SAFETY: the action takes the sender, and the controller owns the
         // window and with it the button.
-        let button = unsafe {
+        unsafe {
             NSButton::buttonWithTitle_target_action(
                 &NSString::from_str(self.language().text(title)),
                 Some(target),
                 Some(action),
                 self.mtm(),
             )
-        };
-        button.setFrame(place);
-        content.addSubview(&button);
-        button
+        }
     }
 }
 
