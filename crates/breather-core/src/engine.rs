@@ -105,6 +105,10 @@ struct Slot {
     skipped: Option<Timestamp>,
     postpones: Usage,
     skips: Usage,
+    /// The rest going on, as it counts for this break.
+    rest: Option<Rest>,
+    /// A rest cannot reach back before this: a break or a pause ended here.
+    rest_floor: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -122,9 +126,6 @@ pub struct Engine {
     slots: Vec<Slot>,
     running: Option<Running>,
     pause: Option<command::Pause>,
-    rest: Option<Rest>,
-    /// A rest cannot reach back before this: a break or a pause ended here.
-    rest_floor: Timestamp,
     away_since: Option<Timestamp>,
     menu: Option<MenuView>,
     rng: Rng,
@@ -146,8 +147,6 @@ impl Engine {
             slots,
             running: None,
             pause: None,
-            rest: None,
-            rest_floor: now.timestamp(),
             away_since: None,
             menu: None,
             rng: Rng::new(seed),
@@ -238,32 +237,27 @@ impl Engine {
     /// Credits time without input to the countdowns, counted back to the last
     /// input. A running break or a pause is not such a rest.
     fn follow_rest(&mut self, now: &ZonedDateTime, idle: Duration) {
-        let now_at = now.timestamp();
         if self.running.is_some() || self.pause.is_some() {
-            self.rest = None;
+            for slot in &mut self.slots {
+                slot.rest = None;
+            }
             return;
         }
-        let last_input = now_at.checked_sub(idle).unwrap_or(now_at);
-        let (mut rest, goes_on) = match self.rest.take() {
-            Some(rest) => (rest, idle >= AWAY_AFTER),
-            None if idle >= AWAY_AFTER => (Rest::starting(last_input.max(self.rest_floor)), true),
-            None => return,
-        };
-        let end = if goes_on { now_at } else { last_input };
-        self.credit_rest(rest.extend_to(end), now);
-        self.rest = goes_on.then_some(rest);
+        for index in 0..self.slots.len() {
+            if let Some(rested) = self.slots[index].follow_rest(now.timestamp(), idle) {
+                self.credit_rest(index, rested, now);
+            }
+        }
     }
 
-    fn credit_rest(&mut self, rested: (Duration, Duration), now: &ZonedDateTime) {
-        for index in 0..self.slots.len() {
-            match self.config.breaks[index].schedule {
-                Schedule::Every { interval, .. } => {
-                    self.credit_countdown(index, interval, rested, now);
-                }
-                Schedule::Random { max, .. } => self.credit_countdown(index, max, rested, now),
-                Schedule::Hourly { .. } => self.drop_close_mark(index, rested.1, now),
-                Schedule::Once { .. } | Schedule::Manual => {}
+    fn credit_rest(&mut self, index: usize, rested: (Duration, Duration), now: &ZonedDateTime) {
+        match self.config.breaks[index].schedule {
+            Schedule::Every { interval, .. } => {
+                self.credit_countdown(index, interval, rested, now);
             }
+            Schedule::Random { max, .. } => self.credit_countdown(index, max, rested, now),
+            Schedule::Hourly { .. } => self.drop_close_mark(index, rested.1, now),
+            Schedule::Once { .. } | Schedule::Manual => {}
         }
     }
 
@@ -398,7 +392,9 @@ impl Engine {
             return;
         };
         effects.push(Effect::EndBreak(ended.id));
-        self.rest_floor = now.timestamp();
+        for slot in &mut self.slots {
+            slot.rest_floor = now.timestamp();
+        }
         if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
             self.run_actions(index, how, effects);
             self.silence_loops(index, effects);
@@ -543,7 +539,30 @@ impl Slot {
             skipped: None,
             postpones: Usage::default(),
             skips: Usage::default(),
+            rest: None,
+            rest_floor: now,
         }
+    }
+
+    /// Returns the part of the rest not yet credited and its total, if there
+    /// is a rest to credit.
+    fn follow_rest(&mut self, now: Timestamp, idle: Duration) -> Option<(Duration, Duration)> {
+        let last_input = now.checked_sub(idle).unwrap_or(now);
+        let (mut rest, goes_on) = match self.rest.take() {
+            Some(rest) => (rest, idle >= AWAY_AFTER),
+            None if idle >= AWAY_AFTER => (Rest::starting(last_input.max(self.rest_floor)), true),
+            None => return None,
+        };
+        let end = if goes_on { now } else { last_input };
+        let rested = rest.extend_to(end);
+        self.rest = goes_on.then_some(rest);
+        Some(rested)
+    }
+
+    /// Drops the rest; the next one cannot reach back before `at`.
+    fn end_rest(&mut self, at: Timestamp) {
+        self.rest = None;
+        self.rest_floor = at;
     }
 
     /// The break was taken or skipped, so its per-break counts start over.

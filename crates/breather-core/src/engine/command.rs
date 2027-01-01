@@ -248,10 +248,9 @@ impl Engine {
         let Some(pause) = self.pause.take() else {
             return;
         };
-        self.rest_floor = now.timestamp();
-        self.rest = None;
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
+            slot.end_rest(now.timestamp());
             if slot.counts_down(&self.config.breaks[index].schedule) {
                 let frozen = now
                     .timestamp()

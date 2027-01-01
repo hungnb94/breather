@@ -26,8 +26,9 @@ impl Engine {
         self.finish_if_over(now, effects);
         self.end_expired_pause(now);
         self.follow_rest(now, absent);
-        self.rest = None;
-        self.rest_floor = now_at;
+        for slot in &mut self.slots {
+            slot.end_rest(now_at);
+        }
         self.look_up_fixed_times(now, |_, schedule, due| {
             due <= now_at && !matches!(schedule, Schedule::Once { .. })
         });
@@ -45,6 +46,10 @@ impl Engine {
                 slot.due = slot.due.map(moved);
                 slot.counted_at = moved(slot.counted_at);
             }
+            if let Some(rest) = &mut slot.rest {
+                rest.shift(shift);
+            }
+            slot.rest_floor = moved(slot.rest_floor);
         }
         if let Some(running) = &mut self.running {
             running.started = moved(running.started);
@@ -54,10 +59,6 @@ impl Engine {
             pause.since = moved(pause.since);
             pause.until = pause.until.map(moved);
         }
-        if let Some(rest) = &mut self.rest {
-            rest.shift(shift);
-        }
-        self.rest_floor = moved(self.rest_floor);
         self.away_since = self.away_since.map(moved);
         let now_at = now.timestamp();
         let away = self.away_since.is_some();
