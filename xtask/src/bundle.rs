@@ -42,14 +42,41 @@ pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>
     fs::create_dir_all(&executables)?;
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
+    for (language, reason) in CALENDAR_REASONS {
+        let folder = contents.join(format!("Resources/{language}.lproj"));
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("InfoPlist.strings"), info_strings(reason))?;
+    }
     run(Command::new("codesign")
         .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
         .arg(&app))?;
     Ok(app)
 }
 
+/// Why the calendars are read, as macOS shows it when it asks the user. The
+/// first is the one of the development region.
+const CALENDAR_REASONS: [(&str, &str); 3] = [
+    (
+        "en",
+        "Breather reads your calendar events to time breaks around them. Nothing is changed or stored.",
+    ),
+    (
+        "vi",
+        "Breather đọc sự kiện trong lịch để sắp xếp giờ nghỉ theo đó. Không thay đổi hay lưu lại gì.",
+    ),
+    (
+        "zh-Hans",
+        "Breather 读取日历事件，以便据此安排休息。不会更改或保存任何内容。",
+    ),
+];
+
+fn info_strings(calendar_reason: &str) -> String {
+    format!("\"NSCalendarsFullAccessUsageDescription\" = \"{calendar_reason}\";\n")
+}
+
 fn info_plist() -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let calendar_reason = CALENDAR_REASONS[0].1;
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -92,6 +119,8 @@ fn info_plist() -> String {
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>Breather runs the scripts you add to a break, which may control other apps.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>{calendar_reason}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -123,6 +152,23 @@ mod tests {
     #[test]
     fn the_app_says_why_its_scripts_control_other_apps() {
         assert!(info_plist().contains("<key>NSAppleEventsUsageDescription</key>"));
+    }
+
+    #[test]
+    fn the_app_says_why_it_reads_calendars_in_every_language() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let app = bundle(&std::env::current_exe().unwrap(), dir.path()).unwrap();
+
+        assert!(info_plist().contains("<key>NSCalendarsFullAccessUsageDescription</key>"));
+        for language in ["en", "vi", "zh-Hans"] {
+            let strings = app.join(format!(
+                "Contents/Resources/{language}.lproj/InfoPlist.strings"
+            ));
+            let written = fs::read_to_string(&strings).unwrap();
+            assert!(written.contains("NSCalendarsFullAccessUsageDescription"));
+            run(Command::new("plutil").args(["-lint", "-s"]).arg(strings)).unwrap();
+        }
     }
 
     #[test]

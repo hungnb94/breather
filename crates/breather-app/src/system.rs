@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod calendar;
 pub mod clock;
 pub mod conditions;
 pub mod full_screen;

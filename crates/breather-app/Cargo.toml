@@ -29,6 +29,17 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGSession",
     "CGWindow",
 ] }
+objc2-event-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "EKCalendar",
+    "EKCalendarItem",
+    "EKEvent",
+    "EKEventStore",
+    "EKObject",
+    "EKParticipant",
+    "EKTypes",
+] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
     "std",
     "block2",

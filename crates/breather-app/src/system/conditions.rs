@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use breather_core::conditions::{Needs, Snapshot};
+use breather_core::conditions::{CalendarEvent, Needs, Snapshot};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
@@ -11,6 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSNotificationName;
 
+use super::calendar::Calendar;
 use super::presence::Observer;
 use super::screen_saver::ScreenSaver;
 use super::{apps, full_screen};
@@ -23,6 +24,10 @@ pub struct Conditions {
     needs: Needs,
     observers: Vec<Observer>,
     screen_saver: Option<ScreenSaver>,
+    calendar: Option<Calendar>,
+    /// The events of the last read; `seen` holds none of them.
+    events: Vec<CalendarEvent>,
+    events_changed: bool,
     seen: Snapshot,
 }
 
@@ -34,6 +39,9 @@ impl Conditions {
             needs: Needs::default(),
             observers: Vec::new(),
             screen_saver: None,
+            calendar: None,
+            events: Vec::new(),
+            events_changed: false,
             seen: Snapshot::default(),
         }
     }
@@ -56,7 +64,29 @@ impl Conditions {
             let open = self.screen_saver.take();
             open.unwrap_or_else(|| ScreenSaver::watch(self.mtm, Rc::clone(&self.changed)))
         });
+        self.calendar = needs.calendar.then(|| {
+            let open = self.calendar.take();
+            open.unwrap_or_else(|| Calendar::watch(self.mtm))
+        });
+        if !needs.calendar && !self.events.is_empty() {
+            self.events.clear();
+            self.events_changed = true;
+        }
         self.needs = needs;
+    }
+
+    /// Reads the calendars anew, as after a sleep or a clock change.
+    pub fn refresh_calendar(&mut self) {
+        if let Some(calendar) = &mut self.calendar {
+            calendar.refresh();
+        }
+    }
+
+    /// Lets macOS ask the user for the calendars, if a source is open for them.
+    pub fn ask_for_calendar(&self) {
+        if let Some(calendar) = &self.calendar {
+            calendar.ask();
+        }
     }
 
     /// The facts as they are now, if they differ from those returned before.
@@ -65,10 +95,18 @@ impl Conditions {
         let mut now = read(&self.needs);
         now.full_screen = self.needs.full_screen && full_screen::any(self.mtm);
         now.screen_saver = self.screen_saver.as_ref().is_some_and(ScreenSaver::running);
-        (now != self.seen).then(|| {
-            self.seen.clone_from(&now);
-            now
-        })
+        if let Some(events) = self.calendar.as_mut().and_then(Calendar::take)
+            && events != self.events
+        {
+            self.events = events;
+            self.events_changed = true;
+        }
+        if !std::mem::take(&mut self.events_changed) && now == self.seen {
+            return None;
+        }
+        self.seen.clone_from(&now);
+        now.events.clone_from(&self.events);
+        Some(now)
     }
 }
 

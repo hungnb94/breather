@@ -24,6 +24,7 @@ use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
+use crate::system::calendar::CALENDAR_READ;
 use crate::system::clock::{self, Mark};
 use crate::system::conditions::Conditions;
 use crate::system::hotkeys::GlobalHotkeys;
@@ -126,6 +127,9 @@ impl Runtime {
         });
         self.when_posted(mtm, ns_string!(SCRIPT_CHECKED), |runtime| {
             runtime.take_script_answers();
+        });
+        self.when_posted(mtm, ns_string!(CALENDAR_READ), |runtime| {
+            runtime.tick();
         });
         let runtime = Rc::downgrade(self);
         screens::observe_changes(mtm, move || {
@@ -243,6 +247,13 @@ impl Runtime {
                 shift: self.clock_mark.replace(now).clock_shift(&now),
             },
         };
+        // Events may have come in during a sleep, and a new time or zone moves
+        // the window they are read in.
+        if signal != Signal::Away
+            && let Some(conditions) = self.conditions.borrow_mut().as_mut()
+        {
+            conditions.refresh_calendar();
+        }
         self.read_conditions();
         self.dispatch(event);
     }
@@ -308,11 +319,19 @@ impl Runtime {
     }
 
     pub fn apply_config(self: &Rc<Self>, config: Config) {
+        let needed = self.engine.borrow().config().needs().calendar;
         let before = self.engine.borrow().config().general.clone();
         self.dispatch(Event::ConfigChanged(config));
         self.apply_general(&before);
         // The rules may ask about something new.
         self.tick();
+        // Only a choice made just now asks, never the start of the app.
+        if !needed
+            && self.engine.borrow().config().needs().calendar
+            && let Some(conditions) = self.conditions.borrow().as_ref()
+        {
+            conditions.ask_for_calendar();
+        }
     }
 
     /// Carries out the changes of the General page outside the break rules.
