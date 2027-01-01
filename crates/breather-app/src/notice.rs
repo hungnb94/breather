@@ -4,7 +4,7 @@ use breather_core::i18n::{Key, Language};
 use breather_core::store::LoadNotice;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication};
+use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSModalResponse};
 use objc2_foundation::NSString;
 
 /// Something the user has to be told.
@@ -61,16 +61,24 @@ impl Notice {
         alert
     }
 
-    /// Waits for the user and returns the index of the chosen button.
-    pub fn ask(&self, buttons: &[&str], mtm: MainThreadMarker) -> usize {
+    /// Waits for the user and returns the index of the chosen button. `None`
+    /// when the alert ended without one.
+    pub fn ask(&self, buttons: &[&str], mtm: MainThreadMarker) -> Option<usize> {
         let alert = self.alert(buttons, mtm);
         NSApplication::sharedApplication(mtm).activate();
-        usize::try_from(alert.runModal() - NSAlertFirstButtonReturn).unwrap_or(0)
+        chosen(alert.runModal(), buttons.len())
     }
 
     pub fn tell(&self, language: Language, mtm: MainThreadMarker) {
         self.ask(&[language.text(Key::Ok)], mtm);
     }
+}
+
+/// The button that `response` stands for among the first `buttons`.
+fn chosen(response: NSModalResponse, buttons: usize) -> Option<usize> {
+    usize::try_from(response.checked_sub(NSAlertFirstButtonReturn)?)
+        .ok()
+        .filter(|&index| index < buttons)
 }
 
 fn list(files: &[PathBuf]) -> String {
@@ -84,6 +92,17 @@ fn list(files: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_response_that_is_no_button_chooses_nothing() {
+        let response = |button| NSAlertFirstButtonReturn + button;
+
+        assert_eq!(chosen(response(0), 2), Some(0));
+        assert_eq!(chosen(response(1), 2), Some(1));
+        assert_eq!(chosen(response(2), 2), None);
+        // `NSModalResponseAbort`.
+        assert_eq!(chosen(-1001, 2), None);
+    }
 
     #[test]
     fn a_recovery_notice_names_the_kept_files() {

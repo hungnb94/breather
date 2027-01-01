@@ -134,7 +134,7 @@ fn load(store: &ConfigStore, mtm: MainThreadMarker) -> Option<Loaded> {
         };
         let language = Language::resolve(None, &system::preferred_languages());
         let buttons = [language.text(Key::Retry), language.text(Key::QuitApp)];
-        if Notice::unreadable(&error.to_string(), language).ask(&buttons, mtm) != 0 {
+        if Notice::unreadable(&error.to_string(), language).ask(&buttons, mtm) != Some(0) {
             return None;
         }
     }

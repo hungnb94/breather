@@ -369,7 +369,7 @@ impl Controller {
             detail: language.text(Key::DeleteBreakDetail).to_owned(),
         };
         let buttons = [language.text(Key::Delete), language.text(Key::Cancel)];
-        question.ask(&buttons, self.mtm()) == 0
+        question.ask(&buttons, self.mtm()) == Some(0)
     }
 
     fn reload(&self) {
