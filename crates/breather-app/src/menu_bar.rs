@@ -340,16 +340,7 @@ impl MenuBar {
                 .as_ref()
                 .is_none_or(|previous| previous.paused != model.paused);
             if icon_changed {
-                let symbol = if model.paused {
-                    "pause.circle"
-                } else {
-                    "cup.and.saucer"
-                };
-                let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    &NSString::from_str(symbol),
-                    Some(&NSString::from_str("Breather")),
-                );
-                button.setImage(image.as_deref());
+                button.setImage(icon(model.paused).as_deref());
                 button.setImagePosition(NSCellImagePosition::ImageLeading);
             }
             button.setTitle(&NSString::from_str(&model.title));
@@ -412,6 +403,18 @@ impl MenuBar {
         added.setTitle(&NSString::from_str(title));
         added
     }
+}
+
+fn icon(paused: bool) -> Option<Retained<NSImage>> {
+    let symbol = if paused {
+        "pause.circle"
+    } else {
+        "cup.and.saucer"
+    };
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(symbol),
+        Some(&NSString::from_str("Breather")),
+    )
 }
 
 /// `entries` has the shape of what `menu` already shows.
