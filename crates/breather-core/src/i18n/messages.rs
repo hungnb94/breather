@@ -139,4 +139,11 @@ messages! {
     PerHour: "per hour", "mỗi giờ", "每小时";
     PerDay: "per day", "mỗi ngày", "每天";
     LimitHint: "Leave a field empty for no limit.", "Để trống nếu không giới hạn.", "留空表示不限制。";
+    NaturalHeading: "Natural breaks", "Nghỉ tự nhiên", "自然休息";
+    WhenIdle: "While you are away", "Khi bạn không thao tác", "离开电脑时";
+    NaturalIgnore: "Keep counting down", "Bỏ qua, vẫn đếm", "忽略，继续计时";
+    NaturalPause: "Stop the countdown", "Dừng đếm", "暂停计时";
+    NaturalCountBack: "Count back up", "Đếm lùi lại", "倒回计时";
+    NaturalReset: "Start over after a while", "Đếm lại từ đầu sau một lúc", "一段时间后重新计时";
+    ResetAfterMinutes: "Start over after (min)", "Đếm lại sau (phút)", "重新计时前（分钟）";
 }

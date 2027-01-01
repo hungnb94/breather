@@ -2,6 +2,7 @@ mod appearance;
 mod controls;
 mod form;
 mod hours;
+mod natural_break;
 mod schedule;
 mod sidebar;
 
@@ -629,6 +630,7 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Reta
     hours::section(form, entry);
     appearance::section(form, config, entry);
     controls::section(form, config, entry);
+    natural_break::section(form, config, entry);
     enabled
 }
 
