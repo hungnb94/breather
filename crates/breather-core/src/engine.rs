@@ -480,7 +480,7 @@ impl Engine {
         }
         let mut kept = Vec::new();
         if let Some(index) = waiting {
-            self.hold_waiting(index, now, &mut kept);
+            self.hold(index, now, &mut kept);
         }
         self.settle_scripts(&wanted, &kept, now.timestamp(), effects);
         let Some(winner) = winner.filter(|_| waiting.is_none()) else {

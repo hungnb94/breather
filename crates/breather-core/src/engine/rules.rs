@@ -226,17 +226,6 @@ impl Engine {
         self.slots[index].held = true;
     }
 
-    /// Like `hold`, for a break that waits to start: it goes by what its
-    /// scripts said when it came due.
-    pub(super) fn hold_waiting(
-        &mut self,
-        index: usize,
-        now: &ZonedDateTime,
-        kept: &mut Vec<RuleId>,
-    ) {
-        self.hold(index, now, kept);
-    }
-
     /// A rest that a script started goes on until the script says otherwise,
     /// also once the break is no longer due.
     pub(super) fn remember_resting_script(&mut self, index: usize, now: &ZonedDateTime) {
