@@ -87,6 +87,35 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
+/// An empty borderless panel above everything, on every space.
+fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
+    let this = BreakPanel::alloc(mtm).set_ivars(());
+    let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+    // SAFETY: the signature is that of `NSPanel`'s initialiser.
+    let window: Retained<BreakPanel> = unsafe {
+        msg_send![
+            super(this),
+            initWithContentRect: frame,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false,
+        ]
+    };
+    // SAFETY: `Panel` owns the window, so closing must not release it.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setLevel(NSStatusWindowLevel);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    window.setHidesOnDeactivate(false);
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
+    window
+}
+
 /// The overlay of one screen.
 pub struct Panel {
     overlay: Overlay,
@@ -108,30 +137,7 @@ impl Panel {
         target: &OverlayTarget,
         mtm: MainThreadMarker,
     ) -> Self {
-        let this = BreakPanel::alloc(mtm).set_ivars(());
-        let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
-        // SAFETY: the signature is that of `NSPanel`'s initialiser.
-        let window: Retained<BreakPanel> = unsafe {
-            msg_send![
-                super(this),
-                initWithContentRect: rect(overlay.frame),
-                styleMask: style,
-                backing: NSBackingStoreType::Buffered,
-                defer: false,
-            ]
-        };
-        // SAFETY: `Panel` owns the window, so closing must not release it.
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setLevel(NSStatusWindowLevel);
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::FullScreenAuxiliary
-                | NSWindowCollectionBehavior::Stationary
-                | NSWindowCollectionBehavior::IgnoresCycle,
-        );
-        window.setHidesOnDeactivate(false);
-        window.setOpaque(false);
-        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        let window = break_window(rect(overlay.frame), mtm);
 
         let button = |action: Sel| {
             let target: &AnyObject = target;
