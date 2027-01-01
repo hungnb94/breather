@@ -2,7 +2,7 @@
 
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use breather_core::config::Timing;
 
 use super::Failure;
+use super::failure::Ended;
 use super::report::Reporter;
 
 pub const LIMIT: Duration = Duration::from_secs(60);
@@ -172,9 +173,17 @@ fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), 
     let errors = String::from_utf8_lossy(&errors);
     let detail = errors.lines().rev().find(|line| !line.trim().is_empty());
     Err(Failure::Exit {
-        status: status.to_string(),
+        ended: ended(status),
         detail: detail.unwrap_or_default().to_owned(),
     })
+}
+
+fn ended(status: ExitStatus) -> Ended {
+    // Without an exit code, a signal ended the process.
+    status.code().map_or_else(
+        || Ended::Signal(status.signal().unwrap_or_default()),
+        Ended::Code,
+    )
 }
 
 #[cfg(test)]
@@ -225,7 +234,13 @@ mod tests {
         processes.stop_all();
 
         // The report comes only once the shell is gone.
-        assert!(matches!(first_report(&reports), Failure::Exit { .. }));
+        assert!(matches!(
+            first_report(&reports),
+            Failure::Exit {
+                ended: Ended::Signal(SIGKILL),
+                ..
+            }
+        ));
         assert!(processes.lock().is_empty());
     }
 
@@ -248,7 +263,13 @@ mod tests {
 
         let failure = first_report(&reports);
         assert_eq!(fs::read_to_string(out).unwrap(), "$(rm) \"x\"|skipped");
-        assert!(matches!(failure, Failure::Exit { status, .. } if status.ends_with('3')));
+        assert!(matches!(
+            failure,
+            Failure::Exit {
+                ended: Ended::Code(3),
+                ..
+            }
+        ));
     }
 
     #[test]

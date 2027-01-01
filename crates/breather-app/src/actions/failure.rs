@@ -1,5 +1,22 @@
 use breather_core::i18n::{Key, Language};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Code(i32),
+    Signal(i32),
+}
+
+impl Ended {
+    fn message(self, language: Language) -> String {
+        match self {
+            Self::Code(code) => language.format(Key::ProcessFailed, &[("code", &code.to_string())]),
+            Self::Signal(signal) => {
+                language.format(Key::ProcessKilled, &[("signal", &signal.to_string())])
+            }
+        }
+    }
+}
+
 /// Why an action did not do its work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -21,7 +38,7 @@ pub enum Failure {
     NotStarted(String),
     /// A process ended with an error; `detail` is its last line about it.
     Exit {
-        status: String,
+        ended: Ended,
         detail: String,
     },
     TimedOut,
@@ -45,8 +62,8 @@ impl Failure {
             Self::NotExecutable(path) => language.format(Key::NotExecutable, &[("path", path)]),
             Self::NoShortcut => language.text(Key::NoShortcut).to_owned(),
             Self::NotStarted(error) => language.format(Key::NotStarted, &[("error", error)]),
-            Self::Exit { status, detail } => {
-                let failed = language.format(Key::ProcessFailed, &[("status", status)]);
+            Self::Exit { ended, detail } => {
+                let failed = ended.message(language);
                 if detail.is_empty() {
                     failed
                 } else {

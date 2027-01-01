@@ -165,7 +165,8 @@ messages! {
     NotExecutable: "This file cannot be run: {path}", "Không chạy được tệp này: {path}", "无法运行此文件：{path}";
     NoShortcut: "Enter the name of a shortcut", "Hãy nhập tên phím tắt trong Shortcuts", "请输入快捷指令名称";
     NotStarted: "It could not be started: {error}", "Không khởi chạy được: {error}", "无法启动：{error}";
-    ProcessFailed: "It ended with an error ({status})", "Kết thúc với lỗi ({status})", "运行出错（{status}）";
+    ProcessFailed: "It ended with an error (exit code {code})", "Kết thúc với lỗi (mã thoát {code})", "运行出错（退出码 {code}）";
+    ProcessKilled: "It was stopped by signal {signal}", "Bị dừng bởi tín hiệu {signal}", "被信号 {signal} 终止";
     TimedOut: "Stopped after 60 seconds", "Đã dừng sau 60 giây", "60 秒后已停止";
     ActionsHeading: "Actions", "Hành động", "动作";
     AddAction: "Add an action…", "Thêm hành động…", "添加动作…";
