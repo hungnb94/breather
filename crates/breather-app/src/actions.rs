@@ -2,6 +2,7 @@
 //! holds the break up; its failure is kept for the Settings window.
 
 mod failure;
+mod flash;
 mod notifications;
 mod report;
 mod sound;
@@ -18,6 +19,7 @@ use breather_core::i18n::Language;
 use objc2::MainThreadMarker;
 
 pub use failure::Failure;
+use flash::Flash;
 use notifications::Notifications;
 use report::Reports;
 use sound::Sounds;
@@ -37,6 +39,7 @@ pub struct Actions {
     speech: Speech,
     notifications: Notifications,
     reports: Reports,
+    flash: Flash,
     /// The last run of each action that failed.
     failures: RefCell<HashMap<ActionKey, Failure>>,
 }
@@ -60,7 +63,11 @@ impl Actions {
                 self.notifications
                     .send(title, body, self.reports.reporter(key))
             }
-            ActionKind::Flash | ActionKind::Script { .. } | ActionKind::Shortcut { .. } => Ok(()),
+            ActionKind::Flash => {
+                self.flash.pulse(mtm);
+                Ok(())
+            }
+            ActionKind::Script { .. } | ActionKind::Shortcut { .. } => Ok(()),
         };
         self.record(key, result);
     }
