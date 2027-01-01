@@ -1,3 +1,5 @@
+mod recovery;
+
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -5,19 +7,14 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ConfigError};
 
+pub use recovery::LoadNotice;
+
 const PRIMARY: &str = "config.json";
 const BACKUP: &str = "config.json.bak";
 
 #[derive(Debug)]
 pub enum StoreError {
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
-    Parse {
-        path: PathBuf,
-        source: serde_json::Error,
-    },
+    Io { path: PathBuf, source: io::Error },
     Encode(serde_json::Error),
     Invalid(ConfigError),
 }
@@ -26,7 +23,6 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Self::Parse { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Encode(source) => write!(f, "cannot encode the configuration: {source}"),
             Self::Invalid(source) => write!(f, "invalid configuration: {source}"),
         }
@@ -37,7 +33,7 @@ impl std::error::Error for StoreError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Parse { source, .. } | Self::Encode(source) => Some(source),
+            Self::Encode(source) => Some(source),
             Self::Invalid(source) => Some(source),
         }
     }
@@ -46,6 +42,7 @@ impl std::error::Error for StoreError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loaded {
     pub config: Config,
+    pub notice: Option<LoadNotice>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,15 +55,6 @@ impl ConfigStore {
         Self { dir: dir.into() }
     }
 
-    /// Returns the defaults when nothing was saved yet.
-    pub fn load(&self) -> Result<Loaded, StoreError> {
-        let config = match self.read(PRIMARY)? {
-            Some(config) => config,
-            None => self.read(BACKUP)?.unwrap_or_default(),
-        };
-        Ok(Loaded { config })
-    }
-
     /// Writes the primary file, then the backup, each atomically, so that
     /// one complete file exists at every moment.
     pub fn save(&self, config: &Config) -> Result<(), StoreError> {
@@ -75,22 +63,6 @@ impl ConfigStore {
         fs::create_dir_all(&self.dir).map_err(|source| io_error(&self.dir, source))?;
         self.write_atomically(PRIMARY, &bytes)?;
         self.write_atomically(BACKUP, &bytes)
-    }
-
-    fn read(&self, name: &str) -> Result<Option<Config>, StoreError> {
-        let path = self.dir.join(name);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(io_error(&path, source)),
-        };
-        let config: Config =
-            serde_json::from_slice(&bytes).map_err(|source| StoreError::Parse {
-                path: path.clone(),
-                source,
-            })?;
-        config.validate().map_err(StoreError::Invalid)?;
-        Ok(Some(config))
     }
 
     fn write_atomically(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
@@ -182,5 +154,72 @@ mod tests {
 
         assert!(matches!(store.save(&config), Err(StoreError::Invalid(_))));
         assert!(!dir.path().join(PRIMARY).exists());
+    }
+
+    #[test]
+    fn a_truncated_primary_is_kept_and_the_backup_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let config = changed_config();
+        store.save(&config).unwrap();
+        fs::write(dir.path().join(PRIMARY), b"{\"version\": 1, \"bre").unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.config, config);
+        let Some(LoadNotice::Restored { kept }) = loaded.notice else {
+            panic!("expected a restore notice");
+        };
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"{\"version\": 1, \"bre");
+        assert!(!dir.path().join(PRIMARY).exists());
+    }
+
+    #[test]
+    fn a_missing_primary_is_restored_from_the_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let config = changed_config();
+        store.save(&config).unwrap();
+        fs::remove_file(dir.path().join(PRIMARY)).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.config, config);
+        assert_eq!(loaded.notice, Some(LoadNotice::Restored { kept: vec![] }));
+    }
+
+    #[test]
+    fn two_damaged_files_are_both_kept_and_defaults_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let mut invalid = changed_config();
+        invalid.breaks[0].appearance.opacity = 0;
+        fs::write(dir.path().join(PRIMARY), b"not json").unwrap();
+        fs::write(
+            dir.path().join(BACKUP),
+            serde_json::to_vec(&invalid).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.config, Config::default());
+        let Some(LoadNotice::Reset { kept }) = loaded.notice else {
+            panic!("expected a reset notice");
+        };
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().all(|path| path.exists()));
+    }
+
+    #[test]
+    fn a_read_error_leaves_every_file_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), b"not json").unwrap();
+        fs::create_dir(dir.path().join(BACKUP)).unwrap();
+
+        assert!(matches!(store.load(), Err(StoreError::Io { .. })));
+        assert_eq!(fs::read(dir.path().join(PRIMARY)).unwrap(), b"not json");
     }
 }
