@@ -343,6 +343,7 @@ impl Runtime {
                     overlays.end();
                 }
             }
+            Effect::RunAction(_) | Effect::SilenceLoops(_) => {}
         }
     }
 

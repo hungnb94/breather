@@ -3,7 +3,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
-use crate::config::{BreakId, Schedule, Span};
+use crate::config::{BreakId, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +59,8 @@ impl Engine {
                     self.start(index, now, effects);
                 }
             }
-            Command::PostponeNext => self.postpone_next(now),
-            Command::SkipNext => self.skip_next(now),
+            Command::PostponeNext => self.postpone_next(now, effects),
+            Command::SkipNext => self.skip_next(now, effects),
             Command::Pause(length) => self.pause_for(length, now),
             Command::Resume => self.resume(now),
             Command::Reset => {
@@ -90,9 +90,9 @@ impl Engine {
             Command::Postpone => self.postpone_running(index, now, effects),
             Command::Skip => {
                 self.slots[index].skips.record(now);
-                self.finish(now, effects);
+                self.finish(now, Timing::Skipped, effects);
             }
-            _ => self.finish(now, effects),
+            _ => self.finish(now, Timing::End, effects),
         }
     }
 
@@ -106,6 +106,7 @@ impl Engine {
         slot.postponed = Some(Postponed::Length);
         let id = slot.id;
         effects.push(Effect::EndBreak(id));
+        self.run_actions(index, Timing::Postponed, effects);
         self.count_again(id, now);
     }
 
@@ -132,7 +133,7 @@ impl Engine {
         self.slots[index].skips.allows(limit, now)
     }
 
-    fn postpone_next(&mut self, now: &ZonedDateTime) {
+    fn postpone_next(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let Some(index) = self.next_index() else {
             return;
         };
@@ -147,10 +148,11 @@ impl Engine {
             slot.postponed = Some(Postponed::Time);
         }
         slot.due = slot.due.and_then(|due| due.checked_add(delay).ok());
+        self.run_actions(index, Timing::Postponed, effects);
     }
 
     /// Treats the next break as taken at its due time.
-    fn skip_next(&mut self, now: &ZonedDateTime) {
+    fn skip_next(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let Some(index) = self.next_index() else {
             return;
         };
@@ -179,6 +181,7 @@ impl Engine {
             entry.enabled = false;
             self.unsaved = true;
         }
+        self.run_actions(index, Timing::Skipped, effects);
     }
 
     fn pause_for(&mut self, length: Option<Duration>, now: &ZonedDateTime) {

@@ -1,3 +1,4 @@
+mod actions;
 mod away;
 mod command;
 mod menu_view;
@@ -8,11 +9,14 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use crate::config::{Anchor, Appearance, BreakConfig, BreakId, Config, Minute, Schedule, Span};
+use crate::config::{
+    ActionId, Anchor, Appearance, BreakConfig, BreakId, Config, Minute, Schedule, Span, Timing,
+};
 use crate::idle::{AWAY_AFTER, Credit, Rest, credit, replaces_break};
 use crate::limits::Usage;
 use crate::schedule::{Rng, next_due, next_due_within};
 
+pub use actions::ActionRun;
 pub use command::Command;
 pub use menu_view::{MenuView, Status};
 
@@ -55,6 +59,10 @@ pub enum Effect {
     EndBreak(BreakId),
     MenuChanged(MenuView),
     Save(Config),
+    RunAction(ActionRun),
+    /// The sounds that repeat for this break have to stop, as it was moved
+    /// away before it showed.
+    SilenceLoops(BreakId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +124,8 @@ pub struct Engine {
     menu: Option<MenuView>,
     rng: Rng,
     unsaved: bool,
+    /// The actions before a start that ran for the time now ahead.
+    warned: Vec<(BreakId, ActionId)>,
 }
 
 impl Engine {
@@ -136,6 +146,7 @@ impl Engine {
             menu: None,
             rng: Rng::new(seed),
             unsaved: false,
+            warned: Vec::new(),
         };
         for index in 0..engine.slots.len() {
             engine.schedule(index, now);
@@ -157,6 +168,7 @@ impl Engine {
             Event::Woke { slept } => self.wake(now, slept, &mut effects),
             Event::ClockChanged { shift } => self.clock_changed(now, shift),
         }
+        self.warn(now.timestamp(), &mut effects);
         if std::mem::take(&mut self.unsaved) {
             effects.push(Effect::Save(self.config.clone()));
         }
@@ -181,7 +193,11 @@ impl Engine {
         if let Some(pause) = self.pause {
             return pause.until.map(|end| until(now, end).min(LONGEST_NAP));
         }
-        let left = until(now, self.slots.iter().filter_map(|slot| slot.due).min()?);
+        let due = self.slots.iter().filter_map(|slot| slot.due).min()?;
+        let left = until(
+            now,
+            self.next_warning().map_or(due, |warning| due.min(warning)),
+        );
         Some(if left <= FINE_GRAINED_WINDOW {
             left.min(COUNTDOWN_STEP)
         } else {
@@ -310,6 +326,7 @@ impl Engine {
         };
         if let Some(replaced) = self.running_index() {
             effects.push(Effect::EndBreak(self.slots[replaced].id));
+            self.run_actions(replaced, Timing::End, effects);
             self.defer(replaced);
         }
         self.start(winner, now, effects);
@@ -335,9 +352,11 @@ impl Engine {
         };
         self.slots[index].set_due(due, started);
         self.running = Some(Running { id, started, ends });
+        self.forget_warnings(id);
         if let Some(view) = self.break_view(now) {
             effects.push(Effect::ShowBreak(view));
         }
+        self.run_actions(index, Timing::Start, effects);
     }
 
     fn finish_if_over(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
@@ -345,18 +364,20 @@ impl Engine {
             .running
             .is_some_and(|running| now.timestamp() >= running.ends)
         {
-            self.finish(now, effects);
+            self.finish(now, Timing::End, effects);
         }
     }
 
-    fn finish(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+    /// Takes the break off screen and runs its actions for `how` it ended.
+    fn finish(&mut self, now: &ZonedDateTime, how: Timing, effects: &mut Vec<Effect>) {
         let Some(ended) = self.running.take() else {
             return;
         };
         effects.push(Effect::EndBreak(ended.id));
         self.rest_floor = now.timestamp();
-        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == ended.id) {
-            slot.next_occurrence();
+        if let Some(index) = self.slots.iter().position(|slot| slot.id == ended.id) {
+            self.run_actions(index, how, effects);
+            self.slots[index].next_occurrence();
         }
         self.count_again(ended.id, now);
     }
@@ -408,7 +429,7 @@ impl Engine {
                     effects.push(Effect::UpdateBreak(view));
                 }
             }
-            _ => self.finish(now, effects),
+            _ => self.finish(now, Timing::End, effects),
         }
     }
 
