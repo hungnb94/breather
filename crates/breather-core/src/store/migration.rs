@@ -9,6 +9,9 @@ type Step = fn(&mut Map<String, Value>);
 const STEPS: [Step; CONFIG_VERSION as usize] = [
     // Version 0 is a file without a `version` field; the values are unchanged.
     |_| {},
+    // Version 2 adds actions and shortcuts, which a file without them has
+    // none of.
+    |_| {},
 ];
 
 /// Upgrades `document` in place and returns the version it had. `None` for a

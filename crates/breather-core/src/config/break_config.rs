@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use jiff::{SignedDuration, civil};
 use serde::{Deserialize, Serialize};
 
-use super::{ConfigError, Field};
+use super::{Action, ConfigError, Field};
 use crate::schedule::ActiveHours;
 
 const DURATION_SECS: RangeInclusive<u32> = 1..=24 * 3600;
@@ -158,6 +158,9 @@ pub struct BreakConfig {
     pub appearance: Appearance,
     pub controls: Controls,
     pub natural_break: NaturalBreak,
+    /// Run in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<Action>,
 }
 
 impl BreakConfig {
@@ -191,6 +194,7 @@ impl BreakConfig {
                 lock_seconds: 0,
             },
             natural_break: NaturalBreak::ResetAfter { minutes: 10 },
+            actions: Vec::new(),
         }
     }
 
@@ -222,6 +226,12 @@ impl BreakConfig {
             NaturalBreak::ResetAfter { minutes } => DELAY_MINUTES.contains(&minutes),
             NaturalBreak::Ignore | NaturalBreak::Pause | NaturalBreak::CountBack => true,
         };
+        let actions_ok = self.actions.iter().enumerate().all(|(index, action)| {
+            let repeated = self.actions[..index]
+                .iter()
+                .any(|other| other.id == action.id);
+            !repeated && action.is_valid()
+        });
         let appearance = &self.appearance;
         let checks = [
             (Field::Duration, DURATION_SECS.contains(&self.duration.0)),
@@ -243,6 +253,7 @@ impl BreakConfig {
                 self.controls.lock_seconds <= MAX_LOCK_SECS,
             ),
             (Field::NaturalBreak, natural_break_ok),
+            (Field::Action, actions_ok),
         ];
         match checks.iter().find(|(_, ok)| !ok) {
             Some(&(field, _)) => Err(ConfigError::OutOfRange { id: self.id, field }),
