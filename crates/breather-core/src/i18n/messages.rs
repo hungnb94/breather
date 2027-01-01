@@ -154,6 +154,15 @@ messages! {
     RestedMinutes: "Long enough is (min)", "Nghỉ đủ (phút)", "休息满（分钟）";
     LaunchAtLogin: "Open at login", "Mở khi đăng nhập", "登录时打开";
     HideDockIcon: "Hide the Dock icon", "Ẩn biểu tượng trên Dock", "隐藏程序坞图标";
+    MenuBarHeading: "Menu bar", "Thanh menu", "菜单栏";
+    ShowInMenuBar: "Show Breather in the menu bar", "Hiện Breather trên thanh menu", "在菜单栏中显示 Breather";
+    ShowMenuBarIcon: "Show the icon", "Hiện biểu tượng", "显示图标";
+    MenuBarBreak: "Next break", "Giờ nghỉ kế tiếp", "下一个休息";
+    MenuBarNothing: "Nothing", "Không hiện", "不显示";
+    MenuBarTime: "Time left", "Thời gian còn lại", "剩余时间";
+    MenuBarNameAndTime: "Name and time left", "Tên và thời gian còn lại", "名称和剩余时间";
+    LongBreaksOnly: "Only breaks of 1 minute or longer", "Chỉ giờ nghỉ từ 1 phút trở lên", "仅限 1 分钟及以上的休息";
+    ReopenFromFinder: "To open Settings, open Breather again from the Finder.", "Để mở Cài đặt, hãy mở lại Breather từ Finder.", "要打开设置，请从“访达”中再次打开 Breather。";
     LanguageChoice: "Language", "Ngôn ngữ", "语言";
     SystemLanguage: "System language", "Theo hệ thống", "跟随系统";
     LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";
