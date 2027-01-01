@@ -29,6 +29,73 @@ const TEXTS: &[Text] = &[
         "Để trống để chọn giờ nghỉ kế tiếp.",
         "留空则为下一个休息。",
     ),
+    text("Minutes", "Số phút", "分钟数"),
+    text(
+        "Leave it empty for all breaks.",
+        "Để trống để áp dụng cho mọi giờ nghỉ.",
+        "留空则应用于所有休息。",
+    ),
+    text(
+        "Leave it empty to pause until you resume.",
+        "Để trống để tạm dừng đến khi bạn tiếp tục.",
+        "留空则暂停，直到你手动继续。",
+    ),
+    text("Postpone Break", "Hoãn giờ nghỉ", "推迟休息"),
+    text(
+        "Postpones the break on screen, or else the next one.",
+        "Hoãn giờ nghỉ đang hiện, hoặc giờ nghỉ kế tiếp nếu không có.",
+        "推迟正在显示的休息；如果没有，则推迟下一个休息。",
+    ),
+    text("Skip Break", "Bỏ qua giờ nghỉ", "跳过休息"),
+    text(
+        "Skips the break on screen.",
+        "Bỏ qua giờ nghỉ đang hiện.",
+        "跳过正在显示的休息。",
+    ),
+    text("Pause Breaks", "Tạm dừng giờ nghỉ", "暂停休息"),
+    text(
+        "Stops the countdown of one break or of all breaks.",
+        "Dừng đếm một giờ nghỉ hoặc mọi giờ nghỉ.",
+        "暂停一个或所有休息的计时。",
+    ),
+    text("Resume Breaks", "Tiếp tục giờ nghỉ", "继续休息计时"),
+    text(
+        "Ends the pause of one break or of all breaks.",
+        "Kết thúc tạm dừng của một giờ nghỉ hoặc mọi giờ nghỉ.",
+        "结束一个或所有休息的暂停。",
+    ),
+    text("Reset Breaks", "Đặt lại giờ nghỉ", "重置休息"),
+    text(
+        "Counts one break or all breaks again from now.",
+        "Đếm lại một giờ nghỉ hoặc mọi giờ nghỉ từ bây giờ.",
+        "从现在起重新计时一个或所有休息。",
+    ),
+    text(
+        "Set When Break Is Due",
+        "Đặt lúc đến giờ nghỉ",
+        "设置休息到来的时间",
+    ),
+    text(
+        "Makes a break due after some minutes from now.",
+        "Cho một giờ nghỉ đến sau một số phút kể từ bây giờ.",
+        "让一个休息在若干分钟后到来。",
+    ),
+    text(
+        "Get Break Status",
+        "Lấy trạng thái giờ nghỉ",
+        "获取休息状态",
+    ),
+    text(
+        "Tells whether a break is switched on, paused or on screen, and when it is due.",
+        "Cho biết một giờ nghỉ có đang bật, tạm dừng hay hiện trên màn hình không, và khi nào đến.",
+        "告知某个休息是否已启用、已暂停或正在显示，以及何时到来。",
+    ),
+    text("Break Status", "Trạng thái giờ nghỉ", "休息状态"),
+    text("Name", "Tên", "名称"),
+    text("Switched On", "Đang bật", "已启用"),
+    text("Paused", "Đang tạm dừng", "已暂停"),
+    text("On Screen", "Đang hiện", "正在显示"),
+    text("Due", "Lúc đến", "到来时间"),
 ];
 
 /// Each language with its `Localizable.strings`.

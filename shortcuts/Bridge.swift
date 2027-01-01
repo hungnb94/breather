@@ -4,11 +4,37 @@ import AppIntents
 struct Request: Encodable {
     private let ask: String
     private var id: Int?
+    private var minutes: Int?
 
     static let breaks = Request(ask: "breaks")
+    static let skip = Request(ask: "skip")
 
     static func start(_ target: BreakEntity?) -> Request {
         Request(ask: "start", id: target?.id)
+    }
+
+    static func status(_ target: BreakEntity) -> Request {
+        Request(ask: "status", id: target.id)
+    }
+
+    static func postpone(minutes: Int) -> Request {
+        Request(ask: "postpone", minutes: minutes)
+    }
+
+    static func pause(_ target: BreakEntity?, minutes: Int?) -> Request {
+        Request(ask: "pause", id: target?.id, minutes: minutes)
+    }
+
+    static func resume(_ target: BreakEntity?) -> Request {
+        Request(ask: "resume", id: target?.id)
+    }
+
+    static func reset(_ target: BreakEntity?) -> Request {
+        Request(ask: "reset", id: target?.id)
+    }
+
+    static func due(_ target: BreakEntity, minutes: Int) -> Request {
+        Request(ask: "due_in", id: target.id, minutes: minutes)
     }
 
     func carryOut() async throws {
@@ -24,6 +50,13 @@ private struct Reply: Decodable {
 
     let reason: String?
     let breaks: [Break]?
+
+    let name: String?
+    let enabled: Bool?
+    let paused: Bool?
+    let shown: Bool?
+    /// Seconds since 1970.
+    let due: Double?
 }
 
 /// Says why nothing was done, in the language of the app.
@@ -42,6 +75,17 @@ extension BreakEntity {
     static func all() async throws -> [BreakEntity] {
         let reply = try await send(.breaks)
         return (reply.breaks ?? []).map { BreakEntity(id: $0.id, name: $0.name) }
+    }
+
+    func status() async throws -> BreakStatus {
+        let reply = try await send(.status(self))
+        let status = BreakStatus()
+        status.name = reply.name ?? name
+        status.enabled = reply.enabled ?? false
+        status.paused = reply.paused ?? false
+        status.shown = reply.shown ?? false
+        status.due = reply.due.map(Date.init(timeIntervalSince1970:))
+        return status
     }
 
     /// Keeps a shortcut for a deleted break running, so that Breather can say

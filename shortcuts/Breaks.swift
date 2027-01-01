@@ -22,3 +22,29 @@ struct BreakQuery: EntityQuery {
         try await BreakEntity.all()
     }
 }
+
+struct BreakStatus: TransientAppEntity {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Break Status")
+
+    @Property(title: "Name")
+    var name: String
+    @Property(title: "Switched On")
+    var enabled: Bool
+    @Property(title: "Paused")
+    var paused: Bool
+    @Property(title: "On Screen")
+    var shown: Bool
+    @Property(title: "Due")
+    var due: Date?
+
+    init() {
+        name = String()
+        enabled = false
+        paused = false
+        shown = false
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: .verbatim(name))
+    }
+}
