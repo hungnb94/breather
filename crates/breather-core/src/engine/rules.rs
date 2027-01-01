@@ -3,7 +3,7 @@
 use jiff::{SignedDuration, ZonedDateTime};
 
 use super::{Engine, Postponed};
-use crate::config::{RuleOutcome, Schedule, Span};
+use crate::config::{BreakConfig, NaturalBreak, RuleOutcome, Schedule, Span};
 
 impl Engine {
     /// What the first rule that covers the break and holds now asks for.
@@ -20,13 +20,20 @@ impl Engine {
             .map(|rule| rule.outcome)
     }
 
+    /// Whether a rule makes the break rest now.
+    pub(super) fn rests_by_rule(&self, index: usize, now: &ZonedDateTime) -> bool {
+        self.rule_outcome(index, now) == Some(RuleOutcome::Rest)
+            && can_rest(&self.config.breaks[index])
+    }
+
     /// Whether a rule will keep the break off screen, so that it is not
     /// announced.
     pub(super) fn ruled_out(&self, index: usize, now: &ZonedDateTime) -> bool {
-        matches!(
-            self.rule_outcome(index, now),
-            Some(RuleOutcome::Skip | RuleOutcome::Postpone { .. })
-        )
+        match self.rule_outcome(index, now) {
+            Some(RuleOutcome::Skip | RuleOutcome::Postpone { .. }) => true,
+            Some(RuleOutcome::Rest) => can_rest(&self.config.breaks[index]),
+            None => false,
+        }
     }
 
     /// The break counts as over, but not as a skip of the user's: no limit is
@@ -45,5 +52,20 @@ impl Engine {
         let slot = &mut self.slots[index];
         slot.set_due(now.timestamp().checked_add(delay).ok(), now.timestamp());
         slot.postponed = Some(Postponed::Time);
+    }
+}
+
+/// Whether a rest by rule holds the break back. A repeating break follows its
+/// natural break choice; one without that choice waits for the rule to end.
+fn can_rest(entry: &BreakConfig) -> bool {
+    match entry.schedule {
+        Schedule::Every { .. } | Schedule::Random { .. } => {
+            entry.natural_break != NaturalBreak::Ignore
+        }
+        // An hourly mark cannot move, so only a reset does anything for it.
+        Schedule::Hourly { .. } => {
+            matches!(entry.natural_break, NaturalBreak::ResetAfter { .. })
+        }
+        Schedule::Once { .. } | Schedule::Manual => true,
     }
 }

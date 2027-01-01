@@ -102,7 +102,11 @@ impl Engine {
         let paused = self.pause.is_some();
         let still_ahead: Vec<_> = self
             .warnings()
-            .filter(|warning| !paused && until(now, warning.due) <= warning.lead)
+            .filter(|warning| {
+                !paused
+                    && until(now, warning.due) <= warning.lead
+                    && !self.rests_by_rule(warning.index, zoned)
+            })
             .map(|warning| self.key(&warning))
             .collect();
         self.withdraw_warnings(|key| still_ahead.contains(key), effects);

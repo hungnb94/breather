@@ -99,6 +99,8 @@ struct Slot {
     counted_at: Timestamp,
     /// Lost its turn; counts again once the running break ends.
     deferred: bool,
+    /// Came due but is kept off screen for now.
+    held: bool,
     postponed: Option<Postponed>,
     /// Up to here fixed times were skipped, by the user or by a rest; nothing
     /// up to it is due again.
@@ -202,7 +204,12 @@ impl Engine {
         if let Some(pause) = self.pause {
             return pause.until.map(|end| until(now, end).min(LONGEST_NAP));
         }
-        let due = self.slots.iter().filter_map(|slot| slot.due).min()?;
+        // A held break is due in the past and would keep the timer spinning.
+        let held = |slot: &Slot| slot.held && slot.due.is_some_and(|due| due <= now);
+        let counting = self.slots.iter().filter(|slot| !held(slot));
+        let Some(due) = counting.filter_map(|slot| slot.due).min() else {
+            return self.slots.iter().any(held).then_some(LONGEST_NAP);
+        };
         let left = until(
             now,
             self.next_warning(zoned)
@@ -234,8 +241,9 @@ impl Engine {
         }
     }
 
-    /// Credits time without input to the countdowns, counted back to the last
-    /// input. A running break or a pause is not such a rest.
+    /// Credits time without input, counted back to the last input, and time
+    /// under a rest rule to the countdowns. A running break or a pause is not
+    /// such a rest.
     fn follow_rest(&mut self, now: &ZonedDateTime, idle: Duration) {
         if self.running.is_some() || self.pause.is_some() {
             for slot in &mut self.slots {
@@ -244,7 +252,8 @@ impl Engine {
             return;
         }
         for index in 0..self.slots.len() {
-            if let Some(rested) = self.slots[index].follow_rest(now.timestamp(), idle) {
+            let ruled = self.rests_by_rule(index, now);
+            if let Some(rested) = self.slots[index].follow_rest(now.timestamp(), idle, ruled) {
                 self.credit_rest(index, rested, now);
             }
         }
@@ -310,6 +319,7 @@ impl Engine {
     fn start_due(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         let mut winner = None;
         for index in 0..self.slots.len() {
+            self.slots[index].held = false;
             if self.slots[index]
                 .due
                 .is_none_or(|due| due > now.timestamp())
@@ -328,6 +338,9 @@ impl Engine {
                 Some(RuleOutcome::Skip) => self.skip_by_rule(index, now),
                 Some(RuleOutcome::Postpone { minutes }) => {
                     self.postpone_by_rule(index, minutes, now);
+                }
+                Some(RuleOutcome::Rest) if self.rests_by_rule(index, now) => {
+                    self.slots[index].held = true;
                 }
                 Some(RuleOutcome::Rest) | None if winner.is_none() => winner = Some(index),
                 Some(RuleOutcome::Rest) | None => self.defer(index),
@@ -535,6 +548,7 @@ impl Slot {
             due: None,
             counted_at: now,
             deferred: false,
+            held: false,
             postponed: None,
             skipped: None,
             postpones: Usage::default(),
@@ -545,17 +559,30 @@ impl Slot {
     }
 
     /// Returns the part of the rest not yet credited and its total, if there
-    /// is a rest to credit.
-    fn follow_rest(&mut self, now: Timestamp, idle: Duration) -> Option<(Duration, Duration)> {
+    /// is a rest to credit. A rest by rule counts from now, not from the last
+    /// input.
+    fn follow_rest(
+        &mut self,
+        now: Timestamp,
+        idle: Duration,
+        ruled: bool,
+    ) -> Option<(Duration, Duration)> {
         let last_input = now.checked_sub(idle).unwrap_or(now);
-        let (mut rest, goes_on) = match self.rest.take() {
-            Some(rest) => (rest, idle >= AWAY_AFTER),
-            None if idle >= AWAY_AFTER => (Rest::starting(last_input.max(self.rest_floor)), true),
+        let idle_long = idle >= AWAY_AFTER;
+        let mut rest = match self.rest.take() {
+            Some(rest) => rest,
+            None if idle_long => Rest::starting(last_input.max(self.rest_floor)),
+            None if ruled => Rest::starting(now.max(self.rest_floor)),
             None => return None,
         };
-        let end = if goes_on { now } else { last_input };
-        let rested = rest.extend_to(end);
-        self.rest = goes_on.then_some(rest);
+        let goes_on = idle_long || ruled;
+        let rested = rest.extend_to(if goes_on { now } else { last_input });
+        if goes_on {
+            self.rest = Some(rest);
+        } else {
+            // A rest that starts later must not count these seconds again.
+            self.rest_floor = self.rest_floor.max(rest.credited_until());
+        }
         Some(rested)
     }
 
@@ -575,6 +602,7 @@ impl Slot {
         self.due = due;
         self.counted_at = now;
         self.deferred = false;
+        self.held = false;
         self.postponed = None;
     }
 

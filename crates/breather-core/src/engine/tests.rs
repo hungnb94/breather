@@ -1114,3 +1114,116 @@ fn a_ruled_out_break_is_not_announced() {
     harness.skip_ahead(50);
     assert_eq!(harness.tick(), []);
 }
+
+/// One break of ten minutes under a rest rule.
+fn resting(mode: NaturalBreak) -> Harness {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].natural_break = mode;
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    Harness::new(config)
+}
+
+#[test]
+fn a_rest_rule_moves_the_countdown_while_it_holds() {
+    let mut harness = resting(NaturalBreak::Pause);
+    full_screen(&mut harness, true);
+    harness.run(300);
+    full_screen(&mut harness, false);
+
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_rest_rule_holds_a_due_break_until_it_ends() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 5 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(110), log(&[]));
+    assert_eq!(
+        harness.engine.next_wakeup(&harness.now),
+        Some(Duration::from_secs(15))
+    );
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn a_long_enough_rest_by_rule_counts_the_break_again() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 5 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(410), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(601), log(&[(601, "show a")]));
+}
+
+#[test]
+fn a_rest_rule_does_nothing_for_a_break_that_ignores_rests() {
+    let mut harness = resting(NaturalBreak::Ignore);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
+}
+
+#[test]
+fn a_one_time_break_waits_for_the_rest_rule_to_end() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].schedule = Schedule::Once {
+        at: "2027-01-04T09:10:00".parse().unwrap(),
+    };
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let mut harness = Harness::new(config);
+    full_screen(&mut harness, true);
+
+    assert_eq!(harness.run(900), log(&[]));
+    full_screen(&mut harness, false);
+    assert_eq!(harness.run(1), log(&[(1, "show a")]));
+}
+
+#[test]
+fn time_under_a_rule_is_not_counted_again_as_time_without_input() {
+    let mut harness = resting(NaturalBreak::Pause);
+    full_screen(&mut harness, true);
+    harness.run(100);
+    full_screen(&mut harness, false);
+    for (step, idle) in [(1, 20), (20, 41)] {
+        harness.skip_ahead(step);
+        harness.send(Event::Tick {
+            idle: Duration::from_secs(idle),
+        });
+    }
+
+    // 99 s under the rule and the 21 s without input that followed it.
+    assert_eq!(status(&harness), next("a", 599));
+}
+
+#[test]
+fn a_held_break_is_postponed_from_now() {
+    let mut harness = resting(NaturalBreak::ResetAfter { minutes: 60 });
+    harness.run(590);
+    full_screen(&mut harness, true);
+    harness.run(100);
+
+    command(&mut harness, Command::PostponeNext);
+
+    assert_eq!(status(&harness), next("a", 300));
+}
+
+#[test]
+fn a_rest_rule_silences_the_announcement_of_the_break() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].actions = vec![Action {
+        id: ActionId(1),
+        timing: Timing::BeforeStart { secs: 60 },
+        kind: ActionKind::Flash,
+    }];
+    on_full_screen(&mut config, RuleOutcome::Rest);
+    let mut harness = Harness::new(config);
+    harness.run(550);
+    full_screen(&mut harness, true);
+    harness.skip_ahead(1);
+
+    assert_eq!(harness.tick(), [Effect::SilenceLoops(BreakId(1))]);
+}

@@ -180,14 +180,23 @@ impl Engine {
             return;
         }
         let delay = self.postpone_delay(index);
+        let from = self.counted_up_to(now);
         let schedule = &self.config.breaks[index].schedule;
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
         if !slot.counts_down(schedule) {
             slot.postponed = Some(Postponed::Time);
         }
-        slot.due = slot.due.and_then(|due| due.checked_add(delay).ok());
+        slot.due = slot
+            .due
+            .and_then(|due| due.max(from).checked_add(delay).ok());
         self.run_actions(index, Timing::Postponed, effects);
+    }
+
+    /// The moment the countdowns have reached. A due time before it belongs to
+    /// a held break, which is moved on from here.
+    fn counted_up_to(&self, now: &ZonedDateTime) -> Timestamp {
+        self.pause.map_or(now.timestamp(), |pause| pause.since)
     }
 
     /// Treats the next break as taken at its due time.
@@ -198,7 +207,8 @@ impl Engine {
         if !self.may_skip(index, now) {
             return;
         }
-        let Some(due) = self.slots[index].due else {
+        let from = self.counted_up_to(now);
+        let Some(due) = self.slots[index].due.map(|due| due.max(from)) else {
             return;
         };
         let slot = &mut self.slots[index];
