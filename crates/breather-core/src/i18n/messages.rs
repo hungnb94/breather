@@ -83,4 +83,6 @@ messages! {
     Paste: "Paste", "Dán", "粘贴";
     SelectAll: "Select All", "Chọn tất cả", "全选";
     CloseWindow: "Close Window", "Đóng cửa sổ", "关闭窗口";
+    MoveUp: "Move Up", "Lên", "上移";
+    MoveDown: "Move Down", "Xuống", "下移";
 }

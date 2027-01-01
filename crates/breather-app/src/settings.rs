@@ -11,11 +11,15 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControl,
-    NSControlTextEditingDelegate, NSLayoutConstraint, NSScrollView, NSStackView, NSTableColumn,
-    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSTextFieldDelegate,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSControlTextEditingDelegate, NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo,
+    NSEventModifierFlags, NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView,
+    NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
+    NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{
+    NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
+};
 
 use crate::notice::Notice;
 use crate::runtime::Runtime;
@@ -24,7 +28,9 @@ use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(760.0, 600.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
-const BUTTON_BAR: f64 = 72.0;
+const BUTTON_BAR: f64 = 76.0;
+/// Carries the id of a dragged break.
+const DRAGGED_BREAK: &str = "local.breather.Breather.break";
 
 define_class!(
     // SAFETY: `NSView` may be subclassed and `FlippedView` does not implement
@@ -47,8 +53,8 @@ struct Views {
     window: OnceCell<Retained<NSWindow>>,
     table: OnceCell<Retained<NSTableView>>,
     detail: OnceCell<Retained<NSScrollView>>,
-    duplicate: OnceCell<Retained<NSButton>>,
-    delete: OnceCell<Retained<NSButton>>,
+    /// The buttons that need a selected break.
+    break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<Retained<NSButton>>>,
     /// Kept while the control whose action replaced it still runs.
@@ -89,6 +95,32 @@ define_class!(
         fn number_of_rows(&self, _table: &NSTableView) -> isize {
             self.ivars().rows.borrow().len().cast_signed()
         }
+
+        #[unsafe(method(tableView:validateDrop:proposedRow:proposedDropOperation:))]
+        fn validate_drop(
+            &self,
+            table: &NSTableView,
+            _info: &ProtocolObject<dyn NSDraggingInfo>,
+            row: isize,
+            _operation: NSTableViewDropOperation,
+        ) -> NSDragOperation {
+            // Between two rows, and never below General.
+            let breaks = self.ivars().rows.borrow().len().saturating_sub(1);
+            let row = row.clamp(0, breaks.cast_signed());
+            table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
+            NSDragOperation::Move
+        }
+
+        #[unsafe(method(tableView:acceptDrop:row:dropOperation:))]
+        fn accept_drop(
+            &self,
+            _table: &NSTableView,
+            info: &ProtocolObject<dyn NSDraggingInfo>,
+            row: isize,
+            _operation: NSTableViewDropOperation,
+        ) -> bool {
+            self.drop_break(info, row)
+        }
     }
 
     // SAFETY: the signatures match the protocol's.
@@ -101,6 +133,15 @@ define_class!(
             row: isize,
         ) -> Option<Retained<NSView>> {
             self.row_label(row)
+        }
+
+        #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
+        fn writer_for_row(
+            &self,
+            _table: &NSTableView,
+            row: isize,
+        ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            self.dragged_row(row)
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -150,6 +191,16 @@ define_class!(
             });
         }
 
+        #[unsafe(method(moveBreakUp:))]
+        fn move_break_up(&self, _sender: Option<&AnyObject>) {
+            self.move_selected(|index| index.checked_sub(1));
+        }
+
+        #[unsafe(method(moveBreakDown:))]
+        fn move_break_down(&self, _sender: Option<&AnyObject>) {
+            self.move_selected(|index| Some(index + 1));
+        }
+
         #[unsafe(method(deleteBreak:))]
         fn delete_break(&self, _sender: Option<&AnyObject>) {
             let Selection::Break(id) = self.ivars().selection.get() else {
@@ -173,6 +224,48 @@ fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
 impl Controller {
     fn language(&self) -> Language {
         self.ivars().language.get()
+    }
+
+    /// Only breaks can be dragged, not General.
+    fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+        let rows = self.ivars().rows.borrow();
+        let Selection::Break(id) = rows.get(usize::try_from(row).ok()?)?.selection else {
+            return None;
+        };
+        let item = NSPasteboardItem::new();
+        item.setString_forType(
+            &NSString::from_str(&id.0.to_string()),
+            ns_string!(DRAGGED_BREAK),
+        );
+        Some(ProtocolObject::from_retained(item))
+    }
+
+    fn drop_break(&self, info: &ProtocolObject<dyn NSDraggingInfo>, row: isize) -> bool {
+        let dragged = info
+            .draggingPasteboard()
+            .stringForType(ns_string!(DRAGGED_BREAK))
+            .and_then(|text| text.to_string().parse().ok());
+        let (Some(id), Ok(row)) = (dragged.map(BreakId), usize::try_from(row)) else {
+            return false;
+        };
+        self.change_list(|config| {
+            let from = config.breaks.iter().position(|b| b.id == id)?;
+            let to = sidebar::drop_index(from, row, config.breaks.len());
+            config.move_break(id, to);
+            Some(Selection::Break(id))
+        });
+        true
+    }
+
+    fn move_selected(&self, target: impl FnOnce(usize) -> Option<usize>) {
+        let Selection::Break(id) = self.ivars().selection.get() else {
+            return;
+        };
+        self.change_list(|config| {
+            let from = config.breaks.iter().position(|b| b.id == id)?;
+            config.move_break(id, target(from)?);
+            Some(Selection::Break(id))
+        });
     }
 
     fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
@@ -309,10 +402,8 @@ impl Controller {
     fn enable_list_buttons(&self) {
         let is_break = matches!(self.ivars().selection.get(), Selection::Break(_));
         let views = &self.ivars().views;
-        for button in [&views.duplicate, &views.delete] {
-            if let Some(button) = button.get() {
-                button.setEnabled(is_break);
-            }
+        for button in views.break_buttons.borrow().iter() {
+            button.setEnabled(is_break);
         }
     }
 
@@ -453,14 +544,32 @@ impl Controller {
         scroll.setDocumentView(Some(&table));
         content.addSubview(&scroll);
 
-        let add = self.list_button(content, Key::AddBreak, sel!(addBreak:), 0);
-        let duplicate = self.list_button(content, Key::Duplicate, sel!(duplicateBreak:), 1);
-        let delete = self.list_button(content, Key::Delete, sel!(deleteBreak:), 2);
-        add.setEnabled(true);
+        table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
+        table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
+
+        let third = SIDEBAR_WIDTH / 3.0;
+        let half = SIDEBAR_WIDTH / 2.0;
+        let button = |title, action, x, y, width| {
+            self.list_button(content, title, action, frame(12.0 + x, y, width, 28.0))
+        };
+        button(Key::AddBreak, sel!(addBreak:), 0.0, 12.0, third);
+        let duplicate = button(Key::Duplicate, sel!(duplicateBreak:), third, 12.0, third);
+        let delete = button(Key::Delete, sel!(deleteBreak:), 2.0 * third, 12.0, third);
+        let up = button(Key::MoveUp, sel!(moveBreakUp:), 0.0, 44.0, half);
+        let down = button(Key::MoveDown, sel!(moveBreakDown:), half, 44.0, half);
+        // Command-Option with the arrows moves the selected break.
+        for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
+            let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
+            button.setKeyEquivalent(&NSString::from_str(&key));
+            button.setKeyEquivalentModifierMask(
+                NSEventModifierFlags::Command | NSEventModifierFlags::Option,
+            );
+        }
         let views = &self.ivars().views;
         let _ = views.table.set(table);
-        let _ = views.duplicate.set(duplicate);
-        let _ = views.delete.set(delete);
+        views
+            .break_buttons
+            .replace(vec![duplicate, delete, up, down]);
     }
 
     fn list_button(
@@ -468,7 +577,7 @@ impl Controller {
         content: &NSView,
         title: Key,
         action: Sel,
-        column: u8,
+        place: NSRect,
     ) -> Retained<NSButton> {
         let target: &AnyObject = self;
         // SAFETY: the action takes the sender, and the controller owns the
@@ -481,9 +590,7 @@ impl Controller {
                 self.mtm(),
             )
         };
-        let width = SIDEBAR_WIDTH / 3.0;
-        let x = 12.0 + width * f64::from(column);
-        button.setFrame(frame(x, 12.0, width, 28.0));
+        button.setFrame(place);
         content.addSubview(&button);
         button
     }

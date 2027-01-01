@@ -34,6 +34,13 @@ pub fn rows(config: &Config, language: Language) -> Vec<Row> {
     breaks.chain([general]).collect()
 }
 
+/// Where a dragged break ends up when it is dropped above the row `row`. The
+/// rows below the breaks count as the end of the list.
+pub fn drop_index(from: usize, row: usize, breaks: usize) -> usize {
+    let row = row.min(breaks);
+    if row > from { row - 1 } else { row }
+}
+
 /// What to select after the break at `removed` is gone: the one that moved into
 /// its place, else the one above, else General.
 pub fn after_removal(config: &Config, removed: usize) -> Selection {
@@ -66,6 +73,16 @@ mod tests {
                 ("General".to_owned(), false),
             ]
         );
+    }
+
+    #[test]
+    fn a_break_lands_above_the_row_it_is_dropped_on() {
+        assert_eq!(drop_index(0, 2, 3), 1);
+        assert_eq!(drop_index(0, 3, 3), 2);
+        assert_eq!(drop_index(0, 4, 3), 2);
+        assert_eq!(drop_index(2, 0, 3), 0);
+        assert_eq!(drop_index(1, 1, 3), 1);
+        assert_eq!(drop_index(1, 2, 3), 1);
     }
 
     #[test]
