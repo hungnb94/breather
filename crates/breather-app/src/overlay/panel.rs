@@ -31,7 +31,7 @@ define_class!(
     // `Drop`.
     #[unsafe(super(NSPanel))]
     #[thread_kind = MainThreadOnly]
-    struct BreakPanel;
+    pub(super) struct BreakPanel;
 
     impl BreakPanel {
         // A borderless panel refuses the keyboard unless it says otherwise.
@@ -105,7 +105,7 @@ fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
 
 /// Puts the controls at the bottom on a plate, with light texts whatever the
 /// theme and the background are.
-fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainThreadMarker) {
+pub(super) fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainThreadMarker) {
     // SAFETY: the name is a constant that AppKit initialises before any code
     // of the process runs.
     let dark = unsafe { NSAppearanceNameDarkAqua };
@@ -135,7 +135,7 @@ fn frame_controls(content: &NSView, column: &NSStackView, mtm: MainThreadMarker)
 }
 
 /// An empty borderless panel above everything, on every space.
-fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
+pub(super) fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
     let this = BreakPanel::alloc(mtm).set_ivars(());
     let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
     // SAFETY: the signature is that of `NSPanel`'s initialiser.

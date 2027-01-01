@@ -248,6 +248,7 @@ impl Runtime {
         let now = Mark::now();
         let event = match signal {
             Signal::Away => {
+                self.end_preview();
                 self.away_mark.set(self.away_mark.get().or(Some(now)));
                 Event::Away
             }

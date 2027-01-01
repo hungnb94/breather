@@ -285,6 +285,9 @@ messages! {
     DeleteThemeDetail: "The theme goes to the Trash. Breaks that use it show Simple.", "Theme được chuyển vào Thùng rác. Giờ nghỉ đang dùng nó sẽ hiện Đơn giản.", "主题将移到废纸篓。使用它的休息会显示“简洁”。";
     ThemeUnreadable: "Theme that cannot be read", "Theme không đọc được", "无法读取的主题";
     ThemeNotTrashedTitle: "The theme was not moved to the Trash", "Không chuyển được theme vào Thùng rác", "主题未能移到废纸篓";
+    Preview: "Preview", "Xem trước", "预览";
+    PreviewCloseHint: "Click or press Esc to close", "Bấm chuột hoặc Esc để đóng", "点按或按 Esc 关闭";
+    PreviewNothingToShow: "This theme has nothing to show, so Simple is used.", "Theme này không có gì để hiện, nên dùng Đơn giản.", "此主题没有可显示的内容，因此使用“简洁”。";
     ThemeOrderLabel: "Order", "Thứ tự", "顺序";
     ThemeInTurn: "In turn", "Lần lượt", "依次";
     ThemeAtRandom: "At random", "Ngẫu nhiên", "随机";

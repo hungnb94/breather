@@ -1,6 +1,6 @@
 //! The Themes page.
 
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::library::{Theme, ThemeKind};
@@ -20,7 +20,7 @@ fn action(
     title: &str,
     label: &str,
     runtime: &Weak<Runtime>,
-    act: impl Fn(&Runtime) + 'static,
+    act: impl Fn(&Rc<Runtime>) + 'static,
 ) -> Retained<NSButton> {
     let runtime = runtime.clone();
     form.button(title, label, true, move |_| {
@@ -57,9 +57,23 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
     form.row("", &[&add]);
 }
 
+fn preview_button(
+    form: &mut Form<'_>,
+    id: ThemeId,
+    name: &str,
+    runtime: &Weak<Runtime>,
+) -> Retained<NSButton> {
+    let title = form.text_of(Key::Preview);
+    let label = format!("{name}: {title}");
+    action(form, title, &label, runtime, move |runtime| {
+        runtime.preview_theme(&id);
+    })
+}
+
 fn built_in(form: &mut Form<'_>, id: &str, name: &str, runtime: &Weak<Runtime>) {
+    let preview = preview_button(form, ThemeId::new(id), name, runtime);
     if id != REMINDERS {
-        form.row(name, &[]);
+        form.row(name, &[&preview]);
         return;
     }
     let language = form.language;
@@ -70,7 +84,7 @@ fn built_in(form: &mut Form<'_>, id: &str, name: &str, runtime: &Weak<Runtime>) 
         let sentences = reminder_sentences(language);
         runtime.create_theme(&copy, ThemeKind::Text { sentences });
     });
-    form.row(name, &[&duplicate]);
+    form.row(name, &[&preview, &duplicate]);
 }
 
 fn copy_name(language: Language, name: &str) -> String {
@@ -203,7 +217,8 @@ fn buttons(form: &mut Form<'_>, theme: &Theme, name: &str, runtime: &Weak<Runtim
         move |runtime| runtime.duplicate_theme(&id, &copy),
     );
     let delete = delete_button(form, &theme.id, name, runtime);
-    form.row("", &[&duplicate, &delete]);
+    let preview = preview_button(form, theme.id.clone(), name, runtime);
+    form.row("", &[&preview, &duplicate, &delete]);
 }
 
 fn delete_button(

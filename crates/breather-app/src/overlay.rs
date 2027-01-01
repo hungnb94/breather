@@ -2,16 +2,18 @@ mod backdrop;
 mod breathing;
 mod clock_face;
 mod panel;
+mod preview;
 mod prompt;
 mod stage;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 
+use breather_core::config::ScreenScope;
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
 use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
-use breather_core::theme::Scene;
+use breather_core::theme::{Scene, ThemeId};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -19,6 +21,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use crate::runtime::Runtime;
 use crate::system::screens;
 use panel::Panel;
+use preview::Preview;
 use prompt::Prompt;
 
 /// The texts of a break screen that change while it is shown.
@@ -116,6 +119,7 @@ pub struct Overlays {
     panels: RefCell<Vec<Panel>>,
     /// The question on screen.
     asked: RefCell<Option<PromptView>>,
+    preview: RefCell<Option<Preview>>,
     /// Built for the first question.
     prompt: OnceCell<Prompt>,
 }
@@ -133,12 +137,14 @@ impl Overlays {
             scene: RefCell::default(),
             panels: RefCell::default(),
             asked: RefCell::default(),
+            preview: RefCell::default(),
             prompt: OnceCell::new(),
         }
     }
 
     /// Opens the break's screens.
     pub fn open(&self, view: BreakView, scene: Scene) {
+        self.end_preview();
         self.scene.replace(scene);
         self.update(view);
     }
@@ -149,7 +155,35 @@ impl Overlays {
         self.refresh();
     }
 
+    /// Shows `theme` on the screen in use. A break on screen or a question
+    /// comes first. `dismiss` is called when the user wants it gone.
+    pub fn preview(&self, theme: &ThemeId, scene: &Scene, dismiss: Box<dyn Fn()>) {
+        self.end_preview();
+        if self.view.borrow().is_some() || self.asked.borrow().is_some() {
+            return;
+        }
+        let displays = screens::displays(self.mtm);
+        let screen = reconcile(&[], &displays, ScreenScope::Active)
+            .into_iter()
+            .find_map(|change| match change {
+                OverlayChange::Open(overlay) => Some(screens::rect(overlay.frame)),
+                OverlayChange::Move(_) | OverlayChange::Close { .. } => None,
+            });
+        let Some(screen) = screen else {
+            return;
+        };
+        let language = self.language.get();
+        let note = preview::failure_note(theme, scene, language);
+        let preview = Preview::open(screen, scene, note.as_deref(), language, dismiss, self.mtm);
+        self.preview.replace(Some(preview));
+    }
+
+    pub fn end_preview(&self) {
+        self.preview.take();
+    }
+
     pub fn ask(&self, view: PromptView) {
+        self.end_preview();
         self.asked.replace(Some(view));
         self.show_question();
     }

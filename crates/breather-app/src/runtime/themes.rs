@@ -4,14 +4,17 @@ use std::cell::{Ref, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
-use breather_core::theme::ThemeId;
 use breather_core::theme::library::{Library, Theme, ThemeKind, ThemeStore};
+use breather_core::theme::{Look, ThemeId};
+use objc2::MainThreadMarker;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
 use super::Runtime;
 use crate::notice::Notice;
 use crate::system;
+use crate::system::timer::{self, Repeat};
 
 pub(super) const THEME_REMOVED: &str = "io.github.hungnb94.breather.themeRemoved";
 
@@ -52,6 +55,39 @@ fn move_to_trash(folder: &Path) -> Result<(), String> {
 impl Runtime {
     pub fn library(&self) -> Ref<'_, Library> {
         self.themes.library.borrow()
+    }
+
+    /// Shows a theme on the whole screen, until it is dismissed, a break
+    /// comes or the user goes away.
+    pub fn preview_theme(self: &Rc<Self>, id: &ThemeId) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let look = Look {
+            theme: id.clone(),
+            round: 0,
+            color: None,
+        };
+        let scene = self.library().scene(&look, self.language.get());
+        let runtime = Rc::downgrade(self);
+        let dismiss = move || {
+            let runtime = runtime.clone();
+            // The window is still handling the click or key that asks for it.
+            timer::schedule(mtm, Duration::ZERO, Repeat::Once, move |_| {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.end_preview();
+                }
+            });
+        };
+        if let Some(overlays) = self.overlays.borrow().as_ref() {
+            overlays.preview(id, &scene, Box::new(dismiss));
+        }
+    }
+
+    pub(super) fn end_preview(&self) {
+        if let Some(overlays) = self.overlays.borrow().as_ref() {
+            overlays.end_preview();
+        }
     }
 
     pub fn create_theme(&self, name: &str, kind: ThemeKind) {
