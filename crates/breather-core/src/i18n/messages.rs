@@ -186,4 +186,16 @@ messages! {
     TimingSkipped: "When skipped", "Khi bỏ qua", "跳过时";
     TryAction: "Try", "Chạy thử", "试运行";
     DefaultSpeech: "Time for {break}", "Đến giờ {break}", "{break}时间到了";
+    VolumePercent: "Volume (%)", "Âm lượng (%)", "音量（%）";
+    SpokenText: "Sentence", "Câu đọc", "朗读内容";
+    BreakPlaceholder: "{break} stands for the name of the break.", "{break} được thay bằng tên giờ nghỉ.", "{break} 会替换为休息名称。";
+    NotificationTitle: "Title", "Tiêu đề", "标题";
+    NotificationBody: "Message", "Nội dung", "内容";
+    ScriptFile: "Script", "Script", "脚本";
+    ShortcutName: "Shortcut name", "Tên phím tắt", "快捷指令名称";
+    RepeatSound: "Repeat until the break ends", "Lặp tới khi hết giờ nghỉ", "重复播放直到休息结束";
+    SoundSource: "Sound from", "Nguồn âm thanh", "声音来源";
+    SystemSound: "System sound", "Âm hệ thống", "系统声音";
+    SoundFile: "Sound file", "Tệp âm thanh", "声音文件";
+    ChooseFile: "Choose…", "Chọn tệp…", "选取…";
 }
