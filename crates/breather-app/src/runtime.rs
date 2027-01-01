@@ -17,7 +17,7 @@ use jiff::SignedDuration;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSNotificationCenter, NSTimer, ns_string};
+use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_string};
 
 use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
@@ -117,40 +117,16 @@ impl Runtime {
                 runtime.signal(signal);
             }
         });
-        let runtime = Rc::downgrade(self);
-        on_main_queue(
-            mtm,
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(SAVE_FAILED),
-            move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.report_save_failures();
-                }
-            },
-        );
-        let runtime = Rc::downgrade(self);
-        on_main_queue(
-            mtm,
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(FAILED_LATER),
-            move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.actions.collect_reports();
-                    runtime.show_failures();
-                }
-            },
-        );
-        let runtime = Rc::downgrade(self);
-        on_main_queue(
-            mtm,
-            &NSNotificationCenter::defaultCenter(),
-            ns_string!(SCRIPT_CHECKED),
-            move || {
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.take_script_answers();
-                }
-            },
-        );
+        self.when_posted(mtm, ns_string!(SAVE_FAILED), |runtime| {
+            runtime.report_save_failures();
+        });
+        self.when_posted(mtm, ns_string!(FAILED_LATER), |runtime| {
+            runtime.actions.collect_reports();
+            runtime.show_failures();
+        });
+        self.when_posted(mtm, ns_string!(SCRIPT_CHECKED), |runtime| {
+            runtime.take_script_answers();
+        });
         let runtime = Rc::downgrade(self);
         screens::observe_changes(mtm, move || {
             if let Some(runtime) = runtime.upgrade()
@@ -159,6 +135,26 @@ impl Runtime {
                 overlays.refresh();
             }
         });
+    }
+
+    /// Runs `action` each time the app posts `name` to itself.
+    fn when_posted(
+        self: &Rc<Self>,
+        mtm: MainThreadMarker,
+        name: &NSNotificationName,
+        action: impl Fn(&Rc<Self>) + 'static,
+    ) {
+        let runtime = Rc::downgrade(self);
+        on_main_queue(
+            mtm,
+            &NSNotificationCenter::defaultCenter(),
+            name,
+            move || {
+                if let Some(runtime) = runtime.upgrade() {
+                    action(&runtime);
+                }
+            },
+        );
     }
 
     /// Takes the global shortcuts of the configuration from now on.
