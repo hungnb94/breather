@@ -1186,6 +1186,29 @@ fn set_clock_forward(harness: &mut Harness, secs: i64) {
 }
 
 #[test]
+fn a_pause_of_one_break_keeps_its_length_when_the_clock_is_set() {
+    for shift in [7200, -7200] {
+        for all in [None, Some(Duration::from_secs(30))] {
+            let mut harness = Harness::new(config_of(&[(10, 30)]));
+            harness.run(100);
+            if all.is_some() {
+                command(&mut harness, Command::Pause(all));
+            }
+            pause_break(&mut harness, 1, Some(60));
+
+            set_clock_forward(&mut harness, shift);
+
+            let paused = &harness.menu.as_ref().unwrap().paused;
+            assert_eq!(paused[0].remaining, Some(Duration::from_secs(60)));
+            harness.run(59);
+            assert_eq!(status(&harness), Status::NothingScheduled);
+            harness.run(1);
+            assert_eq!(status(&harness), next("a", 500), "{shift} {all:?}");
+        }
+    }
+}
+
+#[test]
 fn a_skipped_hourly_break_stays_skipped_after_resume_and_a_clock_change() {
     let mut harness = fixed(None);
     command(&mut harness, Command::SkipNext);
