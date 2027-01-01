@@ -295,11 +295,27 @@ fn append_lines(path: &Path, lines: &[u8]) -> io::Result<()> {
         .append(true)
         .create(true)
         .open(path)?;
-    if ends_mid_line(&mut file)? {
-        file.write_all(b"\n")?;
-    }
-    file.write_all(lines)?;
-    file.sync_data()
+    all_or_nothing(&mut file, |file| {
+        if ends_mid_line(file)? {
+            file.write_all(b"\n")?;
+        }
+        file.write_all(lines)?;
+        file.sync_data()
+    })
+}
+
+/// Cuts `file` back to its length when `write` fails, so that a second try
+/// does not write a line twice.
+fn all_or_nothing(
+    file: &mut File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let length = file.metadata()?.len();
+    write(file).inspect_err(|_| {
+        if let Err(error) = file.set_len(length) {
+            eprintln!("a half written log was not cut back: {error}");
+        }
+    })
 }
 
 fn ends_mid_line(file: &mut File) -> io::Result<bool> {
@@ -518,6 +534,22 @@ mod tests {
         store.clear().unwrap();
 
         assert_eq!(names(&store), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_write_that_fails_half_way_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        fs::write(&path, b"kept\n").unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+
+        let written = all_or_nothing(&mut file, |file| {
+            file.write_all(b"half")?;
+            Err(io::Error::other("disk full"))
+        });
+
+        assert!(written.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"kept\n");
     }
 
     #[test]
