@@ -139,6 +139,15 @@ fn load(store: &ConfigStore, mtm: MainThreadMarker) -> Option<Loaded> {
     }
 }
 
+/// Keeps App Nap from delaying breaks for as long as the returned activity
+/// lives; the Mac may still sleep.
+fn keep_breaks_on_time() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &NSString::from_str("Breaks must start on time"),
+    )
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mtm = MainThreadMarker::new().ok_or("not started on the main thread")?;
     let dir = system::data_dir().ok_or("there is no home directory")?;
@@ -181,11 +190,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // until `run` returns, which is when the process ends.
     unsafe { system::observe_show_requests(&delegate, sel!(showRequested:)) };
 
-    // Keeps App Nap from delaying breaks; the Mac may still sleep.
-    let _activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
-        &NSString::from_str("Breaks must start on time"),
-    );
+    let _activity = keep_breaks_on_time();
     runtime.show_menu_bar(mtm);
     runtime.prepare_overlays(mtm);
     runtime.watch_system();
