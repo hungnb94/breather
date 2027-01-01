@@ -1,0 +1,65 @@
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+
+/// Events handled one at a time, in the order they were raised.
+pub struct EventQueue<E> {
+    waiting: RefCell<VecDeque<E>>,
+    busy: Cell<bool>,
+}
+
+impl<E> Default for EventQueue<E> {
+    fn default() -> Self {
+        Self {
+            waiting: RefCell::default(),
+            busy: Cell::new(false),
+        }
+    }
+}
+
+impl<E> EventQueue<E> {
+    /// Handles `event` and every event raised while doing so. An event raised
+    /// by `handle` only waits; `false` says that an outer call will take it.
+    pub fn run(&self, event: E, mut handle: impl FnMut(E)) -> bool {
+        self.waiting.borrow_mut().push_back(event);
+        if self.busy.replace(true) {
+            return false;
+        }
+        while let Some(event) = self.next() {
+            handle(event);
+        }
+        self.busy.set(false);
+        true
+    }
+
+    // Apart, so that the queue is not borrowed while an event is handled.
+    fn next(&self) -> Option<E> {
+        self.waiting.borrow_mut().pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_raised_while_handling_waits_for_its_turn() {
+        let queue = EventQueue::default();
+        let mut log = Vec::new();
+
+        let ran = queue.run(1, |event| {
+            log.push(format!("begin {event}"));
+            if event == 1 {
+                assert!(!queue.run(2, |_| unreachable!("entered twice")));
+                assert!(!queue.run(3, |_| unreachable!("entered twice")));
+            }
+            log.push(format!("end {event}"));
+        });
+
+        assert!(ran);
+        assert_eq!(
+            log,
+            ["begin 1", "end 1", "begin 2", "end 2", "begin 3", "end 3"]
+        );
+        assert!(queue.run(4, |_| {}));
+    }
+}

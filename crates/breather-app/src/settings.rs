@@ -227,6 +227,20 @@ define_class!(
     }
 );
 
+/// What a control's edit of `before` into `after` leads to: the configuration
+/// to apply, and whether the page has to be built again.
+fn outcome(
+    before: &Config,
+    after: Config,
+    is_text: bool,
+    rebuilds: bool,
+) -> (Option<Config>, bool) {
+    let valid = after.validate().is_ok();
+    // A refused value must not stay on screen, unless it is being typed.
+    let rebuild = rebuilds || (!valid && !is_text);
+    ((valid && after != *before).then_some(after), rebuild)
+}
+
 fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
     notification.object()?.downcast::<NSControl>().ok()
 }
@@ -310,12 +324,11 @@ impl Controller {
         let before = runtime.config();
         let mut config = before.clone();
         binding.apply(control, &mut config);
-        let valid = config.validate().is_ok();
-        if valid && config != before {
+        let (changed, rebuild) = outcome(&before, config, binding.is_text(), binding.rebuilds());
+        if let Some(config) = changed {
             runtime.apply_config(config);
         }
-        // A refused value must not stay on screen, unless it is being typed.
-        if binding.rebuilds() || (!valid && !binding.is_text()) {
+        if rebuild {
             self.show_page();
         }
     }
@@ -715,5 +728,33 @@ impl Settings {
         {
             set_checked(checkbox, enabled);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_out_of_range_is_not_applied() {
+        let before = Config::default();
+        let mut after = before.clone();
+        after.breaks[0].controls.postpone_minutes = 0;
+
+        assert_eq!(outcome(&before, after.clone(), true, false), (None, false));
+        assert_eq!(outcome(&before, after, false, false), (None, true));
+    }
+
+    #[test]
+    fn only_a_change_is_applied() {
+        let before = Config::default();
+        let mut after = before.clone();
+        after.breaks[0].controls.postpone_minutes = 9;
+
+        assert_eq!(
+            outcome(&before, after.clone(), true, false),
+            (Some(after), false)
+        );
+        assert_eq!(outcome(&before, before.clone(), false, true), (None, true));
     }
 }

@@ -1,7 +1,7 @@
+mod queue;
 mod saver;
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
@@ -27,6 +27,7 @@ use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::{self, idle, login_item, screens};
+use queue::EventQueue;
 use saver::Saver;
 
 // A smaller step is the wall clock being kept in sync.
@@ -55,8 +56,7 @@ fn announce_save_failure() {
 /// Feeds the engine with events and carries out the effects it returns.
 pub struct Runtime {
     engine: RefCell<Engine>,
-    queue: RefCell<VecDeque<Event>>,
-    dispatching: Cell<bool>,
+    queue: EventQueue<Event>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     saver: RefCell<Option<Saver>>,
     save_failures: Receiver<String>,
@@ -83,8 +83,7 @@ impl Runtime {
         saver.save(engine.config().clone());
         Rc::new(Self {
             engine: RefCell::new(engine),
-            queue: RefCell::default(),
-            dispatching: Cell::new(false),
+            queue: EventQueue::default(),
             timer: RefCell::default(),
             saver: RefCell::new(Some(saver)),
             save_failures,
@@ -217,11 +216,9 @@ impl Runtime {
                 settings.show();
             }
         }
-        if before.launch_at_login != now.launch_at_login
-            && let Err(error) = login_item::set_enabled(now.launch_at_login)
-        {
+        if let Some((previous, error)) = refused_login_item(before, &now, login_item::set_enabled) {
             let mut config = self.config();
-            config.general.launch_at_login = before.launch_at_login;
+            config.general.launch_at_login = previous;
             self.dispatch(Event::ConfigChanged(config));
             self.show_notice(&Notice::login_item_failed(&error, self.language.get()));
         }
@@ -265,19 +262,16 @@ impl Runtime {
     /// An event raised while effects run waits in the queue, so the engine is
     /// never entered twice.
     pub fn dispatch(self: &Rc<Self>, event: Event) {
-        self.queue.borrow_mut().push_back(event);
-        if self.dispatching.replace(true) {
-            return;
-        }
-        while let Some(event) = self.next_event() {
+        let ran = self.queue.run(event, |event| {
             // A timer can fire before macOS reports that the clock was set.
             if let Some(shift) = self.clock_jump() {
                 self.handle(Event::ClockChanged { shift });
             }
             self.handle(event);
+        });
+        if ran {
+            self.arm_timer();
         }
-        self.dispatching.set(false);
-        self.arm_timer();
     }
 
     fn handle(&self, event: Event) {
@@ -289,11 +283,9 @@ impl Runtime {
 
     fn clock_jump(&self) -> Option<SignedDuration> {
         let now = Mark::now();
-        let shift = self.clock_mark.get().clock_shift(&now);
-        (shift.unsigned_abs() >= CLOCK_JUMP).then(|| {
-            self.clock_mark.set(now);
-            shift
-        })
+        let shift = jump(self.clock_mark.get().clock_shift(&now))?;
+        self.clock_mark.set(now);
+        Some(shift)
     }
 
     /// Lets the engine catch up with the clock.
@@ -320,10 +312,6 @@ impl Runtime {
             eprintln!("the configuration was not saved: {error}");
             self.show_notice(&Notice::not_saved(&error, self.language.get()));
         }
-    }
-
-    fn next_event(&self) -> Option<Event> {
-        self.queue.borrow_mut().pop_front()
     }
 
     fn perform(&self, effect: Effect) {
@@ -382,6 +370,26 @@ impl Runtime {
     }
 }
 
+/// `shift` when it is large enough to be the clock set by hand.
+fn jump(shift: SignedDuration) -> Option<SignedDuration> {
+    (shift.unsigned_abs() >= CLOCK_JUMP).then_some(shift)
+}
+
+/// Asks `set` for a changed open-at-login choice. When that is refused, returns
+/// the choice to go back to and why.
+fn refused_login_item(
+    before: &General,
+    now: &General,
+    set: impl FnOnce(bool) -> Result<(), String>,
+) -> Option<(bool, String)> {
+    if before.launch_at_login == now.launch_at_login {
+        return None;
+    }
+    set(now.launch_at_login)
+        .err()
+        .map(|error| (before.launch_at_login, error))
+}
+
 /// None for countdown steps, which have to be on time; a tenth of a longer nap.
 fn tolerance(wakeup: Duration) -> Duration {
     if wakeup <= Duration::from_secs(1) {
@@ -412,6 +420,34 @@ mod tests {
         });
 
         assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn only_a_shift_of_two_seconds_or_more_is_a_clock_jump() {
+        for (millis, jumped) in [(1999, false), (-1999, false), (2000, true), (-3000, true)] {
+            let shift = SignedDuration::from_millis(millis);
+            assert_eq!(jump(shift), jumped.then_some(shift), "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_refused_login_item_goes_back_to_the_old_choice() {
+        let before = General::default();
+        let now = General {
+            launch_at_login: true,
+            ..before.clone()
+        };
+        let refuse = |_| Err("refused".to_owned());
+
+        assert_eq!(
+            refused_login_item(&before, &now, refuse),
+            Some((false, "refused".to_owned()))
+        );
+        assert_eq!(refused_login_item(&before, &now, |_| Ok(())), None);
+        assert_eq!(
+            refused_login_item(&before, &before, |_| unreachable!("nothing changed")),
+            None
+        );
     }
 
     #[test]
