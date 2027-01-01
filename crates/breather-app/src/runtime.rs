@@ -118,6 +118,13 @@ impl Runtime {
         self.arm_timer();
     }
 
+    /// Lets the engine catch up with the clock.
+    pub fn tick(self: &Rc<Self>) {
+        self.dispatch(Event::Tick {
+            idle: Duration::ZERO,
+        });
+    }
+
     /// Writes any pending change. Call before the process exits.
     pub fn shut_down(&self) {
         drop(self.saver.take());
@@ -154,9 +161,7 @@ impl Runtime {
         let runtime = Rc::downgrade(self);
         let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
             if let Some(runtime) = runtime.upgrade() {
-                runtime.dispatch(Event::Tick {
-                    idle: Duration::ZERO,
-                });
+                runtime.tick();
             }
         });
         let interval = wakeup.max(SHORTEST_TIMER).as_secs_f64();

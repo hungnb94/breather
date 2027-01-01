@@ -3,9 +3,8 @@ mod system;
 
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
 
-use breather_core::engine::{Engine, Event};
+use breather_core::engine::Engine;
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
 use objc2::rc::Retained;
@@ -114,9 +113,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
         &NSString::from_str("Breaks must start on time"),
     );
-    runtime.dispatch(Event::Tick {
-        idle: Duration::ZERO,
-    });
+    runtime.tick();
     app.run();
     runtime.shut_down();
     Ok(())
