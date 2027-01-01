@@ -104,4 +104,16 @@ messages! {
     DateAndTime: "Date and time", "Ngày giờ", "日期和时间";
     MinutesPastHour: "Minutes past the hour", "Các phút trong giờ", "每小时的第几分钟";
     ManualHint: "This break starts only from the menu.", "Giờ nghỉ này chỉ bắt đầu từ menu.", "此休息只能从菜单启动。";
+    ActiveHoursHeading: "When it may start", "Khi nào được tự bắt đầu", "允许自动开始的时间";
+    Days: "Days", "Các ngày", "星期";
+    Monday: "Mon", "T2", "周一";
+    Tuesday: "Tue", "T3", "周二";
+    Wednesday: "Wed", "T4", "周三";
+    Thursday: "Thu", "T5", "周四";
+    Friday: "Fri", "T6", "周五";
+    Saturday: "Sat", "T7", "周六";
+    Sunday: "Sun", "CN", "周日";
+    LimitHours: "Only between two times", "Chỉ trong một khung giờ", "仅限指定时段";
+    From: "From", "Từ", "从";
+    To: "To", "Đến", "到";
 }

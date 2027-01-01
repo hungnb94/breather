@@ -107,12 +107,40 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(&row);
     }
 
-    /// A checkbox, which shows its own label.
+    /// A checkbox on its own row. It shows its own label.
     pub fn checkbox(
         &mut self,
         label: &str,
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        let checkbox = self.inline_checkbox(label, on, apply);
+        self.row("", &[&checkbox]);
+        checkbox
+    }
+
+    /// A checkbox that adds or removes the controls below it.
+    pub fn switch(&mut self, label: &str, on: bool, apply: impl Fn(bool, &mut Config) + 'static) {
+        let checkbox = self.make_checkbox(label, on, apply, true);
+        self.row("", &[&checkbox]);
+    }
+
+    /// A checkbox for the caller to place in a row.
+    pub fn inline_checkbox(
+        &mut self,
+        label: &str,
+        on: bool,
+        apply: impl Fn(bool, &mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        self.make_checkbox(label, on, apply, false)
+    }
+
+    fn make_checkbox(
+        &mut self,
+        label: &str,
+        on: bool,
+        apply: impl Fn(bool, &mut Config) + 'static,
+        rebuild: bool,
     ) -> Retained<NSButton> {
         // SAFETY: the target and the action are set by `bind`.
         let checkbox = unsafe {
@@ -129,8 +157,7 @@ impl<'a> Form<'a> {
                 apply(checkbox.state() == NSControlStateValueOn, config);
             }
         };
-        self.bind(&checkbox, label, Box::new(read), None, false);
-        self.row("", &[&checkbox]);
+        self.bind(&checkbox, label, Box::new(read), None, rebuild);
         checkbox
     }
 
