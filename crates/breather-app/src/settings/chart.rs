@@ -25,6 +25,8 @@ const SPANS: [(u16, Key); 2] = [(7, Key::LastSevenDays), (30, Key::LastThirtyDay
 const CHART_WIDTH: f64 = 580.0;
 const BAR_HEIGHT: f64 = 120.0;
 const GAP: f64 = 2.0;
+/// The size of the dates under the chart.
+const SMALL_TEXT: f64 = 11.0;
 /// How many apps are listed.
 const TOP_APPS: usize = 5;
 const APP_NAME_WIDTH: f64 = 160.0;
@@ -189,7 +191,7 @@ impl Chart {
         let ends = stats.days.first().zip(stats.days.last());
         if let Some((first, last)) = ends {
             let small = text(&format!("{} – {}", first.day, last.day));
-            small.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+            small.setFont(Some(&NSFont::systemFontOfSize(SMALL_TEXT)));
             body.addArrangedSubview(&small);
         }
         if !apps.is_empty() {
