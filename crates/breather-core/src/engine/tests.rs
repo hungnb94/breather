@@ -980,6 +980,7 @@ fn one_break_is_not_resumed_while_all_are_paused() {
     assert_eq!(status(&harness), Status::NothingScheduled);
 
     assert_eq!(respond(&mut harness, one), Ok(Answer::Done));
+    harness.tick();
     assert_eq!(status(&harness), next("a", 600));
 }
 
