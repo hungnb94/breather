@@ -1,0 +1,208 @@
+use std::time::Duration;
+
+use jiff::{Timestamp, ZonedDateTime};
+
+use super::{Button, Effect, Engine};
+use crate::config::{BreakId, Schedule, Span};
+use crate::schedule::next_due_within;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// The three buttons of the running break.
+    Postpone,
+    Skip,
+    EndEarly,
+    /// The next break, or the first enabled one when none is scheduled.
+    StartNext,
+    Start(BreakId),
+    PostponeNext,
+    SkipNext,
+    /// `None` pauses until `Resume`.
+    Pause(Option<Duration>),
+    Resume,
+    /// Counts every break again from now.
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Pause {
+    since: Timestamp,
+    pub(super) until: Option<Timestamp>,
+}
+
+impl Engine {
+    /// A running break takes only its own buttons; the other commands come
+    /// from the menu, which the overlay covers.
+    pub(super) fn command(
+        &mut self,
+        command: Command,
+        now: &ZonedDateTime,
+        effects: &mut Vec<Effect>,
+    ) {
+        let running = self.running.is_some();
+        match command {
+            Command::Postpone | Command::Skip | Command::EndEarly => {
+                self.press(command, now, effects);
+            }
+            _ if running => {}
+            Command::StartNext => {
+                let first_enabled = || self.config.breaks.iter().position(|b| b.enabled);
+                if let Some(index) = self.next_index().or_else(first_enabled) {
+                    self.start(index, now, effects);
+                }
+            }
+            Command::Start(id) => {
+                let startable = |b: &crate::config::BreakConfig| b.id == id && b.enabled;
+                if let Some(index) = self.config.breaks.iter().position(startable) {
+                    self.start(index, now, effects);
+                }
+            }
+            Command::PostponeNext => self.postpone_next(now),
+            Command::SkipNext => self.skip_next(now),
+            Command::Pause(length) => self.pause_for(length, now),
+            Command::Resume => self.resume(now),
+            Command::Reset => {
+                for index in 0..self.slots.len() {
+                    self.schedule(index, now);
+                }
+            }
+        }
+    }
+
+    /// Applies to the running break, and only while its button is enabled.
+    fn press(&mut self, command: Command, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        let (Some(view), Some(index)) = (self.break_view(now), self.running_index()) else {
+            return;
+        };
+        let button = match command {
+            Command::Postpone => view.postpone,
+            Command::Skip => view.skip,
+            _ => view.end_early,
+        };
+        if button != Button::Enabled {
+            return;
+        }
+        match command {
+            Command::Postpone => self.postpone_running(index, now, effects),
+            Command::Skip => {
+                self.slots[index].skips.record(now);
+                self.finish(now, effects);
+            }
+            _ => self.finish(now, effects),
+        }
+    }
+
+    fn postpone_running(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        self.running = None;
+        let delay = Span::from_minutes(self.config.breaks[index].controls.postpone_minutes);
+        let slot = &mut self.slots[index];
+        slot.postpones.record(now);
+        let due = now.timestamp().checked_add(delay.duration()).ok();
+        slot.set_due(due, now.timestamp());
+        let id = slot.id;
+        effects.push(Effect::EndBreak(id));
+        self.count_again(id, now);
+    }
+
+    pub(super) fn next_index(&self) -> Option<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| slot.due.map(|due| (due, index)))
+            .min()
+            .map(|(_, index)| index)
+    }
+
+    pub(super) fn may_postpone(&self, index: usize, now: &ZonedDateTime) -> bool {
+        let limit = &self.config.breaks[index].controls.postpone_limit;
+        self.slots[index].postpones.allows(limit, now)
+    }
+
+    pub(super) fn may_skip(&self, index: usize, now: &ZonedDateTime) -> bool {
+        let limit = &self.config.breaks[index].controls.skip_limit;
+        self.slots[index].skips.allows(limit, now)
+    }
+
+    fn postpone_next(&mut self, now: &ZonedDateTime) {
+        let Some(index) = self.next_index() else {
+            return;
+        };
+        if !self.may_postpone(index, now) {
+            return;
+        }
+        let delay = Span::from_minutes(self.config.breaks[index].controls.postpone_minutes);
+        let slot = &mut self.slots[index];
+        slot.postpones.record(now);
+        slot.due = slot
+            .due
+            .and_then(|due| due.checked_add(delay.duration()).ok());
+    }
+
+    /// Treats the next break as taken at its due time.
+    fn skip_next(&mut self, now: &ZonedDateTime) {
+        let Some(index) = self.next_index() else {
+            return;
+        };
+        if !self.may_skip(index, now) {
+            return;
+        }
+        let Some(due) = self.slots[index].due else {
+            return;
+        };
+        let slot = &mut self.slots[index];
+        slot.skips.record(now);
+        slot.skips.next_occurrence();
+        slot.postpones.next_occurrence();
+        let entry = &mut self.config.breaks[index];
+        let skipped = due.to_zoned_datetime(now.time_zone().clone());
+        slot.due = next_due_within(
+            &entry.schedule,
+            &entry.active_hours,
+            &skipped,
+            &mut self.rng,
+        );
+        if matches!(entry.schedule, Schedule::Once { .. }) {
+            entry.enabled = false;
+            self.unsaved = true;
+        }
+    }
+
+    fn pause_for(&mut self, length: Option<Duration>, now: &ZonedDateTime) {
+        let now = now.timestamp();
+        let since = self.pause.map_or(now, |pause| pause.since);
+        let until = length.and_then(|length| now.checked_add(length).ok());
+        self.pause = Some(Pause { since, until });
+    }
+
+    pub(super) fn end_expired_pause(&mut self, now: &ZonedDateTime) {
+        let expired = self
+            .pause
+            .and_then(|pause| pause.until)
+            .is_some_and(|end| now.timestamp() >= end);
+        if expired {
+            self.resume(now);
+        }
+    }
+
+    /// Countdowns continue where the pause froze them. Fixed times are looked
+    /// up again, so that none that passed during the pause fires late.
+    fn resume(&mut self, now: &ZonedDateTime) {
+        let Some(pause) = self.pause.take() else {
+            return;
+        };
+        for index in 0..self.slots.len() {
+            match self.config.breaks[index].schedule {
+                Schedule::Every { .. } | Schedule::Random { .. } => {
+                    let slot = &mut self.slots[index];
+                    let frozen = now
+                        .timestamp()
+                        .duration_since(pause.since.max(slot.counted_at));
+                    slot.due = slot.due.and_then(|due| due.checked_add(frozen).ok());
+                }
+                Schedule::Once { .. } | Schedule::Hourly { .. } | Schedule::Manual => {
+                    self.schedule(index, now);
+                }
+            }
+        }
+    }
+}

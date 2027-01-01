@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Harness {
     pub engine: Engine,
     pub now: ZonedDateTime,
+    /// The last menu the engine reported; `send` takes it out of the effects.
+    pub menu: Option<MenuView>,
 }
 
 impl Harness {
@@ -15,7 +17,11 @@ impl Harness {
     pub fn starting(at: &str, config: Config) -> Self {
         let now: ZonedDateTime = at.parse().unwrap();
         let engine = Engine::new(config, &now, 7);
-        Self { engine, now }
+        Self {
+            engine,
+            now,
+            menu: None,
+        }
     }
 
     pub fn skip_ahead(&mut self, secs: u64) {
@@ -24,7 +30,12 @@ impl Harness {
     }
 
     pub fn send(&mut self, event: Event) -> Vec<Effect> {
-        self.engine.handle(&self.now, event)
+        let mut effects = self.engine.handle(&self.now, event);
+        if let Some(Effect::MenuChanged(menu)) = effects.last() {
+            self.menu = Some(menu.clone());
+            effects.pop();
+        }
+        effects
     }
 
     pub fn tick(&mut self) -> Vec<Effect> {
@@ -339,4 +350,109 @@ fn a_hidden_button_cannot_be_used() {
     );
     assert_eq!(command(&mut harness, Command::Skip), []);
     assert_eq!(command(&mut harness, Command::EndEarly), []);
+}
+
+fn status(harness: &Harness) -> Status {
+    harness
+        .menu
+        .as_ref()
+        .expect("a menu was reported")
+        .status
+        .clone()
+}
+
+fn next(name: &str, secs: u64) -> Status {
+    Status::Next {
+        name: name.to_owned(),
+        remaining: Duration::from_secs(secs),
+    }
+}
+
+#[test]
+fn the_menu_shows_the_next_break_and_its_time_left() {
+    let mut harness = Harness::new(config_of(&[(20, 30), (10, 30)]));
+
+    harness.tick();
+
+    assert_eq!(status(&harness), next("b", 600));
+    let menu = harness.menu.clone().unwrap();
+    assert_eq!(
+        menu.startable,
+        [(BreakId(1), "a".to_owned()), (BreakId(2), "b".to_owned())]
+    );
+    assert!(menu.can_postpone_next && menu.can_skip_next);
+}
+
+#[test]
+fn an_empty_list_reports_no_breaks() {
+    let mut harness = Harness::new(config_of(&[]));
+
+    harness.tick();
+
+    assert_eq!(status(&harness), Status::NoBreaks);
+    assert_eq!(command(&mut harness, Command::StartNext), []);
+    assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+}
+
+#[test]
+fn start_runs_a_chosen_break_at_once() {
+    let mut harness = Harness::new(config_of(&[(20, 30), (10, 30)]));
+
+    let effects = command(&mut harness, Command::Start(BreakId(1)));
+
+    assert_eq!(running_view(&effects).name, "a");
+    assert_eq!(command(&mut harness, Command::Start(BreakId(2))), []);
+    assert_eq!(harness.run(30), log(&[(30, "end 1")]));
+    assert_eq!(
+        running_view(&command(&mut harness, Command::StartNext)).name,
+        "b"
+    );
+}
+
+#[test]
+fn postpone_and_skip_move_the_next_break_and_count_against_limits() {
+    let mut config = config_of(&[(10, 30)]);
+    config.breaks[0].controls.skip_limit.per_day = Some(1);
+    let mut harness = Harness::new(config);
+
+    command(&mut harness, Command::PostponeNext);
+    assert_eq!(status(&harness), next("a", 900));
+
+    command(&mut harness, Command::SkipNext);
+    assert_eq!(status(&harness), next("a", 1500));
+
+    command(&mut harness, Command::SkipNext);
+    assert_eq!(status(&harness), next("a", 1500));
+    assert!(!harness.menu.unwrap().can_skip_next);
+}
+
+#[test]
+fn a_pause_freezes_the_countdown_until_resume_or_its_end() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.run(100);
+
+    command(&mut harness, Command::Pause(None));
+    assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+    assert_eq!(harness.run(900), log(&[]));
+    command(&mut harness, Command::Resume);
+    assert_eq!(status(&harness), next("a", 500));
+
+    command(&mut harness, Command::Pause(Some(Duration::from_secs(60))));
+    assert_eq!(
+        status(&harness),
+        Status::Paused {
+            remaining: Some(Duration::from_secs(60))
+        }
+    );
+    assert_eq!(harness.run(560), log(&[(560, "show a")]));
+}
+
+#[test]
+fn reset_counts_every_break_again() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.run(400);
+
+    command(&mut harness, Command::Reset);
+
+    assert_eq!(status(&harness), next("a", 600));
 }
