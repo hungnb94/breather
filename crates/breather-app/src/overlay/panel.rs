@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use breather_core::config::Appearance;
-use breather_core::displays::{Frame, Overlay};
+use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
@@ -17,10 +17,11 @@ use objc2_app_kit::{
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
     NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
 use super::{OverlayTarget, PanelText};
+use crate::system::screens::rect;
 use crate::system::timer::{self, Repeat};
 
 define_class!(
@@ -69,13 +70,6 @@ fn animate_alpha(window: &Retained<BreakPanel>, alpha: f64, length: Duration) {
 /// where an animation does not progress.
 fn fade_on_close(fade_out_ms: u32, on_screen: bool) -> Option<Duration> {
     (on_screen && fade_out_ms > 0).then(|| Duration::from_millis(u64::from(fade_out_ms)))
-}
-
-fn rect(frame: Frame) -> NSRect {
-    NSRect::new(
-        NSPoint::new(frame.x, frame.y),
-        NSSize::new(frame.width, frame.height),
-    )
 }
 
 fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
