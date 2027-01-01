@@ -183,7 +183,8 @@ impl Engine {
     /// How long the caller may sleep before the next `Tick`. `None` when only
     /// an event can change anything.
     pub fn next_wakeup(&self, now: &ZonedDateTime) -> Option<Duration> {
-        if self.away_since.is_some() {
+        // A running break ends on time with nobody there to see it.
+        if self.away_since.is_some() && self.running.is_none() {
             return None;
         }
         let now = now.timestamp();

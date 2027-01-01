@@ -199,6 +199,20 @@ mod tests {
     }
 
     #[test]
+    fn a_break_ends_on_time_while_the_screens_are_off() {
+        let mut harness = Harness::new(config());
+        run(&mut harness, 70);
+        harness.send(Event::Away);
+
+        assert_eq!(
+            harness.engine.next_wakeup(&harness.now),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(run(&mut harness, 20), at(&[(20, "end")]));
+        assert_eq!(harness.engine.next_wakeup(&harness.now), None);
+    }
+
+    #[test]
     fn the_timer_wakes_for_a_warning() {
         let mut config = config();
         config.breaks[0].schedule = every(10, Anchor::BreakEnd);
