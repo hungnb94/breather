@@ -163,6 +163,14 @@ messages! {
     MenuBarNameAndTime: "Name and time left", "Tên và thời gian còn lại", "名称和剩余时间";
     LongBreaksOnly: "Only breaks of 1 minute or longer", "Chỉ giờ nghỉ từ 1 phút trở lên", "仅限 1 分钟及以上的休息";
     ReopenFromFinder: "To open Settings, open Breather again from the Finder.", "Để mở Cài đặt, hãy mở lại Breather từ Finder.", "要打开设置，请从“访达”中再次打开 Breather。";
+    SetupTitle: "Set Up Breather", "Thiết lập Breather", "设置 Breather";
+    OpenSetup: "Setup Assistant…", "Trợ lý thiết lập…", "设置助理…";
+    FirstBreaks: "Breaks to start with", "Giờ nghỉ ban đầu", "初始休息";
+    BreaksToAdd: "Breaks to add", "Giờ nghỉ muốn thêm", "要添加的休息";
+    SampleNormal: "Normal: 10 minutes every 60 minutes", "Normal: 10 phút mỗi 60 phút", "Normal：每 60 分钟休息 10 分钟";
+    SampleMicro: "Micro: 15 seconds every 15 minutes", "Micro: 15 giây mỗi 15 phút", "Micro：每 15 分钟休息 15 秒";
+    SettingsInMenuBar: "You find Settings in the menu of Breather in the menu bar.", "Cài đặt nằm trong menu của Breather trên thanh menu.", "可在菜单栏的 Breather 菜单中找到设置。";
+    Done: "Done", "Xong", "完成";
     LanguageChoice: "Language", "Ngôn ngữ", "语言";
     SystemLanguage: "System language", "Theo hệ thống", "跟随系统";
     LoginItemFailedTitle: "“Open at login” could not be changed", "Không đổi được “Mở khi đăng nhập”", "无法更改“登录时打开”";

@@ -26,6 +26,7 @@ use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_string};
 
 use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
+use crate::assistant::{Assistant, Purpose};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::{Overlays, STAGE_LOADED};
@@ -75,6 +76,8 @@ pub struct Runtime {
     overlays: RefCell<Option<Overlays>>,
     /// Built when first shown.
     settings: RefCell<Option<Rc<Settings>>>,
+    /// The one shown last.
+    assistant: RefCell<Option<Rc<Assistant>>>,
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
@@ -115,6 +118,7 @@ impl Runtime {
             language: Cell::new(language),
             overlays: RefCell::default(),
             settings: RefCell::default(),
+            assistant: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
             pruned_on: Cell::new(None),
@@ -363,6 +367,32 @@ impl Runtime {
             settings
         });
         settings.show();
+    }
+
+    /// Brings the assistant to the front if it is open, whatever it was opened
+    /// for, as it holds choices that are not applied yet.
+    pub fn show_assistant(self: &Rc<Self>, purpose: Purpose) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let open = self.assistant.borrow().clone();
+        let open = open.filter(|assistant| assistant.is_visible());
+        let assistant = open.unwrap_or_else(|| {
+            let assistant = Assistant::new(Rc::downgrade(self), purpose, &self.config(), mtm);
+            let assistant = Rc::new(assistant);
+            self.assistant.replace(Some(Rc::clone(&assistant)));
+            assistant
+        });
+        assistant.show();
+    }
+
+    /// Applies what was chosen in the assistant.
+    pub fn finish_setup(self: &Rc<Self>, change: impl FnOnce(&mut Config)) {
+        self.edit_config(change);
+        let settings = self.settings.borrow().clone();
+        if let Some(settings) = settings {
+            settings.reload();
+        }
     }
 
     /// A copy of the configuration the engine runs on.

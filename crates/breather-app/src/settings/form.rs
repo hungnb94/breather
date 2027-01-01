@@ -575,6 +575,7 @@ impl<'a> Form<'a> {
     pub fn wrapping_note(&mut self, key: Key) {
         let text = NSString::from_str(self.text_of(key));
         let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
+        note.setPreferredMaxLayoutWidth(FAILURE_WIDTH);
         fix_width(&note, FAILURE_WIDTH);
         self.row("", &[&note]);
     }

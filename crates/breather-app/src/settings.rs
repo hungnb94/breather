@@ -6,8 +6,8 @@ mod calendar_filter;
 mod chart;
 mod controls;
 mod file_picker;
-mod form;
-mod general;
+pub mod form;
+pub mod general;
 mod hours;
 mod natural_break;
 mod recorder;
@@ -557,7 +557,7 @@ impl Controller {
                 None
             }
             Selection::General => {
-                general::section(&mut form, &config);
+                general::section(&mut form, &config, &self.ivars().runtime);
                 recorder::section(&mut form, &self.ivars().runtime);
                 None
             }
@@ -886,6 +886,11 @@ impl Settings {
             controller.reload();
         }
         window::bring_to_front(window, controller.mtm());
+    }
+
+    /// Shows a configuration that was changed outside this window.
+    pub fn reload(&self) {
+        self.controller.reload();
     }
 
     /// Builds the page again after a theme came or went.
