@@ -1,0 +1,12 @@
+[package]
+name = "breather-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "breather"
+path = "src/main.rs"
+
+[dependencies]
