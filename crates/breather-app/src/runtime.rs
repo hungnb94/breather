@@ -1,12 +1,14 @@
 mod queue;
 mod saver;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use breather_core::config::{Action as BreakAction, ActionKind, BreakConfig, Config, General};
+use breather_core::config::{
+    Action as BreakAction, ActionKind, BreakConfig, Config, General, HotkeyAction,
+};
 use breather_core::engine::{ActionRun, Effect, Engine, Event};
 use breather_core::i18n::{Key, Language};
 use breather_core::store::ConfigStore;
@@ -22,6 +24,7 @@ use crate::notice::Notice;
 use crate::overlay::Overlays;
 use crate::settings::Settings;
 use crate::system::clock::{self, Mark};
+use crate::system::hotkeys::GlobalHotkeys;
 use crate::system::presence::{self, Signal, on_main_queue};
 use crate::system::timer::{self, Repeat};
 use crate::system::{self, idle, login_item, screens};
@@ -58,6 +61,7 @@ pub struct Runtime {
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
     actions: Actions,
+    hotkeys: OnceCell<GlobalHotkeys>,
 }
 
 impl Runtime {
@@ -84,6 +88,7 @@ impl Runtime {
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
             actions: Actions::default(),
+            hotkeys: OnceCell::new(),
         })
     }
 
@@ -126,6 +131,39 @@ impl Runtime {
                 overlays.refresh();
             }
         });
+    }
+
+    /// Takes the global shortcuts of the configuration from now on.
+    pub fn register_hotkeys(self: &Rc<Self>, mtm: MainThreadMarker) {
+        let runtime = Rc::downgrade(self);
+        let installed = GlobalHotkeys::install(mtm, move |action| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.press(action);
+            }
+        });
+        match installed {
+            Ok(hotkeys) => {
+                // Only the first call installs; there is no second one.
+                let _ = self.hotkeys.set(hotkeys);
+                self.take_hotkeys();
+            }
+            Err(status) => eprintln!("global shortcuts are not available: error {status}"),
+        }
+    }
+
+    fn take_hotkeys(&self) {
+        let Some(hotkeys) = self.hotkeys.get() else {
+            return;
+        };
+        let wanted = self.engine.borrow().config().general.hotkeys.clone();
+        for action in hotkeys.set(&wanted) {
+            eprintln!("the shortcut for {action:?} is taken by another app");
+        }
+    }
+
+    fn press(self: &Rc<Self>, action: HotkeyAction) {
+        let command = self.engine.borrow().command_for(action);
+        self.dispatch(Event::Command(command));
     }
 
     fn signal(self: &Rc<Self>, signal: Signal) {
@@ -209,6 +247,9 @@ impl Runtime {
         };
         let now = self.engine.borrow().config().general.clone();
         let settings = self.settings.borrow().clone();
+        if before.hotkeys != now.hotkeys {
+            self.take_hotkeys();
+        }
         if before.language != now.language {
             self.relocalize(now.language, mtm);
         }

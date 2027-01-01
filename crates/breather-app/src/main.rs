@@ -193,6 +193,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     runtime.show_menu_bar(mtm);
     runtime.prepare_overlays(mtm);
     runtime.watch_system(mtm);
+    runtime.register_hotkeys(mtm);
     runtime.tick();
     app.run();
     runtime.shut_down();

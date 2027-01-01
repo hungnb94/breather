@@ -1,7 +1,7 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::config::{Minute, NaturalBreak};
+use crate::config::{HotkeyAction, Minute, NaturalBreak};
 
 pub(super) struct Harness {
     pub engine: Engine,
@@ -902,4 +902,41 @@ fn a_start_command_shows_nothing_while_the_screens_are_off() {
 
     assert_eq!(command(&mut harness, Command::StartNext), []);
     assert_eq!(command(&mut harness, Command::Start(BreakId(1))), []);
+}
+
+#[test]
+fn a_shortcut_presses_the_running_break_or_the_next_one() {
+    let mut harness = Harness::new(config_of(&[(1, 30)]));
+    let meant =
+        |harness: &Harness| HotkeyAction::ALL.map(|action| harness.engine.command_for(action));
+
+    assert_eq!(
+        meant(&harness),
+        [
+            Command::StartNext,
+            Command::PostponeNext,
+            Command::SkipNext,
+            Command::TogglePause
+        ]
+    );
+    harness.run(60);
+    assert_eq!(
+        meant(&harness),
+        [
+            Command::StartNext,
+            Command::Postpone,
+            Command::Skip,
+            Command::TogglePause
+        ]
+    );
+}
+
+#[test]
+fn toggling_the_pause_pauses_and_resumes() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+
+    command(&mut harness, Command::TogglePause);
+    assert_eq!(status(&harness), Status::Paused { remaining: None });
+    command(&mut harness, Command::TogglePause);
+    assert_eq!(status(&harness), next("a", 600));
 }

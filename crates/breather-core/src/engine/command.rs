@@ -3,7 +3,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
-use crate::config::{BreakId, Schedule, Span, Timing};
+use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum Command {
     /// `None` pauses until `Resume`.
     Pause(Option<Duration>),
     Resume,
+    /// Pauses until resumed, or resumes.
+    TogglePause,
     /// Counts every break again from now.
     Reset,
 }
@@ -31,6 +33,19 @@ pub(super) struct Pause {
 }
 
 impl Engine {
+    /// What a press of the shortcut for `action` means now: the button of the
+    /// running break, or else the next one.
+    pub fn command_for(&self, action: HotkeyAction) -> Command {
+        match (action, self.running.is_some()) {
+            (HotkeyAction::StartNext, _) => Command::StartNext,
+            (HotkeyAction::Postpone, true) => Command::Postpone,
+            (HotkeyAction::Postpone, false) => Command::PostponeNext,
+            (HotkeyAction::Skip, true) => Command::Skip,
+            (HotkeyAction::Skip, false) => Command::SkipNext,
+            (HotkeyAction::Pause, _) => Command::TogglePause,
+        }
+    }
+
     /// A running break takes only its own buttons; the other commands come
     /// from the menu, which the overlay covers. No break is started for a
     /// screen that is off.
@@ -63,6 +78,8 @@ impl Engine {
             Command::SkipNext => self.skip_next(now, effects),
             Command::Pause(length) => self.pause_for(length, now),
             Command::Resume => self.resume(now),
+            Command::TogglePause if self.pause.is_some() => self.resume(now),
+            Command::TogglePause => self.pause_for(None, now),
             Command::Reset => {
                 for index in 0..self.slots.len() {
                     self.slots[index].skipped = None;
