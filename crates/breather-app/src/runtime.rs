@@ -1,0 +1,228 @@
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
+use breather_core::config::Config;
+use breather_core::engine::{Effect, Engine, Event};
+use breather_core::store::ConfigStore;
+use objc2::rc::Retained;
+use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
+
+use crate::system::clock;
+
+const SAVE_DELAY: Duration = Duration::from_millis(300);
+const LONGEST_TOLERANCE: Duration = Duration::from_millis(1500);
+// A floor, so that a due time that cannot be resolved does not spin the CPU.
+const SHORTEST_TIMER: Duration = Duration::from_millis(50);
+
+/// Writes the configuration off the main thread. The first change opens a
+/// 300 ms window and the newest version at its end is written; dropping the
+/// saver writes what is pending at once.
+struct Saver {
+    sender: Option<Sender<Config>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+impl Saver {
+    fn start(store: ConfigStore) -> Self {
+        let (sender, changes) = mpsc::channel::<Config>();
+        let writer = thread::spawn(move || {
+            while let Ok(mut latest) = changes.recv() {
+                let deadline = Instant::now() + SAVE_DELAY;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    match changes.recv_timeout(left) {
+                        Ok(newer) => latest = newer,
+                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                    }
+                    if left.is_zero() {
+                        break;
+                    }
+                }
+                if let Err(error) = store.save(&latest) {
+                    eprintln!("the configuration was not saved: {error}");
+                }
+            }
+        });
+        Self {
+            sender: Some(sender),
+            writer: Some(writer),
+        }
+    }
+
+    fn save(&self, config: Config) {
+        let sent = self
+            .sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(config).is_ok());
+        if !sent {
+            eprintln!("the configuration was not saved: the writer has stopped");
+        }
+    }
+}
+
+impl Drop for Saver {
+    fn drop(&mut self) {
+        self.sender = None;
+        if let Some(writer) = self.writer.take()
+            && writer.join().is_err()
+        {
+            eprintln!("the configuration writer failed");
+        }
+    }
+}
+
+/// Feeds the engine with events and carries out the effects it returns.
+pub struct Runtime {
+    engine: RefCell<Engine>,
+    queue: RefCell<VecDeque<Event>>,
+    dispatching: Cell<bool>,
+    timer: RefCell<Option<Retained<NSTimer>>>,
+    saver: RefCell<Option<Saver>>,
+}
+
+impl Runtime {
+    /// Writes the configuration once, which creates it on a first run and
+    /// replaces a file that was recovered.
+    pub fn new(engine: Engine, store: ConfigStore) -> Rc<Self> {
+        let saver = Saver::start(store);
+        saver.save(engine.config().clone());
+        Rc::new(Self {
+            engine: RefCell::new(engine),
+            queue: RefCell::default(),
+            dispatching: Cell::new(false),
+            timer: RefCell::default(),
+            saver: RefCell::new(Some(saver)),
+        })
+    }
+
+    /// An event raised while effects run waits in the queue, so the engine is
+    /// never entered twice.
+    pub fn dispatch(self: &Rc<Self>, event: Event) {
+        self.queue.borrow_mut().push_back(event);
+        if self.dispatching.replace(true) {
+            return;
+        }
+        while let Some(event) = self.next_event() {
+            let effects = self.engine.borrow_mut().handle(&clock::now(), event);
+            for effect in effects {
+                self.perform(effect);
+            }
+        }
+        self.dispatching.set(false);
+        self.arm_timer();
+    }
+
+    /// Writes any pending change. Call before the process exits.
+    pub fn shut_down(&self) {
+        drop(self.saver.take());
+    }
+
+    fn next_event(&self) -> Option<Event> {
+        self.queue.borrow_mut().pop_front()
+    }
+
+    fn perform(&self, effect: Effect) {
+        match effect {
+            Effect::Save(config) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.save(config);
+                }
+            }
+            // Nothing draws a break or a menu bar item yet.
+            Effect::ShowBreak(_)
+            | Effect::UpdateBreak(_)
+            | Effect::EndBreak(_)
+            | Effect::MenuChanged(_) => {}
+        }
+    }
+
+    /// One timer, set for the moment the engine asks for, in the common modes so
+    /// that an open menu does not hold it back.
+    fn arm_timer(self: &Rc<Self>) {
+        if let Some(previous) = self.timer.take() {
+            previous.invalidate();
+        }
+        let Some(wakeup) = self.engine.borrow().next_wakeup(&clock::now()) else {
+            return;
+        };
+        let runtime = Rc::downgrade(self);
+        let fire = RcBlock::new(move |_: NonNull<NSTimer>| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.dispatch(Event::Tick {
+                    idle: Duration::ZERO,
+                });
+            }
+        });
+        let interval = wakeup.max(SHORTEST_TIMER).as_secs_f64();
+        // SAFETY: the timer is only added to the main run loop, so the block,
+        // which is not thread safe, runs on this thread.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(interval, false, &fire) };
+        timer.setTolerance(tolerance(wakeup).as_secs_f64());
+        // SAFETY: `NSRunLoopCommonModes` is a constant that Foundation
+        // initialises before any code of the process runs.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        self.timer.replace(Some(timer));
+    }
+}
+
+/// None for countdown steps, which have to be on time; a tenth of a longer nap.
+fn tolerance(wakeup: Duration) -> Duration {
+    if wakeup <= Duration::from_secs(1) {
+        Duration::ZERO
+    } else {
+        (wakeup / 10).min(LONGEST_TOLERANCE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use breather_core::config::BreakId;
+
+    fn named(name: &str) -> Config {
+        let mut config = Config::default();
+        config.rename_break(BreakId(1), name);
+        config
+    }
+
+    #[test]
+    fn dropping_the_saver_writes_the_newest_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::start(ConfigStore::new(dir.path()));
+
+        saver.save(named("first"));
+        saver.save(named("second"));
+        drop(saver);
+
+        let loaded = ConfigStore::new(dir.path()).load().unwrap();
+        assert_eq!(loaded.config, named("second"));
+    }
+
+    #[test]
+    fn a_change_is_written_without_waiting_for_quit() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::start(ConfigStore::new(dir.path()));
+
+        saver.save(named("kept"));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !dir.path().join("config.json.bak").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let loaded = ConfigStore::new(dir.path()).load().unwrap();
+        assert_eq!(loaded.config, named("kept"));
+    }
+
+    #[test]
+    fn only_countdown_steps_are_exact() {
+        assert_eq!(tolerance(Duration::from_secs(1)), Duration::ZERO);
+        assert_eq!(tolerance(Duration::from_secs(10)), Duration::from_secs(1));
+        assert_eq!(tolerance(Duration::from_secs(15)), LONGEST_TOLERANCE);
+    }
+}
