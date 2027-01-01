@@ -90,6 +90,8 @@ fn info_plist() -> String {
     <string>{MINIMUM_MACOS}</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Breather runs the scripts you add to a break, which may control other apps.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -116,6 +118,11 @@ mod tests {
         let claimed = "<key>CFBundleURLSchemes</key>\n            <array>\n                <string>breather</string>";
 
         assert!(info_plist().contains(claimed));
+    }
+
+    #[test]
+    fn the_app_says_why_its_scripts_control_other_apps() {
+        assert!(info_plist().contains("<key>NSAppleEventsUsageDescription</key>"));
     }
 
     #[test]
