@@ -1,7 +1,18 @@
 use breather_core::displays::{Display, Frame};
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSScreen;
-use objc2_foundation::{NSNumber, ns_string};
+use objc2_app_kit::{NSApplicationDidChangeScreenParametersNotification, NSScreen};
+use objc2_foundation::{NSNotificationCenter, NSNumber, ns_string};
+
+use super::presence::on_main_queue;
+
+/// Calls `on_change` on the main thread when a screen is connected, removed or
+/// rearranged.
+pub fn observe_changes(on_change: impl Fn() + 'static) {
+    // SAFETY: the name is a constant that AppKit initialises before any code
+    // of the process runs.
+    let name = unsafe { NSApplicationDidChangeScreenParametersNotification };
+    on_main_queue(&NSNotificationCenter::defaultCenter(), name, on_change);
+}
 
 /// The connected screens. The active one holds the window with the keyboard
 /// focus.

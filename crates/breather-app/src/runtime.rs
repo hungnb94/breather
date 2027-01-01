@@ -22,6 +22,7 @@ use crate::overlay::Overlays;
 use crate::system::clock::{self, Mark};
 use crate::system::idle;
 use crate::system::presence::{self, Signal};
+use crate::system::screens;
 
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 // A smaller step is the wall clock being kept in sync.
@@ -122,12 +123,20 @@ impl Runtime {
         })
     }
 
-    /// Follows sleep, wake and clock changes from now on.
+    /// Follows sleep, wake, clock and screen changes from now on.
     pub fn watch_system(self: &Rc<Self>) {
         let runtime = Rc::downgrade(self);
         presence::observe(move |signal| {
             if let Some(runtime) = runtime.upgrade() {
                 runtime.signal(signal);
+            }
+        });
+        let runtime = Rc::downgrade(self);
+        screens::observe_changes(move || {
+            if let Some(runtime) = runtime.upgrade()
+                && let Some(overlays) = runtime.overlays.borrow().as_ref()
+            {
+                overlays.refresh();
             }
         });
     }

@@ -109,7 +109,8 @@ impl Overlays {
         }
     }
 
-    fn refresh(&self) {
+    /// Matches the screens that are connected now to the running break.
+    pub fn refresh(&self) {
         let view = self.view.borrow();
         let Some(view) = view.as_ref() else {
             return;
