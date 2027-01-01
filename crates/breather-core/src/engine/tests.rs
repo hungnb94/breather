@@ -877,6 +877,7 @@ fn a_one_time_break_due_during_sleep_shows_on_return() {
     assert_eq!(sleep(&mut harness, 3600), []);
 
     assert_eq!(harness.run(1), log(&[(1, "show a")]));
+    harness.run(30);
     assert!(!harness.engine.config().breaks[0].enabled);
 }
 
