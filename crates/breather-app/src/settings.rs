@@ -32,7 +32,7 @@ use objc2_foundation::{
 use crate::actions::ActionKey;
 use crate::notice::Notice;
 use crate::runtime::Runtime;
-use form::{Binding, Form, Page, Typing, set_checked, set_failure};
+use form::{Binding, FailureLine, Form, Page, Typing, set_checked};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
 
@@ -69,7 +69,7 @@ struct Views {
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledCheckbox>>,
-    failures: RefCell<Vec<(ActionKey, Retained<NSTextField>)>>,
+    failures: RefCell<Vec<(ActionKey, FailureLine)>>,
     /// Whose page is shown.
     shown: Cell<Option<Selection>>,
     /// Kept while the control whose action replaced it still runs.
@@ -853,7 +853,7 @@ impl Settings {
             let message = runtime
                 .action_failure(*action)
                 .map(|failure| failure.message(ivars.language.get()));
-            set_failure(line, message);
+            line.show(message);
         }
     }
 

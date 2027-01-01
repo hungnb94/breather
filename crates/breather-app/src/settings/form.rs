@@ -152,13 +152,29 @@ impl Binding {
     }
 }
 
+/// A red line that takes up room only while it says why something failed.
+pub struct FailureLine {
+    row: Retained<NSStackView>,
+    text: Retained<NSTextField>,
+}
+
+impl FailureLine {
+    /// The row is hidden, not only the text, as an empty row still has a
+    /// height.
+    pub fn show(&self, message: Option<String>) {
+        self.row.setHidden(message.is_none());
+        self.text
+            .setStringValue(&NSString::from_str(&message.unwrap_or_default()));
+    }
+}
+
 /// A built page and the parts of it that change later.
 pub struct Page {
     pub view: Retained<NSStackView>,
     /// Indexed by the tag of their controls.
     pub bindings: Vec<Rc<Binding>>,
     /// Where the last failure of each action shows.
-    pub failures: Vec<(ActionKey, Retained<NSTextField>)>,
+    pub failures: Vec<(ActionKey, FailureLine)>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -171,7 +187,7 @@ pub struct Form<'a> {
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
     bindings: Vec<Binding>,
-    failures: Vec<(ActionKey, Retained<NSTextField>)>,
+    failures: Vec<(ActionKey, FailureLine)>,
 }
 
 impl<'a> Form<'a> {
@@ -218,14 +234,19 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(&title);
     }
 
-    /// A line for the failure of `action`, hidden while there is none.
     pub fn failure(&mut self, action: ActionKey, message: Option<String>) {
-        let line = NSTextField::wrappingLabelWithString(&NSString::new(), self.mtm);
-        line.setTextColor(Some(&NSColor::systemRedColor()));
-        fix_width(&line, FAILURE_WIDTH);
-        set_failure(&line, message);
-        self.row("", &[&line]);
+        let line = self.failure_line(message);
         self.failures.push((action, line));
+    }
+
+    pub fn failure_line(&mut self, message: Option<String>) -> FailureLine {
+        let text = NSTextField::wrappingLabelWithString(&NSString::new(), self.mtm);
+        text.setTextColor(Some(&NSColor::systemRedColor()));
+        fix_width(&text, FAILURE_WIDTH);
+        let row = self.row("", &[&text]);
+        let line = FailureLine { row, text };
+        line.show(message);
+        line
     }
 
     /// A push button, which applies `apply` and rebuilds the page.
@@ -252,7 +273,7 @@ impl<'a> Form<'a> {
     }
 
     /// `label` on the left of `views`.
-    pub fn row(&mut self, label: &str, views: &[&NSView]) {
+    pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
         let row = NSStackView::new(self.mtm);
         row.setSpacing(8.0);
         let title = NSTextField::labelWithString(&NSString::from_str(label), self.mtm);
@@ -263,6 +284,7 @@ impl<'a> Form<'a> {
             row.addArrangedSubview(view);
         }
         self.page.addArrangedSubview(&row);
+        row
     }
 
     /// A checkbox on its own row. It shows its own label.
@@ -619,11 +641,6 @@ pub fn fix_width(view: &NSView, width: f64) {
     view.widthAnchor()
         .constraintEqualToConstant(width)
         .setActive(true);
-}
-
-pub fn set_failure(line: &NSTextField, message: Option<String>) {
-    line.setHidden(message.is_none());
-    line.setStringValue(&NSString::from_str(&message.unwrap_or_default()));
 }
 
 pub fn set_checked(checkbox: &NSButton, on: bool) {

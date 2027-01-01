@@ -8,13 +8,10 @@ use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSTextField, NSView,
-    NSWindow,
-};
+use objc2_app_kit::{NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSWindow};
 use objc2_foundation::NSString;
 
-use super::form::{Form, set_failure};
+use super::form::{FailureLine, Form};
 use crate::runtime::Runtime;
 
 const RETURN: u16 = 36;
@@ -163,7 +160,7 @@ pub struct Ivars {
     language: Language,
     recording: Cell<bool>,
     /// Why the last shortcut was not taken.
-    problem: Retained<NSTextField>,
+    problem: FailureLine,
 }
 
 define_class!(
@@ -276,7 +273,7 @@ impl Recorder {
             return;
         }
         runtime.suspend_hotkeys();
-        set_failure(&ivars.problem, None);
+        ivars.problem.show(None);
         self.show(ivars.language.text(Key::TypeShortcut));
     }
 
@@ -329,7 +326,7 @@ impl Recorder {
             let problem = ivars
                 .language
                 .format(Key::ShortcutTaken, &[("keys", &keys)]);
-            set_failure(&ivars.problem, Some(problem));
+            ivars.problem.show(Some(problem));
         } else {
             runtime.edit_config(|config| config.general.hotkeys.set(ivars.action, hotkey));
         }
@@ -350,8 +347,6 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
     form.heading(Key::ShortcutsHeading);
     for action in HotkeyAction::ALL {
         let label = form.text_of(label_of(action));
-        let problem = NSTextField::wrappingLabelWithString(&NSString::new(), form.mtm);
-        problem.setTextColor(Some(&NSColor::systemRedColor()));
         let refused = runtime
             .upgrade()
             .filter(|runtime| runtime.hotkey_refused(action))
@@ -359,21 +354,21 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
                 let keys = shown(runtime.config().general.hotkeys.get(action)?);
                 Some(form.language.format(Key::ShortcutTaken, &[("keys", &keys)]))
             });
-        set_failure(&problem, refused);
+        // The recorder needs the line below its row before it exists.
+        let row = form.row(label, &[]);
+        let problem = form.failure_line(refused);
         let recorder = Recorder::new(
             Ivars {
                 runtime: runtime.clone(),
                 action,
                 language: form.language,
                 recording: Cell::new(false),
-                problem: problem.clone(),
+                problem,
             },
             form.mtm,
         );
         recorder.setAccessibilityLabel(Some(&NSString::from_str(label)));
-        let recorder: &NSView = &recorder;
-        form.row(label, &[recorder]);
-        form.row("", &[&problem]);
+        row.addArrangedSubview(&recorder);
     }
     form.note(Key::ShortcutHint);
 }
