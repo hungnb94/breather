@@ -4,7 +4,7 @@ use super::*;
 use crate::conditions::{CalendarEvent, Snapshot};
 use crate::config::{
     Action, ActionKind, AppliesTo, CalendarFilter, Condition, EventEdge, HotkeyAction, Limit,
-    Minute, NaturalBreak, RuleId, StartMode,
+    Minute, NaturalBreak, RuleId, RuleOutcome, StartMode,
 };
 use crate::url::Request;
 
@@ -1707,4 +1707,21 @@ fn a_break_can_count_again_after_one_above_it_ends() {
 
         assert_eq!(second.map(|(at, _)| *at), shown_at, "{restarts}");
     }
+}
+
+#[test]
+fn a_rule_that_starts_to_hold_closes_the_question() {
+    let mut config = asking_config(Limit::default());
+    let rule = config.add_rule(Condition::FullScreen);
+    config.rule_mut(rule).unwrap().outcome = RuleOutcome::Rest;
+    config.breaks[0].natural_break = NaturalBreak::Pause;
+    let mut harness = Harness::new(config);
+    harness.run(60);
+
+    harness.send(Event::Conditions(Snapshot {
+        full_screen: true,
+        ..Snapshot::default()
+    }));
+
+    assert!(harness.tick().contains(&Effect::EndPrompt));
 }

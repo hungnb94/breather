@@ -461,6 +461,10 @@ impl Engine {
         // A break on screen is replaced at once, as the user rests already.
         let waiting = winner
             .filter(|&index| self.running.is_none() && self.waits(index, now.timestamp(), idle));
+        // One that a rule now keeps off screen, say, waits no longer.
+        if waiting.is_none() {
+            self.waiting = None;
+        }
         let mut kept = Vec::new();
         if let Some(index) = waiting {
             self.hold_waiting(index, now, &mut kept);
