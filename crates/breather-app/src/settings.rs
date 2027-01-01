@@ -1,6 +1,7 @@
 mod actions;
 mod appearance;
 mod controls;
+mod file_picker;
 mod form;
 mod general;
 mod hours;
