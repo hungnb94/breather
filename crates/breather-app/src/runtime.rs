@@ -17,6 +17,7 @@ use breather_core::i18n::{Key, Language};
 use breather_core::theme::library::Library;
 use breather_core::url::{self, Request};
 use jiff::SignedDuration;
+use jiff::civil::Date;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplication;
@@ -70,6 +71,8 @@ pub struct Runtime {
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
     away_mark: Cell<Option<Mark>>,
+    /// The day on which the log was last rid of old records.
+    pruned_on: Cell<Option<Date>>,
     actions: Actions,
     hotkeys: OnceCell<GlobalHotkeys>,
     /// The configured shortcuts that could not be taken.
@@ -105,6 +108,7 @@ impl Runtime {
             settings: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
+            pruned_on: Cell::new(None),
             actions: Actions::default(),
             hotkeys: OnceCell::new(),
             refused_hotkeys: RefCell::default(),
@@ -480,10 +484,21 @@ impl Runtime {
 
     /// Lets the engine catch up with the clock.
     pub fn tick(self: &Rc<Self>) {
+        self.prune_daily();
         self.read_conditions();
         self.dispatch(Event::Tick {
             idle: idle::since_last_input(),
         });
+    }
+
+    /// Drops the old records at the start of the app and on each new day.
+    fn prune_daily(&self) {
+        let today = clock::now().date();
+        if self.pruned_on.replace(Some(today)) != Some(today)
+            && let Some(saver) = self.saver.borrow().as_ref()
+        {
+            saver.prune_log(today);
+        }
     }
 
     /// Hands the engine what rule scripts said and lets it act at once.
@@ -503,7 +518,7 @@ impl Runtime {
     }
 
     /// Writes any pending change. Call before the process exits.
-    pub fn shut_down(&self) {
+    pub fn shut_down(self: &Rc<Self>) {
         let settings = self.settings.borrow().clone();
         if let Some(settings) = settings {
             settings.flush();
@@ -512,6 +527,8 @@ impl Runtime {
             self.actions.stop_sounds(mtm);
         }
         self.actions.stop_scripts();
+        // The log gets the break that quitting cuts short.
+        self.dispatch(Event::Quitting);
         drop(self.saver.take());
         self.report_save_failures();
     }
@@ -547,6 +564,11 @@ impl Runtime {
             Effect::SaveUsage(usage) => {
                 if let Some(saver) = self.saver.borrow().as_ref() {
                     saver.save_usage(usage);
+                }
+            }
+            Effect::Log(record) => {
+                if let Some(saver) = self.saver.borrow().as_ref() {
+                    saver.record(record);
                 }
             }
             Effect::MenuChanged(view) => {

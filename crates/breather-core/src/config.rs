@@ -38,6 +38,28 @@ pub struct General {
     pub language: Option<Language>,
     #[serde(default, skip_serializing_if = "Hotkeys::is_empty")]
     pub hotkeys: Hotkeys,
+    #[serde(default, skip_serializing_if = "ActivityOptions::is_default")]
+    pub activity: ActivityOptions,
+}
+
+/// What is written down about the use of the Mac, on this Mac only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivityOptions {
+    /// Whether breaks are logged.
+    pub log: bool,
+}
+
+impl ActivityOptions {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for ActivityOptions {
+    fn default() -> Self {
+        Self { log: true }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +106,7 @@ impl Default for General {
             hide_dock_icon: true,
             language: None,
             hotkeys: Hotkeys::default(),
+            activity: ActivityOptions::default(),
         }
     }
 }

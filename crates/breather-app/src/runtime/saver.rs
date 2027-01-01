@@ -3,6 +3,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use jiff::civil::Date;
+
+use breather_core::activity::Record;
+use breather_core::activity::store::ActivityStore;
 use breather_core::config::Config;
 use breather_core::store::{ConfigStore, StoreError};
 use breather_core::theme::ThemeId;
@@ -11,12 +15,15 @@ use breather_core::usage_store::{UsageFile, UsageStore};
 
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 const RETRY_DELAY: Duration = Duration::from_secs(10);
+/// How many records wait at most while the log cannot be written.
+const RECORDS_KEPT: usize = 1000;
 
 /// The files the app writes.
 pub struct Stores {
     pub config: ConfigStore,
     pub usage: UsageStore,
     pub themes: ThemeStore,
+    pub activity: ActivityStore,
     /// Where WebKit keeps the compiled rules of web pages.
     pub web_rules: PathBuf,
 }
@@ -27,6 +34,7 @@ impl Stores {
             config: ConfigStore::new(dir),
             usage: UsageStore::new(dir),
             themes: ThemeStore::new(dir),
+            activity: ActivityStore::new(dir),
             web_rules: dir.join("web-rules"),
         }
     }
@@ -40,6 +48,9 @@ enum Job {
     Usage(UsageFile),
     Theme(Theme),
     Remove(ThemeId, Removal),
+    Record(Record),
+    /// Drop what is too old on this day.
+    Prune(Date),
 }
 
 /// What is still to be written, the newest of each kind.
@@ -49,6 +60,8 @@ struct Pending {
     usage: Option<UsageFile>,
     themes: Vec<Theme>,
     removals: Vec<(ThemeId, Removal)>,
+    records: Vec<Record>,
+    prune: Option<Date>,
 }
 
 impl Pending {
@@ -61,6 +74,12 @@ impl Pending {
                 self.themes.push(theme);
             }
             Job::Remove(id, removal) => self.removals.push((id, removal)),
+            Job::Record(record) => {
+                self.records.push(record);
+                let excess = self.records.len().saturating_sub(RECORDS_KEPT);
+                self.records.drain(..excess);
+            }
+            Job::Prune(today) => self.prune = Some(today),
         }
     }
 
@@ -69,6 +88,8 @@ impl Pending {
             && self.usage.is_none()
             && self.themes.is_empty()
             && self.removals.is_empty()
+            && self.records.is_empty()
+            && self.prune.is_none()
     }
 
     /// Takes in what comes during the `window` that a first job opens. A
@@ -107,6 +128,25 @@ fn write_pending<T>(
         Err(error) => {
             if !*failing {
                 report(error.to_string());
+            }
+            *failing = true;
+        }
+    }
+}
+
+/// Appends the waiting records and drops the old ones when that was asked for.
+/// What cannot be done is only logged, once until it works again.
+fn write_log(pending: &mut Pending, failing: &mut bool, store: &ActivityStore) {
+    let mut written = store.append(&mut pending.records);
+    // A day that cannot be pruned is pruned the next one.
+    if let Some(today) = pending.prune.take() {
+        written = written.and(store.prune(today));
+    }
+    match written {
+        Ok(()) => *failing = false,
+        Err(error) => {
+            if !*failing {
+                eprintln!("the log was not saved: {error}");
             }
             *failing = true;
         }
@@ -174,6 +214,7 @@ impl Saver {
             let mut pending = Pending::default();
             let (mut config_failing, mut usage_failing) = (false, false);
             let mut theme_failing = false;
+            let mut log_failing = false;
             let mut removed = Vec::new();
             let mut open = true;
             while open {
@@ -209,6 +250,7 @@ impl Saver {
                     &stores.themes,
                     &on_failure,
                 );
+                write_log(&mut pending, &mut log_failing, &stores.activity);
             }
         });
         Self {
@@ -227,6 +269,15 @@ impl Saver {
 
     pub fn save_theme(&self, theme: Theme) {
         self.send(Job::Theme(theme));
+    }
+
+    pub fn record(&self, record: Record) {
+        self.send(Job::Record(record));
+    }
+
+    /// Removes from the log what is more than a year older than `today`.
+    pub fn prune_log(&self, today: Date) {
+        self.send(Job::Prune(today));
     }
 
     /// Runs `removal` on the writer thread, so that no write of the theme
@@ -260,6 +311,7 @@ impl Drop for Saver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use breather_core::activity::Outcome;
     use breather_core::config::BreakId;
     use breather_core::theme::library::ThemeKind;
     use breather_core::usage_store::BreakUsage;
@@ -336,6 +388,27 @@ mod tests {
         assert_eq!(UsageStore::new(dir.path()).load().unwrap(), usage);
         let loaded = ConfigStore::new(dir.path()).load().unwrap();
         assert_eq!(loaded.config, named("kept"));
+    }
+
+    #[test]
+    fn records_are_logged_and_old_ones_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::start(Stores::in_dir(dir.path()), |_| {});
+        let record = |start: &str| Record {
+            name: "Micro".to_owned(),
+            start: start.parse().unwrap(),
+            offset_secs: 0,
+            secs: 15,
+            outcome: Outcome::Completed,
+        };
+
+        saver.record(record("2025-01-01T09:00:00"));
+        saver.record(record("2027-01-01T09:00:00"));
+        saver.prune_log("2027-01-01".parse().unwrap());
+        drop(saver);
+
+        let log = ActivityStore::new(dir.path()).load().unwrap();
+        assert_eq!(log, [record("2027-01-01T09:00:00")]);
     }
 
     #[test]
