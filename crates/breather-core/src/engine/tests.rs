@@ -1983,6 +1983,20 @@ fn a_break_cut_short_by_quitting_is_logged_once() {
 }
 
 #[test]
+fn quitting_counts_a_break_that_stayed_past_its_time() {
+    let mut harness = staying(true);
+    let completions =
+        |harness: &Harness| harness.usage.as_ref().expect("saved").breaks[0].completions;
+    let before = completions(&harness);
+    harness.skip_ahead(40);
+
+    assert_eq!(harness.send(Event::Quitting), []);
+
+    assert_ne!(completions(&harness), before);
+    assert_eq!(logged(&harness), [entry("a", 40, Outcome::Completed)]);
+}
+
+#[test]
 fn a_replaced_or_removed_break_ended_early() {
     let mut harness = Harness::new(config_of(&[(10, 30), (9, 600)]));
     harness.run(605);

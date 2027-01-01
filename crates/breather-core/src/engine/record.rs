@@ -109,10 +109,17 @@ impl Engine {
         }
     }
 
-    /// The app is about to quit. Only the log hears of it, and only once.
+    /// The app is about to quit, which is taken in only once. A break that
+    /// stayed on screen past its time has been completed.
     pub(super) fn quit(&mut self, now: &ZonedDateTime) -> Vec<Effect> {
         let mut effects = Vec::new();
         self.close_natural_break(now, &mut effects);
+        if self.awaits_end(now.timestamp())
+            && let Some(index) = self.running_index()
+        {
+            self.record_completion(index, now);
+            effects.push(Effect::SaveUsage(self.usage_file()));
+        }
         if let Some(ended) = self.running.take() {
             let outcome = Self::outcome_of(&ended, Timing::End, now.timestamp());
             self.log_ended(&ended, outcome, now, &mut effects);
