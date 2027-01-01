@@ -437,7 +437,7 @@ impl Engine {
                 continue;
             }
             match self.rule_outcome(index, now) {
-                Some(RuleOutcome::Skip) => self.skip_by_rule(index, now),
+                Some(RuleOutcome::Skip) => self.pass_over(index, now),
                 Some(RuleOutcome::Postpone { minutes }) => {
                     self.postpone_by_rule(index, minutes, now);
                 }

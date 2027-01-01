@@ -242,7 +242,7 @@ impl Engine {
 
     /// The break counts as over, but not as a skip of the user's: no limit is
     /// used and no action runs.
-    pub(super) fn skip_by_rule(&mut self, index: usize, now: &ZonedDateTime) {
+    pub(super) fn pass_over(&mut self, index: usize, now: &ZonedDateTime) {
         let slot = &mut self.slots[index];
         slot.remember_skipped(&self.config.breaks[index].schedule, slot.due);
         slot.next_occurrence();
