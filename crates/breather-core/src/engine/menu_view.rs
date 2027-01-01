@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Engine, until};
 use crate::config::{BreakId, Condition, RuleOutcome, Schedule};
@@ -43,6 +43,15 @@ pub enum Hold {
     Asking,
 }
 
+/// A break that is held by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedBreak {
+    pub id: BreakId,
+    pub name: String,
+    /// `None` until it is resumed.
+    pub remaining: Option<Duration>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuView {
     pub status: Status,
@@ -51,6 +60,8 @@ pub struct MenuView {
     pub can_postpone_next: bool,
     pub can_skip_next: bool,
     pub hold: Option<Hold>,
+    /// In list order.
+    pub paused: Vec<PausedBreak>,
 }
 
 impl Engine {
@@ -70,7 +81,21 @@ impl Engine {
             hold: next
                 .filter(|_| self.pause.is_none())
                 .and_then(|index| self.hold_on(index, now)),
+            paused: self.paused_breaks(now.timestamp()),
         }
+    }
+
+    fn paused_breaks(&self, now: Timestamp) -> Vec<PausedBreak> {
+        (self.config.breaks.iter().zip(&self.slots))
+            .filter_map(|(entry, slot)| {
+                let pause = slot.pause?;
+                Some(PausedBreak {
+                    id: entry.id,
+                    name: entry.name.clone(),
+                    remaining: pause.until.map(|end| until(now, end)),
+                })
+            })
+            .collect()
     }
 
     fn hold_on(&self, index: usize, now: &ZonedDateTime) -> Option<Hold> {

@@ -27,7 +27,7 @@ use crate::usage_store::{BreakUsage, UsageFile};
 
 pub use actions::ActionRun;
 pub use command::Command;
-pub use menu_view::{Hold, MenuView, Status};
+pub use menu_view::{Hold, MenuView, PausedBreak, Status};
 pub use rules::SCRIPT_LIMIT;
 pub use waiting::PromptView;
 

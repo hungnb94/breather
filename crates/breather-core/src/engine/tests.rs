@@ -678,6 +678,24 @@ fn a_paused_break_neither_waits_to_start_nor_costs_a_lower_one_its_turn() {
     assert_eq!(harness.run(60), log(&[(60, "show b")]));
 }
 
+#[test]
+fn the_menu_lists_the_paused_breaks_with_their_time_left() {
+    let mut harness = Harness::new(config_of(&[(10, 30), (20, 30)]));
+
+    pause_break(&mut harness, 2, Some(600));
+    pause_break(&mut harness, 1, None);
+    harness.skip_ahead(60);
+    harness.tick();
+
+    let paused = harness.menu.unwrap().paused;
+    let shown: Vec<_> = paused
+        .iter()
+        .map(|paused| (paused.id.0, paused.name.as_str(), paused.remaining))
+        .collect();
+    let left = Some(Duration::from_secs(540));
+    assert_eq!(shown, [(1, "a", None), (2, "b", left)]);
+}
+
 /// Ticks every 5 s for `secs` while the input stays untouched, then once with
 /// the user back.
 fn stay_away(harness: &mut Harness, secs: u64) -> Vec<Effect> {

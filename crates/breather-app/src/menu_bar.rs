@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use breather_core::config::BreakId;
 use breather_core::config::RuleOutcome;
-use breather_core::engine::{Command, Hold, MenuView, Status};
+use breather_core::engine::{Command, Hold, MenuView, PausedBreak, Status};
 use breather_core::i18n::{Key, Language, clock};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
@@ -96,6 +96,11 @@ pub fn model(view: &MenuView, language: Language) -> Model {
         ));
     }
     entries.push(pause_or_resume(&view.status, language));
+    entries.extend(
+        view.paused
+            .iter()
+            .map(|paused| resume_item(paused, language, idle)),
+    );
     entries.extend([
         item(text(Key::Reset), Action::Engine(Command::Reset), idle),
         Entry::Separator,
@@ -123,6 +128,19 @@ fn pause_or_resume(status: &Status, language: Language) -> Entry {
         title: language.text(Key::Pause).to_owned(),
         entries: pause_entries(language, idle),
     }
+}
+
+fn resume_item(paused: &PausedBreak, language: Language, enabled: bool) -> Entry {
+    let name = paused.name.as_str();
+    let title = match paused.remaining {
+        Some(left) => {
+            let values = [("name", name), ("time", &clock(left))];
+            language.format(Key::ResumeBreakLeft, &values)
+        }
+        None => language.format(Key::ResumeBreak, &[("name", name)]),
+    };
+    let resume = Action::Engine(Command::ResumeBreak(paused.id));
+    item(title, resume, enabled)
 }
 
 fn pause_entries(language: Language, enabled: bool) -> Vec<Entry> {
@@ -430,6 +448,7 @@ mod tests {
             can_postpone_next: true,
             can_skip_next: false,
             hold: None,
+            paused: Vec::new(),
         }
     }
 
@@ -510,6 +529,27 @@ mod tests {
                 .iter()
                 .any(|(action, _)| *action == Action::Engine(Command::StartNext))
         );
+    }
+
+    #[test]
+    fn a_paused_break_can_be_resumed_from_the_menu() {
+        let mut held = view(next(754));
+        let paused = |id, name: &str, secs: Option<u64>| PausedBreak {
+            id: BreakId(id),
+            name: name.to_owned(),
+            remaining: secs.map(Duration::from_secs),
+        };
+        held.paused = vec![paused(2, "Micro", Some(754)), paused(3, "Walk", None)];
+
+        let shown = model(&held, Language::English);
+
+        for (id, title) in [(2, "Resume Micro (12:34 left)"), (3, "Resume Walk")] {
+            let resume = Action::Engine(Command::ResumeBreak(BreakId(id)));
+            assert!(
+                shown.entries.contains(&item(title, resume, true)),
+                "{title}"
+            );
+        }
     }
 
     #[test]

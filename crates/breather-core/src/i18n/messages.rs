@@ -46,6 +46,8 @@ messages! {
     PauseHours: "For {hours} Hours", "Trong {hours} giờ", "{hours} 小时";
     PauseUntilResumed: "Until I Resume", "Đến khi tôi tiếp tục", "直到手动继续";
     Resume: "Resume", "Tiếp tục", "继续";
+    ResumeBreak: "Resume {name}", "Tiếp tục {name}", "继续{name}";
+    ResumeBreakLeft: "Resume {name} ({time} left)", "Tiếp tục {name} (còn {time})", "继续{name}（还剩 {time}）";
     Reset: "Reset Breaks", "Đặt lại giờ nghỉ", "重置休息";
     MinutesShort: "{minutes} min", "{minutes} phút", "{minutes} 分钟";
     Postpone: "Postpone", "Hoãn", "推迟";
