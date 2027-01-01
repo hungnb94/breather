@@ -119,7 +119,6 @@ fn break_window(frame: NSRect, mtm: MainThreadMarker) -> Retained<BreakPanel> {
     window
 }
 
-/// The overlay of one screen.
 pub struct Panel {
     overlay: Overlay,
     appearance: Appearance,
@@ -201,7 +200,6 @@ impl Panel {
             .setActive(true);
     }
 
-    /// Replaces the background.
     pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
         self.appearance = appearance;
         self.window

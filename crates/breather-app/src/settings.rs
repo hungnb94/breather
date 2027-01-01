@@ -54,6 +54,8 @@ define_class!(
     }
 );
 
+type EnabledCheckbox = Retained<NSButton>;
+
 #[derive(Default)]
 struct Views {
     window: OnceCell<Retained<NSWindow>>,
@@ -62,7 +64,7 @@ struct Views {
     /// The buttons that need a selected break.
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled checkbox of the page, which the engine can switch off.
-    enabled: RefCell<Option<Retained<NSButton>>>,
+    enabled: RefCell<Option<EnabledCheckbox>>,
     /// Kept while the control whose action replaced it still runs.
     previous_page: RefCell<Option<Retained<NSView>>>,
     /// The same for the whole content, replaced when the language changes.
@@ -357,7 +359,6 @@ impl Controller {
         question.ask(&buttons, self.mtm()) == 0
     }
 
-    /// Fills the sidebar and the page from the configuration.
     fn reload(&self) {
         self.fill_sidebar();
         self.show_page();
@@ -616,8 +617,7 @@ fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
-/// Returns the Enabled checkbox.
-fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Retained<NSButton> {
+fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> EnabledCheckbox {
     let id = entry.id;
     let name = form.text_of(Key::Name);
     let field = form.field(
@@ -645,7 +645,6 @@ fn break_page(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> Reta
     enabled
 }
 
-/// The Settings window.
 pub struct Settings {
     controller: Retained<Controller>,
 }

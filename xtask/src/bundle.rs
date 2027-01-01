@@ -31,7 +31,6 @@ pub fn release() -> Result<PathBuf, Box<dyn Error>> {
     bundle(&release.join("breather"), &release)
 }
 
-/// Assembles and ad-hoc signs the bundle in `directory`.
 pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>> {
     let app = directory.join(BUNDLE_NAME);
     if app.exists() {

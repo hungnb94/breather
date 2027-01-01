@@ -73,7 +73,6 @@ impl OverlayTarget {
     }
 }
 
-/// The break screens, one per covered display.
 pub struct Overlays {
     mtm: MainThreadMarker,
     target: Retained<OverlayTarget>,

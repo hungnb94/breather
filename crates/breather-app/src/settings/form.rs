@@ -327,7 +327,6 @@ impl<'a> Form<'a> {
         self.row(label, &[&slider, &value]);
     }
 
-    /// A line of explanation below the label column.
     pub fn note(&mut self, key: Key) {
         let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
         self.row("", &[&note]);
