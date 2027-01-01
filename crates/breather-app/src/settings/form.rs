@@ -85,6 +85,10 @@ impl Typing {
         other
     }
 
+    pub fn is_waiting(&self, binding: &Binding) -> bool {
+        self.waiting.borrow().0.as_deref() == Some(binding)
+    }
+
     /// The field to apply without waiting any longer.
     pub fn take(&self) -> Option<Rc<Binding>> {
         self.stop_timer();
@@ -114,6 +118,15 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// Puts the stored text back into a text field that shows another one.
+    pub fn show_stored(&self, config: &Config) {
+        if let Some(stored) = self.stored_text(config)
+            && self.control.stringValue().to_string() != stored
+        {
+            self.control.setStringValue(&NSString::from_str(&stored));
+        }
+    }
+
     /// Writes the control's value into `config`.
     pub fn apply(&self, config: &mut Config) {
         (self.apply)(&self.control, config);

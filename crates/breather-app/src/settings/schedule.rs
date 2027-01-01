@@ -180,8 +180,15 @@ fn bound_of(schedule: &Schedule, bound: Bound) -> Option<Span> {
 fn set_bound(schedule: &mut Schedule, bound: Bound, span: Span) {
     match (schedule, bound) {
         (Schedule::Every { interval, .. }, Bound::Interval) => *interval = span,
-        (Schedule::Random { min, .. }, Bound::Min) => *min = span,
-        (Schedule::Random { max, .. }, Bound::Max) => *max = span,
+        // One end of a range drags the other along, so that it stays a range.
+        (Schedule::Random { min, max, .. }, Bound::Min) => {
+            *min = span;
+            *max = span.max(*max);
+        }
+        (Schedule::Random { min, max, .. }, Bound::Max) => {
+            *max = span;
+            *min = span.min(*min);
+        }
         _ => {}
     }
 }
@@ -264,6 +271,31 @@ mod tests {
         let late = civil::date(2027, 1, 4).at(23, 30, 59, 7);
 
         assert_eq!(an_hour_after(late), civil::date(2027, 1, 5).at(0, 30, 0, 0));
+    }
+
+    #[test]
+    fn one_end_of_a_random_range_drags_the_other() {
+        let minutes = Span::from_minutes;
+        let mut schedule = Schedule::Random {
+            min: minutes(10),
+            max: minutes(20),
+            from: Anchor::BreakEnd,
+        };
+        let range = |schedule: &Schedule| {
+            (
+                bound_of(schedule, Bound::Min),
+                bound_of(schedule, Bound::Max),
+            )
+        };
+
+        set_bound(&mut schedule, Bound::Min, minutes(30));
+        assert_eq!(range(&schedule), (Some(minutes(30)), Some(minutes(30))));
+
+        set_bound(&mut schedule, Bound::Max, minutes(5));
+        assert_eq!(range(&schedule), (Some(minutes(5)), Some(minutes(5))));
+
+        set_bound(&mut schedule, Bound::Max, minutes(8));
+        assert_eq!(range(&schedule), (Some(minutes(5)), Some(minutes(8))));
     }
 
     #[test]

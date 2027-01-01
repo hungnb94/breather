@@ -361,21 +361,31 @@ impl Controller {
         let mut config = before.clone();
         binding.apply(&mut config);
         let (changed, rebuild) = outcome(&before, config, binding.is_text(), binding.rebuilds());
+        let applied = changed.is_some();
         if let Some(config) = changed {
             runtime.apply_config(config);
         }
         if rebuild {
             self.show_page();
+        } else if applied && binding.is_text() {
+            self.show_dragged(binding, &runtime.config());
+        }
+    }
+
+    /// Updates the fields whose values an edit of `edited` moved along, but
+    /// not one the user is typing in.
+    fn show_dragged(&self, edited: &Binding, config: &Config) {
+        let typing = &self.ivars().typing;
+        for other in self.ivars().bindings.borrow().iter() {
+            if other.as_ref() != edited && !typing.is_waiting(other) {
+                other.show_stored(config);
+            }
         }
     }
 
     fn restore(&self, control: &NSControl) {
-        let stored = self
-            .binding(control)
-            .zip(self.config())
-            .and_then(|(binding, config)| binding.stored_text(&config));
-        if let Some(stored) = stored {
-            control.setStringValue(&NSString::from_str(&stored));
+        if let Some((binding, config)) = self.binding(control).zip(self.config()) {
+            binding.show_stored(&config);
         }
     }
 
