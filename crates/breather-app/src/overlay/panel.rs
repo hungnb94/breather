@@ -21,7 +21,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
-use super::picture::{Arrival, Decoded, Loads};
+use super::loads::{Loaded, Loads};
+use super::picture::Arrival;
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -295,11 +296,11 @@ impl Panel {
 
     /// Brings in the picture the theme waits for, or leaves the screen Simple
     /// when there is none to bring.
-    pub fn take_picture(&mut self, decoded: &Decoded, mtm: MainThreadMarker) {
+    pub fn take_loaded(&mut self, loaded: &Loaded, mtm: MainThreadMarker) {
         let Some(stage) = &mut self.stage else {
             return;
         };
-        match stage.take(decoded) {
+        match stage.take(loaded) {
             Arrival::Other => {}
             Arrival::Shown => self.frame(mtm),
             Arrival::Failed => {

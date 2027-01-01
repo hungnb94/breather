@@ -24,7 +24,7 @@ use objc2_foundation::{NSNotificationCenter, NSNotificationName, NSTimer, ns_str
 use crate::actions::{ActionKey, Actions, FAILED_LATER, Failure, SCRIPT_CHECKED};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
-use crate::overlay::{Overlays, PICTURE_DECODED};
+use crate::overlay::{Overlays, STAGE_LOADED};
 use crate::settings::Settings;
 use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
@@ -132,9 +132,9 @@ impl Runtime {
             runtime.actions.collect_reports();
             runtime.show_failures();
         });
-        self.when_posted(mtm, ns_string!(PICTURE_DECODED), |runtime| {
+        self.when_posted(mtm, ns_string!(STAGE_LOADED), |runtime| {
             if let Some(overlays) = runtime.overlays.borrow().as_ref() {
-                overlays.show_pictures();
+                overlays.show_loaded();
             }
         });
         self.when_posted(mtm, ns_string!(THEME_COPIED), |runtime| {

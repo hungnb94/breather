@@ -1,6 +1,7 @@
 mod backdrop;
 mod breathing;
 mod clock_face;
+mod loads;
 mod panel;
 mod picture;
 mod preview;
@@ -21,9 +22,9 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 
 use crate::runtime::Runtime;
 use crate::system::screens;
+use loads::Loads;
+pub use loads::STAGE_LOADED;
 use panel::Panel;
-use picture::Loads;
-pub use picture::PICTURE_DECODED;
 use preview::Preview;
 use prompt::Prompt;
 
@@ -191,14 +192,14 @@ impl Overlays {
         self.preview.replace(Some(preview));
     }
 
-    /// Hands the pictures that were read to the screens that wait for them.
-    pub fn show_pictures(&self) {
-        for decoded in self.loads.finished() {
+    /// Hands what was loaded to the screens that wait for it.
+    pub fn show_loaded(&self) {
+        for loaded in self.loads.finished() {
             for panel in self.panels.borrow_mut().iter_mut() {
-                panel.take_picture(&decoded, self.mtm);
+                panel.take_loaded(&loaded, self.mtm);
             }
             if let Some(preview) = self.preview.borrow_mut().as_mut() {
-                preview.take_picture(&decoded, self.mtm);
+                preview.take_loaded(&loaded, self.mtm);
             }
         }
     }

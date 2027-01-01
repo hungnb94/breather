@@ -1,9 +1,7 @@
 //! Picture themes: the file is read and scaled down off the main thread, then
 //! handed to the layer that waits for it.
 
-use std::cell::Cell;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::path::Path;
 use std::thread;
 
 use breather_core::theme::library::PictureFit;
@@ -24,62 +22,14 @@ use objc2_image_io::{
 };
 use objc2_quartz_core::{CALayer, kCAGravityResizeAspect, kCAGravityResizeAspectFill};
 
+use super::loads::{Loaded, Loads};
 use super::stage::hosting_view;
-use crate::system;
-
-/// Posted on the main thread when a picture was read, or could not be.
-pub const PICTURE_DECODED: &str = "io.github.hungnb94.breather.pictureDecoded";
 
 pub struct Image(CFRetained<CGImage>);
 
 // SAFETY: a `CGImage` never changes after it is made, and retaining and
 // releasing one are safe from every thread.
 unsafe impl Send for Image {}
-
-/// The picture for the ticket; `None` when the file cannot be shown.
-pub struct Decoded {
-    ticket: u64,
-    image: Option<Image>,
-}
-
-/// The pictures being read for the screens that wait for them.
-pub struct Loads {
-    sender: Sender<Decoded>,
-    decoded: Receiver<Decoded>,
-    last: Cell<u64>,
-}
-
-impl Default for Loads {
-    fn default() -> Self {
-        let (sender, decoded) = mpsc::channel();
-        Self {
-            sender,
-            decoded,
-            last: Cell::new(0),
-        }
-    }
-}
-
-impl Loads {
-    /// Reads `path` for a screen of `pixels` and returns the ticket that its
-    /// result carries.
-    fn start(&self, path: PathBuf, pixels: (f64, f64), fit: PictureFit) -> u64 {
-        let ticket = self.last.get() + 1;
-        self.last.set(ticket);
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            let image = decode(&path, pixels, fit);
-            if sender.send(Decoded { ticket, image }).is_ok() {
-                system::post_on_main(PICTURE_DECODED);
-            }
-        });
-        ticket
-    }
-
-    pub fn finished(&self) -> impl Iterator<Item = Decoded> {
-        self.decoded.try_iter()
-    }
-}
 
 /// A layer that waits for its picture.
 pub struct Picture {
@@ -121,15 +71,18 @@ impl Picture {
         layer.setContentsGravity(gravity);
         layer.setMasksToBounds(true);
         let pixels = (frame.size.width * scale, frame.size.height * scale);
-        let ticket = loads.start(path.to_owned(), pixels, fit);
+        let reporter = loads.reporter();
+        let ticket = reporter.ticket();
+        let path = path.to_owned();
+        thread::spawn(move || reporter.send(decode(&path, pixels, fit)));
         (view, Self { ticket, layer })
     }
 
-    pub fn take(&self, decoded: &Decoded) -> Arrival {
-        if decoded.ticket != self.ticket {
+    pub fn take(&self, loaded: &Loaded) -> Arrival {
+        if loaded.ticket != self.ticket {
             return Arrival::Other;
         }
-        let Some(Image(image)) = &decoded.image else {
+        let Some(Image(image)) = &loaded.image else {
             return Arrival::Failed;
         };
         let image: &CGImage = image;

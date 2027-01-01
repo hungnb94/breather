@@ -13,8 +13,9 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, text_appearance};
+use super::loads::{Loaded, Loads};
 use super::panel::{BreakPanel, break_window, frame_controls};
-use super::picture::{Arrival, Decoded, Loads};
+use super::picture::Arrival;
 use super::stage::Stage;
 
 const ESCAPE_KEY: u16 = 53;
@@ -130,11 +131,11 @@ impl Preview {
     }
 
     /// Brings in the picture the theme waits for, or says that there is none.
-    pub fn take_picture(&mut self, decoded: &Decoded, mtm: MainThreadMarker) {
+    pub fn take_loaded(&mut self, loaded: &Loaded, mtm: MainThreadMarker) {
         let Some(stage) = &mut self.stage else {
             return;
         };
-        if matches!(stage.take(decoded), Arrival::Failed) {
+        if matches!(stage.take(loaded), Arrival::Failed) {
             stage.view().removeFromSuperview();
             self.stage = None;
             let note = self.language.text(Key::PreviewNothingToShow);

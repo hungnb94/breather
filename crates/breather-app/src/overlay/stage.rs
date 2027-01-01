@@ -10,7 +10,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CALayer;
 
-use super::picture::{Arrival, Decoded, Loads, Picture};
+use super::loads::{Loaded, Loads};
+use super::picture::{Arrival, Picture};
 use super::{breathing, clock_face};
 
 /// The part of the screen, from the top, in whose middle a theme draws, so
@@ -91,11 +92,11 @@ impl Stage {
     }
 
     /// Shows the picture it waits for.
-    pub fn take(&mut self, decoded: &Decoded) -> Arrival {
+    pub fn take(&mut self, loaded: &Loaded) -> Arrival {
         let Some(picture) = &self.awaited else {
             return Arrival::Other;
         };
-        let arrival = picture.take(decoded);
+        let arrival = picture.take(loaded);
         if matches!(arrival, Arrival::Shown) {
             self.awaited = None;
         }
