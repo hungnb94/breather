@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine};
 use crate::config::{BreakId, Schedule, Span};
@@ -94,14 +94,18 @@ impl Engine {
 
     fn postpone_running(&mut self, index: usize, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
         self.running = None;
-        let delay = Span::from_minutes(self.config.breaks[index].controls.postpone_minutes);
+        let delay = self.postpone_delay(index);
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
-        let due = now.timestamp().checked_add(delay.duration()).ok();
+        let due = now.timestamp().checked_add(delay).ok();
         slot.set_due(due, now.timestamp());
         let id = slot.id;
         effects.push(Effect::EndBreak(id));
         self.count_again(id, now);
+    }
+
+    fn postpone_delay(&self, index: usize) -> SignedDuration {
+        Span::from_minutes(self.config.breaks[index].controls.postpone_minutes).duration()
     }
 
     pub(super) fn next_index(&self) -> Option<usize> {
@@ -130,12 +134,12 @@ impl Engine {
         if !self.may_postpone(index, now) {
             return;
         }
-        let delay = Span::from_minutes(self.config.breaks[index].controls.postpone_minutes);
+        let delay = self.postpone_delay(index);
         let slot = &mut self.slots[index];
         slot.postpones.record(now);
         slot.due = slot
             .due
-            .and_then(|due| due.checked_add(delay.duration()).ok());
+            .and_then(|due| due.checked_add(delay).ok());
     }
 
     /// Treats the next break as taken at its due time.
