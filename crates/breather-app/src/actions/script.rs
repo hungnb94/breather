@@ -151,21 +151,7 @@ fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), 
             let _ = said.send(kept);
         });
     }
-    let started = Instant::now();
-    let status = loop {
-        match processes.reap(&mut child) {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => thread::sleep(POLL),
-            Ok(None) => {
-                killpg(group_of(&child), SIGKILL);
-                // Reaps the process; it was told to die.
-                let _ = child.wait();
-                processes.lock().retain(|&group| group != group_of(&child));
-                return Err(Failure::TimedOut);
-            }
-            Err(error) => return Err(Failure::NotStarted(error.to_string())),
-        }
-    };
+    let status = finished(&mut child, limit, processes)?;
     if status.success() {
         return Ok(());
     }
@@ -176,6 +162,30 @@ fn wait(mut child: Child, limit: Duration, processes: &Processes) -> Result<(), 
         ended: ended(status),
         detail: detail.unwrap_or_default().to_owned(),
     })
+}
+
+/// The status `child` ends with. It is stopped, with what it started, once
+/// `limit` is over.
+fn finished(
+    child: &mut Child,
+    limit: Duration,
+    processes: &Processes,
+) -> Result<ExitStatus, Failure> {
+    let started = Instant::now();
+    loop {
+        match processes.reap(child) {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() < limit => thread::sleep(POLL),
+            Ok(None) => {
+                killpg(group_of(child), SIGKILL);
+                // Reaps the process; it was told to die.
+                let _ = child.wait();
+                processes.lock().retain(|&group| group != group_of(child));
+                return Err(Failure::TimedOut);
+            }
+            Err(error) => return Err(Failure::NotStarted(error.to_string())),
+        }
+    }
 }
 
 fn ended(status: ExitStatus) -> Ended {
