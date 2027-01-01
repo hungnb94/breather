@@ -1,4 +1,4 @@
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -22,18 +22,8 @@ impl Saver {
         let (sender, changes) = mpsc::channel::<Config>();
         let writer = thread::spawn(move || {
             let mut failing = false;
-            while let Ok(mut latest) = changes.recv() {
-                let deadline = Instant::now() + SAVE_DELAY;
-                loop {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    match changes.recv_timeout(left) {
-                        Ok(newer) => latest = newer,
-                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
-                    }
-                    if left.is_zero() {
-                        break;
-                    }
-                }
+            while let Ok(first) = changes.recv() {
+                let latest = newest_within(&changes, first, SAVE_DELAY);
                 let saved = store.save(&latest);
                 if let Err(error) = &saved
                     && !failing
@@ -58,6 +48,24 @@ impl Saver {
             eprintln!("the configuration was not saved: the writer has stopped");
         }
     }
+}
+
+/// The newest change of the `window` that `first` opens. A dropped sender
+/// closes it at once.
+fn newest_within(changes: &Receiver<Config>, first: Config, window: Duration) -> Config {
+    let deadline = Instant::now() + window;
+    let mut latest = first;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match changes.recv_timeout(left) {
+            Ok(newer) => latest = newer,
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+        if left.is_zero() {
+            break;
+        }
+    }
+    latest
 }
 
 impl Drop for Saver {
