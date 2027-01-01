@@ -23,9 +23,7 @@ impl Engine {
             .take()
             .map_or(Duration::ZERO, |since| until(since, now_at))
             .max(slept);
-        if self.running.is_some_and(|running| now_at >= running.ends) {
-            self.finish(now, effects);
-        }
+        self.finish_if_over(now, effects);
         self.follow_rest(now, absent);
         self.rest = None;
         self.rest_floor = now_at;

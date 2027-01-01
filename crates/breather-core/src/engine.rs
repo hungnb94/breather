@@ -189,12 +189,7 @@ impl Engine {
     }
 
     fn tick(&mut self, now: &ZonedDateTime, idle: Duration, effects: &mut Vec<Effect>) {
-        if self
-            .running
-            .is_some_and(|running| now.timestamp() >= running.ends)
-        {
-            self.finish(now, effects);
-        }
+        self.finish_if_over(now, effects);
         self.end_expired_pause(now);
         let shown_before = self.running.map(|running| running.id);
         let absent = self
@@ -308,6 +303,15 @@ impl Engine {
         self.running = Some(Running { id, started, ends });
         if let Some(view) = self.break_view(now) {
             effects.push(Effect::ShowBreak(view));
+        }
+    }
+
+    fn finish_if_over(&mut self, now: &ZonedDateTime, effects: &mut Vec<Effect>) {
+        if self
+            .running
+            .is_some_and(|running| now.timestamp() >= running.ends)
+        {
+            self.finish(now, effects);
         }
     }
 
