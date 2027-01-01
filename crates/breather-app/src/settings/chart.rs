@@ -13,7 +13,8 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSBox, NSBoxType, NSColor, NSControl, NSFont,
-    NSLineBreakMode, NSPopUpButton, NSStackView, NSTextField, NSTitlePosition, NSView,
+    NSLineBreakMode, NSPopUpButton, NSStackView, NSTextAlignment, NSTextField, NSTitlePosition,
+    NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -27,6 +28,10 @@ const BAR_HEIGHT: f64 = 120.0;
 const GAP: f64 = 2.0;
 /// The size of the dates under the chart.
 const SMALL_TEXT: f64 = 11.0;
+const AXIS_LABEL_WIDTH: f64 = 40.0;
+const AXIS_HEIGHT: f64 = 14.0;
+/// How many columns share one date when there are more than a week of them.
+const DAYS_PER_DATE: usize = 5;
 /// How many apps are listed.
 const TOP_APPS: usize = 5;
 const APP_NAME_WIDTH: f64 = 160.0;
@@ -69,6 +74,38 @@ fn day_label(day: &DayStats, language: Language) -> String {
             ("skipped", &day.skipped.to_string()),
         ],
     )
+}
+
+/// The day and month, in the order the language writes them.
+fn short_date(day: Date, language: Language) -> String {
+    language.format(
+        Key::ShortDate,
+        &[
+            ("day", &day.day().to_string()),
+            ("month", &day.month().to_string()),
+        ],
+    )
+}
+
+/// The width of the column of one of `days` days.
+fn column_width(days: usize) -> f64 {
+    let days = days.max(1) as f64;
+    ((CHART_WIDTH - GAP * (days - 1.0)) / days).floor()
+}
+
+/// Which of `days` columns are dated, and where each date starts: every one in
+/// a week, else some evenly spaced that end with today.
+fn axis_marks(days: usize) -> Vec<(usize, f64)> {
+    let step = if days > 7 { DAYS_PER_DATE } else { 1 };
+    let width = column_width(days);
+    (0..days)
+        .filter(|place| (days - 1 - place) % step == 0)
+        .map(|place| {
+            let center = place as f64 * (width + GAP) + width / 2.0;
+            let start = center - AXIS_LABEL_WIDTH / 2.0;
+            (place, start.clamp(0.0, CHART_WIDTH - AXIS_LABEL_WIDTH))
+        })
+        .collect()
 }
 
 fn rate_text(stats: &Stats, language: Language) -> String {
@@ -188,6 +225,7 @@ impl Chart {
         body.addArrangedSubview(&text(&rate_text(stats, language)));
         body.addArrangedSubview(&legend(language, mtm));
         body.addArrangedSubview(&bars(stats, language, mtm));
+        body.addArrangedSubview(&axis(stats, language, mtm));
         let ends = stats.days.first().zip(stats.days.last());
         if let Some((first, last)) = ends {
             let small = text(&format!("{} – {}", first.day, last.day));
@@ -221,8 +259,7 @@ fn legend(language: Language, mtm: MainThreadMarker) -> Retained<NSStackView> {
 fn bars(stats: &Stats, language: Language, mtm: MainThreadMarker) -> Retained<NSStackView> {
     let row = NSStackView::new(mtm);
     row.setSpacing(GAP);
-    let days = stats.days.len().max(1) as f64;
-    let width = ((CHART_WIDTH - GAP * (days - 1.0)) / days).floor();
+    let width = column_width(stats.days.len());
     let most = stats
         .days
         .iter()
@@ -233,6 +270,29 @@ fn bars(stats: &Stats, language: Language, mtm: MainThreadMarker) -> Retained<NS
         row.addArrangedSubview(&day_column(day, width, most, language, mtm));
     }
     row
+}
+
+/// The dates under the columns. VoiceOver reads the day with each column.
+fn axis(stats: &Stats, language: Language, mtm: MainThreadMarker) -> Retained<NSView> {
+    let size = NSSize::new(CHART_WIDTH, AXIS_HEIGHT);
+    let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+    fix_width(&view, CHART_WIDTH);
+    view.heightAnchor()
+        .constraintEqualToConstant(AXIS_HEIGHT)
+        .setActive(true);
+    for (place, start) in axis_marks(stats.days.len()) {
+        let date = short_date(stats.days[place].day, language);
+        let label = NSTextField::labelWithString(&NSString::from_str(&date), mtm);
+        label.setFont(Some(&NSFont::systemFontOfSize(SMALL_TEXT)));
+        label.setAlignment(NSTextAlignment::Center);
+        label.setFrame(NSRect::new(
+            NSPoint::new(start, 0.0),
+            NSSize::new(AXIS_LABEL_WIDTH, AXIS_HEIGHT),
+        ));
+        label.setAccessibilityElement(false);
+        view.addSubview(&label);
+    }
+    view
 }
 
 /// One element for VoiceOver, which reads the day and its counts.
@@ -329,6 +389,32 @@ mod tests {
         );
         assert_eq!(height(3, 6), BAR_HEIGHT / 2.0);
         assert_eq!(height(0, 0), 0.0);
+    }
+
+    #[test]
+    fn a_short_date_follows_the_language() {
+        let day: Date = "2027-01-04".parse().unwrap();
+
+        let dates = Language::ALL.map(|language| short_date(day, language));
+
+        assert_eq!(dates, ["1/4", "4/1", "1/4"]);
+    }
+
+    #[test]
+    fn dates_are_spaced_so_that_they_do_not_overlap() {
+        let places =
+            |days| -> Vec<usize> { axis_marks(days).iter().map(|&(place, _)| place).collect() };
+        assert_eq!(places(7), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(places(30), [4, 9, 14, 19, 24, 29]);
+
+        for days in [7, 30] {
+            let starts: Vec<_> = axis_marks(days).iter().map(|&(_, x)| x).collect();
+            assert!(starts[0] >= 0.0);
+            assert!(starts[starts.len() - 1] + AXIS_LABEL_WIDTH <= CHART_WIDTH);
+            for pair in starts.windows(2) {
+                assert!(pair[1] - pair[0] >= AXIS_LABEL_WIDTH, "{starts:?}");
+            }
+        }
     }
 
     #[test]
