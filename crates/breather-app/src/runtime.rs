@@ -355,7 +355,7 @@ impl Runtime {
     /// Why the script of a rule could not be run the last time.
     pub fn rule_failure(&self, id: RuleId) -> Option<Failure> {
         let engine = self.engine.borrow();
-        let rule = engine.config().rules.iter().find(|rule| rule.id == id)?;
+        let rule = engine.config().rule_by_id(id)?;
         match &rule.condition {
             Condition::Script { path } => self.actions.rule_failure(id, path),
             _ => None,

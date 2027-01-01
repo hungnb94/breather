@@ -21,7 +21,7 @@ pub enum Owner {
 
 fn filter_of(config: &Config, owner: Owner) -> Option<&CalendarFilter> {
     match owner {
-        Owner::Rule(id) => match &config.rules.iter().find(|rule| rule.id == id)?.condition {
+        Owner::Rule(id) => match &config.rule_by_id(id)?.condition {
             Condition::CalendarEvent { filter } => Some(filter),
             _ => None,
         },

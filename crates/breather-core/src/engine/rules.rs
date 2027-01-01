@@ -120,7 +120,7 @@ impl Engine {
     }
 
     fn ask(&mut self, rule: RuleId, now: Timestamp, effects: &mut Vec<Effect>) {
-        let found = self.config.rules.iter().find(|entry| entry.id == rule);
+        let found = self.config.rule_by_id(rule);
         let Some(Condition::Script { path }) = found.map(|entry| &entry.condition) else {
             return;
         };

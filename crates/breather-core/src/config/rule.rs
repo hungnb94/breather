@@ -121,6 +121,10 @@ impl Config {
         self.rules.insert(index.min(self.rules.len()), moved);
     }
 
+    pub fn rule_by_id(&self, id: RuleId) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.id == id)
+    }
+
     pub fn rule_mut(&mut self, id: RuleId) -> Option<&mut Rule> {
         self.rules.iter_mut().find(|rule| rule.id == id)
     }
@@ -155,6 +159,8 @@ mod tests {
         assert_eq!(ids(&config), [2]);
         assert_eq!(config.add_rule(Condition::FullScreen), RuleId(3));
         assert!(config.rule_mut(first).is_none());
+        assert_eq!(config.rule_by_id(second).map(|rule| rule.id), Some(second));
+        assert_eq!(config.rule_by_id(first), None);
         assert_eq!(config.validate(), Ok(()));
     }
 

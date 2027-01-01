@@ -8,6 +8,7 @@ use jiff::civil;
 use objc2_app_kit::NSDatePickerElementFlags;
 
 use super::calendar_filter::{self, Owner};
+use super::controls::parse_optional_count;
 use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::runtime::Runtime;
 use crate::system::clock;
@@ -183,16 +184,6 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
     }
 }
 
-/// An empty text turns the choice off. `None` when it is not a number.
-fn parse_within(text: &str) -> Option<Option<u32>> {
-    let text = text.trim();
-    if text.is_empty() {
-        Some(None)
-    } else {
-        text.parse().ok().map(Some)
-    }
-}
-
 /// How the break goes by the breaks above it.
 fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let id = entry.id;
@@ -206,7 +197,7 @@ fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         },
         config,
         move |text, config| {
-            if let Some(within) = parse_within(text) {
+            if let Some(within) = parse_optional_count(text) {
                 edit_break(config, id, |entry| entry.skip_before_upper = within);
             }
         },
@@ -383,13 +374,6 @@ mod tests {
 
         set_bound(&mut schedule, Bound::Max, minutes(8));
         assert_eq!(range(&schedule), (Some(minutes(5)), Some(minutes(8))));
-    }
-
-    #[test]
-    fn an_empty_time_before_an_upper_break_turns_the_choice_off() {
-        assert_eq!(parse_within(" "), Some(None));
-        assert_eq!(parse_within(" 5 "), Some(Some(5)));
-        assert_eq!(parse_within("x"), None);
     }
 
     #[test]

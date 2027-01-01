@@ -52,8 +52,8 @@ impl Period {
     }
 }
 
-/// An empty text is no limit. `None` when the text is not a count.
-fn parse_limit(text: &str) -> Option<Option<u32>> {
+/// An empty text turns the choice off. `None` when the text is not a count.
+pub(super) fn parse_optional_count(text: &str) -> Option<Option<u32>> {
     let text = text.trim();
     if text.is_empty() {
         Some(None)
@@ -157,7 +157,7 @@ fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, acti
             },
             config,
             move |text, config| {
-                if let Some(most) = parse_limit(text) {
+                if let Some(most) = parse_optional_count(text) {
                     edit(config, id, |controls| {
                         period.set(action.limit_mut(controls), most);
                     });
@@ -180,11 +180,11 @@ mod tests {
 
     #[test]
     fn an_empty_limit_is_no_limit_and_zero_is_a_limit() {
-        assert_eq!(parse_limit(""), Some(None));
-        assert_eq!(parse_limit(" 0 "), Some(Some(0)));
-        assert_eq!(parse_limit("3"), Some(Some(3)));
-        assert_eq!(parse_limit("-1"), None);
-        assert_eq!(parse_limit("x"), None);
+        assert_eq!(parse_optional_count(""), Some(None));
+        assert_eq!(parse_optional_count(" 0 "), Some(Some(0)));
+        assert_eq!(parse_optional_count("3"), Some(Some(3)));
+        assert_eq!(parse_optional_count("-1"), None);
+        assert_eq!(parse_optional_count("x"), None);
     }
 
     #[test]
