@@ -54,14 +54,15 @@ impl Sounds {
         Ok(())
     }
 
-    /// Stops the looping sounds whose action `keep` refuses.
+    /// Stops the looping sounds whose action `keep` refuses, and lets go of
+    /// those that are over.
     pub fn stop_loops(&self, keep: impl Fn(ActionKey) -> bool) {
         self.playing.borrow_mut().retain(|playing| {
             let stop = playing.looping && !keep(playing.action);
             if stop {
                 playing.sound.stop();
             }
-            !stop
+            !stop && playing.sound.isPlaying()
         });
     }
 
