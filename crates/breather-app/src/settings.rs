@@ -33,8 +33,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSSwitch,
-    NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
+    NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSSegmentedControl,
+    NSSwitch, NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{NSNotification, NSString};
 
@@ -49,6 +49,7 @@ use page_host::PageHost;
 use recorder::Recorder;
 use sidebar::Selection;
 use sidebar_view::{ListEvent, SidebarView};
+use window::ModeSwitch;
 
 type EnabledSwitch = Retained<NSSwitch>;
 
@@ -56,6 +57,7 @@ type EnabledSwitch = Retained<NSSwitch>;
 struct Views {
     window: OnceCell<Retained<NSWindow>>,
     sidebar: RefCell<Option<Retained<SidebarView>>>,
+    mode_switch: RefCell<Option<Retained<ModeSwitch>>>,
     /// Replaced with the content, whose table still points to it.
     previous_sidebar: RefCell<Option<Retained<SidebarView>>>,
     page: RefCell<Option<PageHost>>,
@@ -133,6 +135,18 @@ define_class!(
             self.flush();
             if let Some(binding) = self.binding(sender) {
                 self.apply(&binding);
+            }
+        }
+
+        #[unsafe(method(modeChosen:))]
+        fn mode_chosen(&self, sender: &NSSegmentedControl) {
+            let Some(mode) = window::mode_at(sender.selectedSegment()) else {
+                return;
+            };
+            self.flush();
+            if let Some(runtime) = self.ivars().runtime.upgrade() {
+                runtime.edit_config(|config| config.general.settings_mode = mode);
+                self.show_page();
             }
         }
 
@@ -399,6 +413,9 @@ impl Controller {
         let Some(config) = self.config() else {
             return;
         };
+        if let Some(switch) = self.ivars().views.mode_switch.borrow().as_ref() {
+            switch.show(config.general.settings_mode);
+        }
         let target: &AnyObject = self;
         let mut form = Form::new(
             target,
@@ -480,6 +497,8 @@ impl Controller {
         window.setTitle(&NSString::from_str(
             self.language().text(Key::SettingsTitle),
         ));
+        let target: &AnyObject = self;
+        let mode_switch = ModeSwitch::install(window, target, self.language(), mtm);
         let sidebar = self.build_sidebar();
         let page = PageHost::new(mtm);
         let content = window::content(sidebar.view(), page.view(), mtm);
@@ -488,6 +507,7 @@ impl Controller {
             .previous_sidebar
             .replace(views.sidebar.replace(Some(sidebar)));
         views.page.replace(Some(page));
+        views.mode_switch.replace(Some(mode_switch));
         views.previous_content.replace(window.contentView());
         window.setContentView(Some(&content));
     }

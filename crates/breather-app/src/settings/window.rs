@@ -1,12 +1,16 @@
-//! The window of Settings and how its parts are placed in it.
+//! The window of Settings, its toolbar and how its parts are placed in it.
 
+use breather_core::config::SettingsMode;
+use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSSplitView, NSSplitViewDividerStyle, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSAccessibility, NSSegmentSwitchTracking, NSSegmentedControl, NSSplitView,
+    NSSplitViewDividerStyle, NSToolbar, NSToolbarDelegate, NSToolbarFlexibleSpaceItemIdentifier,
+    NSToolbarItem, NSToolbarItemIdentifier, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use super::sidebar_view::SIDEBAR_WIDTH;
 use crate::window;
@@ -14,6 +18,117 @@ use crate::window;
 /// The size of the window the first time.
 const FIRST_SIZE: NSSize = NSSize::new(860.0, 620.0);
 const SMALLEST_SIZE: NSSize = NSSize::new(760.0, 520.0);
+
+/// The modes in the order of their segments.
+const MODES: [(SettingsMode, Key); 2] = [
+    (SettingsMode::Simple, Key::ModeSimple),
+    (SettingsMode::Expert, Key::ModeExpert),
+];
+
+pub fn mode_at(segment: isize) -> Option<SettingsMode> {
+    let (mode, _) = MODES.get(usize::try_from(segment).ok()?)?;
+    Some(*mode)
+}
+
+fn segment_of(mode: SettingsMode) -> isize {
+    let segment = MODES.iter().position(|(other, _)| *other == mode);
+    segment.unwrap_or(0).cast_signed()
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `ModeSwitch` does
+    // not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Retained<NSSegmentedControl>]
+    pub struct ModeSwitch;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for ModeSwitch {}
+
+    // SAFETY: the signatures match the protocol's.
+    unsafe impl NSToolbarDelegate for ModeSwitch {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn item(
+            &self,
+            _toolbar: &NSToolbar,
+            identifier: &NSToolbarItemIdentifier,
+            _inserted: bool,
+        ) -> Option<Retained<NSToolbarItem>> {
+            let item = NSToolbarItem::initWithItemIdentifier(
+                NSToolbarItem::alloc(self.mtm()),
+                identifier,
+            );
+            item.setView(Some(self.ivars()));
+            Some(item)
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn default_items(
+            &self,
+            _toolbar: &NSToolbar,
+        ) -> Retained<NSArray<NSToolbarItemIdentifier>> {
+            identifiers()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed_items(
+            &self,
+            _toolbar: &NSToolbar,
+        ) -> Retained<NSArray<NSToolbarItemIdentifier>> {
+            identifiers()
+        }
+    }
+);
+
+/// The switch at the end of the toolbar.
+fn identifiers() -> Retained<NSArray<NSToolbarItemIdentifier>> {
+    // SAFETY: a constant string of AppKit.
+    let space = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
+    NSArray::from_slice(&[space, ns_string!("mode")])
+}
+
+impl ModeSwitch {
+    /// Gives `window` a toolbar with the switch, which sends `modeChosen:` to
+    /// `target`. The caller keeps the result as long as the toolbar.
+    pub fn install(
+        window: &NSWindow,
+        target: &AnyObject,
+        language: Language,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let labels = MODES.map(|(_, label)| NSString::from_str(language.text(label)));
+        let labels = NSArray::from_retained_slice(&labels);
+        // SAFETY: the action takes the sender, and the target owns the window
+        // and with it the control.
+        let control = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &labels,
+                NSSegmentSwitchTracking::SelectOne,
+                Some(target),
+                Some(sel!(modeChosen:)),
+                mtm,
+            )
+        };
+        control.setAccessibilityLabel(Some(&NSString::from_str(
+            language.text(Key::SettingsModeLabel),
+        )));
+        let this = Self::alloc(mtm).set_ivars(control);
+        // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
+        let switch: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let toolbar = NSToolbar::initWithIdentifier(
+            NSToolbar::alloc(mtm),
+            ns_string!("BreatherSettingsToolbar"),
+        );
+        toolbar.setDelegate(Some(ProtocolObject::from_ref(&*switch)));
+        window.setToolbar(Some(&toolbar));
+        switch
+    }
+
+    pub fn show(&self, mode: SettingsMode) {
+        self.ivars().setSelectedSegment(segment_of(mode));
+    }
+}
 
 /// The window, which has no content yet.
 pub fn build(
@@ -51,4 +166,25 @@ pub fn content(sidebar: &NSView, page: &NSView, mtm: MainThreadMarker) -> Retain
         .constraintEqualToConstant(SIDEBAR_WIDTH)
         .setActive(true);
     Retained::into_super(split)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_class_matches_what_the_toolbar_declares() {
+        // Registering a class checks every method against its protocol.
+        let _ = ModeSwitch::class();
+    }
+
+    #[test]
+    fn every_mode_has_its_own_segment() {
+        for mode in [SettingsMode::Simple, SettingsMode::Expert] {
+            assert_eq!(mode_at(segment_of(mode)), Some(mode));
+        }
+        assert_eq!(mode_at(-1), None);
+        assert_eq!(mode_at(2), None);
+    }
 }

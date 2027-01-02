@@ -1,6 +1,6 @@
 use std::rc::Weak;
 
-use breather_core::config::{Config, General, MenuBarOptions, MenuBarValue};
+use breather_core::config::{Config, General, MenuBarOptions, MenuBarValue, SettingsMode};
 use breather_core::i18n::{Key, Language};
 
 use super::form::{After, Form};
@@ -97,6 +97,9 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
             }
         },
     );
+    if general.settings_mode == SettingsMode::Simple {
+        return;
+    }
     let label = form.text_of(Key::LongBreaksOnly);
     let long_only = form.checkbox(label, options.long_breaks_only, |on, config| {
         config.general.menu_bar.long_breaks_only = on;

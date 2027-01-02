@@ -89,6 +89,9 @@ messages! {
     MoveUp: "Move Up", "Lên", "上移";
     MoveDown: "Move Down", "Xuống", "下移";
     MoreActions: "More actions", "Thao tác khác", "更多操作";
+    SettingsModeLabel: "Mode", "Chế độ", "模式";
+    ModeSimple: "Simple", "Cơ bản", "简易";
+    ModeExpert: "Expert", "Nâng cao", "高级";
     Schedule: "Schedule", "Lịch", "日程";
     Duration: "Break length", "Thời lượng nghỉ", "休息时长";
     MinutesUnit: "min", "phút", "分";
