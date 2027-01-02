@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
-use breather_core::config::Appearance;
+use breather_core::config::{Appearance, Background};
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
@@ -21,9 +21,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
-use super::backdrop::{backdrop, text_appearance};
+use super::backdrop::{backdrop, has_light_text, text_appearance};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
+use super::progress::Progress;
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -86,6 +87,15 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
         size, weight,
     )));
     label
+}
+
+/// The color of what is drawn straight on the background.
+fn ink(background: Background) -> Retained<NSColor> {
+    if has_light_text(background) {
+        NSColor::whiteColor()
+    } else {
+        NSColor::blackColor()
+    }
 }
 
 /// Between the controls and the edge of the dark plate behind them.
@@ -203,6 +213,7 @@ pub struct Panel {
     framed: Option<Framed>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
+    progress: Progress,
     lock: Retained<NSTextField>,
     counts: Retained<NSTextField>,
     postpone: Retained<NSButton>,
@@ -236,6 +247,8 @@ impl Panel {
             }
         };
         let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
+        let countdown = label(96.0, mtm);
+        let progress = Progress::new(&countdown, mtm);
         let mut panel = Self {
             overlay,
             appearance,
@@ -252,7 +265,8 @@ impl Panel {
             centered: None,
             framed: None,
             name: label(34.0, mtm),
-            countdown: label(96.0, mtm),
+            countdown,
+            progress,
             lock: label(15.0, mtm),
             counts: label(13.0, mtm),
             postpone: button(sel!(postpone:)),
@@ -277,7 +291,7 @@ impl Panel {
         column.setSpacing(24.0);
         let rows: [&NSView; 5] = [
             &self.name,
-            &self.countdown,
+            self.progress.view(),
             &buttons,
             &self.lock,
             &self.counts,
@@ -302,6 +316,7 @@ impl Panel {
             .constraintEqualToAnchor(&content.centerYAnchor());
         centered.setActive(true);
         self.centered = Some(centered);
+        self.progress.show_ring(self.stage.is_none());
         if self.stage.as_ref().is_some_and(Stage::ready) {
             self.frame(mtm);
         }
@@ -339,6 +354,7 @@ impl Panel {
             Arrival::Failed => {
                 stage.view().removeFromSuperview();
                 self.stage = None;
+                self.progress.show_ring(true);
                 self.unframe();
             }
         }
@@ -351,6 +367,7 @@ impl Panel {
         if let Some(previous) = self.backdrop.take() {
             previous.removeFromSuperview();
         }
+        self.progress.set_ink(&ink(appearance.background));
         let Some(content) = self.window.contentView() else {
             return;
         };
@@ -397,6 +414,8 @@ impl Panel {
         };
         set(&self.name, &view.name);
         set(&self.countdown, &text.countdown);
+        let duration = Duration::from_secs(u64::from(view.duration.as_secs()));
+        self.progress.set(duration, view.remaining);
         set(&self.lock, text.lock.as_deref().unwrap_or_default());
         set(&self.counts, text.counts.as_deref().unwrap_or_default());
         self.counts.setHidden(text.counts.is_none());

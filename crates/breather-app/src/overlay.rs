@@ -5,6 +5,7 @@ mod loads;
 mod panel;
 mod picture;
 mod preview;
+mod progress;
 mod prompt;
 mod stage;
 mod web_page;
