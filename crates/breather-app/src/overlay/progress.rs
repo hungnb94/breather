@@ -42,7 +42,7 @@ fn drawn(duration: Duration, remaining: Duration, reduce_motion: bool) -> f64 {
     } else {
         remaining.saturating_sub(STEP)
     };
-    (1.0 - left.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
+    duration.saturating_sub(left).as_secs_f64() / duration.as_secs_f64()
 }
 
 /// How much of the break is over, for VoiceOver to read.
