@@ -455,6 +455,7 @@ impl Panel {
         set(&self.name, &view.name);
         set(&self.countdown, &text.countdown);
         let duration = Duration::from_secs(u64::from(view.duration.as_secs()));
+        self.progress.set_name(language.text(Key::BreakProgress));
         self.progress.set(duration, view.remaining);
         set(&self.lock, text.lock.as_deref().unwrap_or_default());
         set(&self.counts, text.counts.as_deref().unwrap_or_default());

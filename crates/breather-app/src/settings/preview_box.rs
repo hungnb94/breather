@@ -1,14 +1,15 @@
 //! The small picture of a break on its page.
 
 use breather_core::config::Appearance;
-use breather_core::i18n::Language;
+use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSAutoresizingMaskOptions, NSFont, NSImage, NSImageView,
-    NSLayoutAttribute, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectView,
+    NSAccessibility, NSAccessibilityImageRole, NSAppearanceCustomization,
+    NSAutoresizingMaskOptions, NSFont, NSImage, NSImageView, NSLayoutAttribute, NSStackView,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -73,6 +74,10 @@ impl PreviewBox {
             pin.setActive(true);
         }
         view.setAppearance(text_appearance(look.appearance.background).as_deref());
+        name_as_image(
+            &view,
+            &language.format(Key::PreviewLabel, &[("theme", look.name)]),
+        );
         let backdrop = behind(&look.appearance, bounds, mtm);
         view.addSubview(&backdrop);
         let stage = match card_symbol(look.scene) {
@@ -120,6 +125,14 @@ impl PreviewBox {
             }
         }
     }
+}
+
+/// VoiceOver reads the box as one picture.
+fn name_as_image(view: &NSView, label: &str) {
+    view.setAccessibilityElement(true);
+    // SAFETY: a constant string of AppKit.
+    view.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
+    view.setAccessibilityLabel(Some(&NSString::from_str(label)));
 }
 
 /// The background of the break. A blur in the box blurs the window, not what

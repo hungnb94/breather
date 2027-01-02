@@ -210,6 +210,8 @@ pub struct Form<'a> {
     page: Retained<NSStackView>,
     /// Takes the rows of the group that is open.
     group: Option<Retained<NSStackView>>,
+    /// What stands above the next group, which names it.
+    title_above: Option<String>,
     bindings: Vec<Binding>,
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
@@ -231,6 +233,7 @@ impl<'a> Form<'a> {
             delegate,
             page,
             group: None,
+            title_above: None,
             bindings: Vec::new(),
             failures: Vec::new(),
             calendar: None,
@@ -291,11 +294,13 @@ impl<'a> Form<'a> {
             self.mtm,
         );
         self.add(&button);
+        self.title_above = Some(self.text_of(key).to_owned());
     }
 
     /// A view of its own under the groups.
     pub fn add(&mut self, view: &NSView) {
         self.group = None;
+        self.title_above = None;
         self.page.addArrangedSubview(view);
     }
 
@@ -307,6 +312,7 @@ impl<'a> Form<'a> {
     fn title(&mut self, text: &str) -> Retained<NSTextField> {
         let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
         self.add(&title);
+        self.title_above = Some(text.to_owned());
         title
     }
 
@@ -354,7 +360,7 @@ impl<'a> Form<'a> {
             .then(|| NSTextField::labelWithString(&NSString::from_str(label), self.mtm));
         let rows = self
             .group
-            .get_or_insert_with(|| group::open(&self.page, self.mtm));
+            .get_or_insert_with(|| group::open(&self.page, self.title_above.as_deref(), self.mtm));
         group::row(
             rows,
             title.as_ref().map(|t| -> &NSView { t }),

@@ -498,6 +498,7 @@ impl SidebarView {
 /// height, and a cell view turns its content light on a selected row.
 fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
+    cell.setAccessibilityLabel(Some(&NSString::from_str(&spoken(row))));
     let title = line(&row.title, mtm);
     if row.selection.is_none() {
         title.setFont(Some(&NSFont::boldSystemFontOfSize(
@@ -560,12 +561,21 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     Retained::into_super(cell)
 }
 
+/// What VoiceOver reads of a row.
+fn spoken(row: &Row) -> String {
+    match &row.detail {
+        Some(detail) => format!("{}, {detail}", row.title),
+        None => row.title.clone(),
+    }
+}
+
 /// The symbol at the start of `cell`.
 fn add_symbol(cell: &NSTableCellView, symbol: &NSImage, mtm: MainThreadMarker) {
     let image = NSImageView::imageViewWithImage(symbol, mtm);
     // SAFETY: the image view becomes a subview of the cell, which keeps it
     // alive.
     unsafe { cell.setImageView(Some(&image)) };
+    image.setAccessibilityElement(false);
     image.setTranslatesAutoresizingMaskIntoConstraints(false);
     cell.addSubview(&image);
     for pin in [
@@ -594,6 +604,20 @@ fn line(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_is_read_with_its_second_line() {
+        let row = |detail: Option<&str>| Row {
+            selection: None,
+            title: "Micro".to_owned(),
+            detail: detail.map(str::to_owned),
+            symbol: None,
+            dimmed: false,
+        };
+
+        assert_eq!(spoken(&row(None)), "Micro");
+        assert_eq!(spoken(&row(Some("15 s"))), "Micro, 15 s");
+    }
     use objc2::ClassType;
 
     #[test]

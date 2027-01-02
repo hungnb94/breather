@@ -7,8 +7,9 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSImage, NSLayoutAttribute,
-    NSLayoutConstraint, NSStackView, NSStackViewGravity, NSTitlePosition, NSView,
+    NSAccessibility, NSAccessibilityGroupRole, NSBox, NSBoxType, NSButton, NSColor, NSImage,
+    NSLayoutAttribute, NSLayoutConstraint, NSStackView, NSStackViewGravity, NSTitlePosition,
+    NSView,
 };
 use objc2_foundation::{NSString, ns_string};
 
@@ -21,10 +22,17 @@ const SPACING: f64 = 8.0;
 /// The room for a row in the narrowest Settings window.
 pub const NARROWEST_ROW: f64 = 480.0;
 
-/// A new box at the end of `page`, as wide as the page. Returns the column
-/// that takes its rows.
-pub fn open(page: &NSStackView, mtm: MainThreadMarker) -> Retained<NSStackView> {
+/// A new box at the end of `page`, as wide as the page, which VoiceOver reads
+/// as a group named `title`. Returns the column that takes its rows.
+pub fn open(
+    page: &NSStackView,
+    title: Option<&str>,
+    mtm: MainThreadMarker,
+) -> Retained<NSStackView> {
     let container = NSView::new(mtm);
+    if let Some(title) = title {
+        name_as_group(&container, title);
+    }
     let background = NSBox::new(mtm);
     background.setBoxType(NSBoxType::Custom);
     background.setTitlePosition(NSTitlePosition::NoTitle);
@@ -66,6 +74,13 @@ pub fn open(page: &NSStackView, mtm: MainThreadMarker) -> Retained<NSStackView> 
             .constraintEqualToAnchor(&page.widthAnchor()),
     ]);
     rows
+}
+
+fn name_as_group(view: &NSView, title: &str) {
+    view.setAccessibilityElement(true);
+    // SAFETY: a constant string of AppKit.
+    view.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
+    view.setAccessibilityLabel(Some(&NSString::from_str(title)));
 }
 
 /// A button without a border, whose arrow says whether the part under it is

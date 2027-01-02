@@ -6,9 +6,12 @@ use std::time::Duration;
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSColor, NSLayoutConstraint, NSTextField, NSView, NSWorkspace};
+use objc2_app_kit::{
+    NSAccessibility, NSAccessibilityProgressIndicatorRole, NSColor, NSLayoutConstraint,
+    NSTextField, NSView, NSWorkspace,
+};
 use objc2_core_graphics::CGMutablePath;
-use objc2_foundation::NSSize;
+use objc2_foundation::{NSSize, NSString};
 use objc2_quartz_core::{
     CAMediaTimingFunction, CAShapeLayer, CATransaction, kCALineCapRound,
     kCAMediaTimingFunctionLinear,
@@ -40,6 +43,11 @@ fn drawn(duration: Duration, remaining: Duration, reduce_motion: bool) -> f64 {
         remaining.saturating_sub(STEP)
     };
     (1.0 - left.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
+}
+
+/// How much of the break is over, for VoiceOver to read.
+fn percent_of(duration: Duration, remaining: Duration) -> String {
+    format!("{:.0}%", drawn(duration, remaining, true) * 100.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +83,8 @@ impl Shape {
 /// The countdown with its ring or bar.
 pub struct Progress {
     view: Retained<NSView>,
+    /// The ring or bar, which VoiceOver reads as the progress.
+    art: Retained<NSView>,
     track: Retained<CAShapeLayer>,
     fill: Retained<CAShapeLayer>,
     width: Retained<NSLayoutConstraint>,
@@ -93,6 +103,9 @@ impl Progress {
         fill.setStrokeEnd(0.0);
         host.addSublayer(&track);
         host.addSublayer(&fill);
+        art.setAccessibilityElement(true);
+        // SAFETY: a constant string of AppKit.
+        art.setAccessibilityRole(Some(unsafe { NSAccessibilityProgressIndicatorRole }));
         let label: &NSView = countdown;
         for child in [&*art, label] {
             child.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -135,6 +148,7 @@ impl Progress {
         }
         let progress = Self {
             view,
+            art,
             track,
             fill,
             width,
@@ -149,6 +163,11 @@ impl Progress {
 
     pub fn view(&self) -> &NSView {
         &self.view
+    }
+
+    pub fn set_name(&self, name: &str) {
+        self.art
+            .setAccessibilityLabel(Some(&NSString::from_str(name)));
     }
 
     /// The color of the ring or bar, which has to be seen on what is behind.
@@ -189,6 +208,9 @@ impl Progress {
         if self.shown.replace(Some((duration, done))) == Some((duration, done)) {
             return;
         }
+        let percent = NSString::from_str(&percent_of(duration, remaining));
+        // SAFETY: the value of a progress indicator can be a text.
+        unsafe { self.art.setAccessibilityValue(Some(&percent)) };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if self.width.constant() != self.shape.get().width(duration) {
@@ -274,6 +296,12 @@ mod tests {
         assert_eq!(drawn(secs(10.0), secs(10.0), true), 0.0);
         assert_eq!(drawn(secs(10.0), secs(4.2), true), 0.5);
         assert_eq!(drawn(secs(10.0), secs(5.0), true), 0.5);
+    }
+
+    #[test]
+    fn the_progress_is_said_in_percent() {
+        assert_eq!(percent_of(secs(10.0), secs(10.0)), "0%");
+        assert_eq!(percent_of(secs(10.0), secs(2.5)), "70%");
     }
 
     #[test]
