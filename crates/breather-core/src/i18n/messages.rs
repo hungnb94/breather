@@ -92,6 +92,14 @@ messages! {
     Duration: "Break length", "Thời lượng nghỉ", "休息时长";
     MinutesUnit: "min", "phút", "分";
     SecondsUnit: "s", "giây", "秒";
+    SecondsShort: "{seconds} s", "{seconds} giây", "{seconds} 秒";
+    SummaryEvery: "{length} every {interval}", "{length} mỗi {interval}", "每 {interval}休息 {length}";
+    SummaryRandom: "{length} every {min} to {max}", "{length} mỗi {min} đến {max}", "每 {min}至 {max}休息 {length}";
+    SummaryOnce: "{length} once at {time}", "{length}, một lần lúc {time}", "{time} 休息一次，{length}";
+    SummaryManual: "{length}, only manually", "{length}, thủ công", "{length}，仅手动";
+    SummaryHourly: "{length} at {minutes}", "{length} tại phút {minutes}", "每小时 {minutes} 休息 {length}";
+    SummaryEventStarts: "{length} when an event starts", "{length} khi sự kiện bắt đầu", "事件开始时休息 {length}";
+    SummaryEventEnds: "{length} when an event ends", "{length} khi sự kiện kết thúc", "事件结束时休息 {length}";
     Repeats: "Repeats", "Kiểu lịch", "重复方式";
     ScheduleEvery: "At a fixed interval", "Lặp đều", "固定间隔";
     ScheduleRandom: "At a random interval", "Ngẫu nhiên trong khoảng", "随机间隔";

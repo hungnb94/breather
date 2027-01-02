@@ -16,6 +16,7 @@ mod page_host;
 mod recorder;
 mod rules;
 mod schedule;
+mod schedule_text;
 mod sidebar;
 mod sidebar_view;
 mod start_mode;

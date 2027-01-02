@@ -10,9 +10,9 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
-    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags, NSFont,
-    NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSTableCellView,
-    NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags, NSFont, NSImage,
+    NSImageView, NSLineBreakMode, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView,
+    NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSUpArrowFunctionKey, NSView,
 };
 use objc2_foundation::{
@@ -25,6 +25,10 @@ pub const SIDEBAR_WIDTH: f64 = 220.0;
 const SIDE_MARGIN: f64 = 8.0;
 const END_MARGIN: f64 = 12.0;
 const LIST_WIDTH: f64 = SIDEBAR_WIDTH - 2.0 * SIDE_MARGIN;
+const LINE_HEIGHT: f64 = 24.0;
+const TWO_LINE_HEIGHT: f64 = 36.0;
+const SYMBOL_WIDTH: f64 = 20.0;
+const CELL_SPACING: f64 = 4.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
@@ -109,7 +113,20 @@ define_class!(
             _column: Option<&NSTableColumn>,
             row: isize,
         ) -> Option<Retained<NSView>> {
-            self.row_label(row)
+            self.row_cell(row)
+        }
+
+        #[unsafe(method(tableView:heightOfRow:))]
+        fn height_of_row(&self, _table: &NSTableView, row: isize) -> f64 {
+            let two_lines = usize::try_from(row).ok().is_some_and(|row| {
+                let rows = self.ivars().rows.borrow();
+                rows.get(row).is_some_and(|row| row.detail.is_some())
+            });
+            if two_lines {
+                TWO_LINE_HEIGHT
+            } else {
+                LINE_HEIGHT
+            }
         }
 
         #[unsafe(method(tableView:isGroupRow:))]
@@ -237,19 +254,10 @@ impl SidebarView {
         true
     }
 
-    fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
+    fn row_cell(&self, row: isize) -> Option<Retained<NSView>> {
         let rows = self.ivars().rows.borrow();
         let row = rows.get(usize::try_from(row).ok()?)?;
-        let label = NSTextField::labelWithString(&NSString::from_str(&row.title), self.mtm());
-        if row.selection.is_none() {
-            label.setFont(Some(&NSFont::boldSystemFontOfSize(
-                NSFont::smallSystemFontSize(),
-            )));
-        }
-        if row.dimmed || row.selection.is_none() {
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        }
-        Some(centered(&label, self.mtm()))
+        Some(cell(row, self.mtm()))
     }
 
     fn build(&self, target: &AnyObject) {
@@ -363,28 +371,95 @@ impl SidebarView {
     }
 }
 
-/// The table gives a row's view its whole height, where a label alone would
-/// sit at the top. A cell view also turns the text light on a selected row.
-fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
-    let row = NSTableCellView::new(mtm);
-    // SAFETY: the label is a subview of the cell, which keeps it alive.
-    unsafe { row.setTextField(Some(label)) };
-    label.setTranslatesAutoresizingMaskIntoConstraints(false);
-    row.addSubview(label);
-    for pin in [
+/// A symbol and one or two lines. The table gives a row's view its whole
+/// height, and a cell view turns its content light on a selected row.
+fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
+    let cell = NSTableCellView::new(mtm);
+    let title = line(&row.title, mtm);
+    if row.selection.is_none() {
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+    }
+    if row.dimmed || row.selection.is_none() {
+        title.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    }
+    // SAFETY: the label becomes a subview of the cell, which keeps it alive.
+    unsafe { cell.setTextField(Some(&title)) };
+    cell.addSubview(&title);
+
+    let symbol = row.symbol.and_then(|name| {
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
+    });
+    let leading = match symbol {
+        Some(image) => {
+            let image = NSImageView::imageViewWithImage(&image, mtm);
+            // SAFETY: as for the label.
+            unsafe { cell.setImageView(Some(&image)) };
+            image.setTranslatesAutoresizingMaskIntoConstraints(false);
+            cell.addSubview(&image);
+            for pin in [
+                image
+                    .leadingAnchor()
+                    .constraintEqualToAnchor(&cell.leadingAnchor()),
+                image
+                    .centerYAnchor()
+                    .constraintEqualToAnchor(&cell.centerYAnchor()),
+                image.widthAnchor().constraintEqualToConstant(SYMBOL_WIDTH),
+            ] {
+                pin.setActive(true);
+            }
+            SYMBOL_WIDTH + CELL_SPACING
+        }
+        None => 0.0,
+    };
+
+    let detail = row.detail.as_deref().map(|text| {
+        let detail = line(text, mtm);
+        detail.setFont(Some(&NSFont::systemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        cell.addSubview(&detail);
+        detail
+    });
+    for label in std::iter::once(&title).chain(&detail) {
         label
             .leadingAnchor()
-            .constraintEqualToAnchor(&row.leadingAnchor()),
+            .constraintEqualToAnchor_constant(&cell.leadingAnchor(), leading)
+            .setActive(true);
         label
             .trailingAnchor()
-            .constraintEqualToAnchor(&row.trailingAnchor()),
-        label
-            .centerYAnchor()
-            .constraintEqualToAnchor(&row.centerYAnchor()),
-    ] {
-        pin.setActive(true);
+            .constraintEqualToAnchor(&cell.trailingAnchor())
+            .setActive(true);
     }
-    Retained::into_super(row)
+    match &detail {
+        Some(detail) => {
+            title
+                .bottomAnchor()
+                .constraintEqualToAnchor(&cell.centerYAnchor())
+                .setActive(true);
+            detail
+                .topAnchor()
+                .constraintEqualToAnchor(&cell.centerYAnchor())
+                .setActive(true);
+        }
+        None => title
+            .centerYAnchor()
+            .constraintEqualToAnchor(&cell.centerYAnchor())
+            .setActive(true),
+    }
+    Retained::into_super(cell)
+}
+
+/// A label that is cut short, with the whole of it in its tooltip.
+fn line(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let text = NSString::from_str(text);
+    let label = NSTextField::labelWithString(&text, mtm);
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    label.setToolTip(Some(&text));
+    label.setTranslatesAutoresizingMaskIntoConstraints(false);
+    label
 }
 
 #[cfg(test)]
