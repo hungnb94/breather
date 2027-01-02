@@ -73,6 +73,15 @@ impl DismissView {
     }
 }
 
+/// What a preview shows.
+#[derive(Clone, Copy)]
+pub struct Content<'a> {
+    pub scene: &'a Scene,
+    pub appearance: Appearance,
+    /// Why it is not what was asked for.
+    pub note: Option<&'a str>,
+}
+
 pub struct Preview {
     window: Retained<BreakPanel>,
     stage: Option<Stage>,
@@ -87,14 +96,17 @@ impl Preview {
     /// the window's own event handling.
     pub fn open(
         screen: NSRect,
-        appearance: Appearance,
-        scene: &Scene,
-        note: Option<&str>,
+        content: Content<'_>,
         language: Language,
         dismiss: Box<dyn Fn()>,
         loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Self {
+        let Content {
+            scene,
+            appearance,
+            note,
+        } = content;
         let window = break_window(screen, mtm);
         window.setAppearance(text_appearance(appearance.background).as_deref());
         let bounds = NSRect::new(NSPoint::ZERO, screen.size);

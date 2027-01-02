@@ -27,7 +27,7 @@ use crate::system::screens;
 use loads::Loads;
 pub use loads::STAGE_LOADED;
 use panel::Panel;
-use preview::Preview;
+use preview::{Content, Preview};
 use prompt::Prompt;
 
 /// The texts of a break screen that change while it is shown.
@@ -195,9 +195,11 @@ impl Overlays {
         let note = preview::failure_note(theme, scene, language);
         let preview = Preview::open(
             screen,
-            appearance,
-            scene,
-            note.as_deref(),
+            Content {
+                scene,
+                appearance,
+                note: note.as_deref(),
+            },
             language,
             dismiss,
             &self.loads,
