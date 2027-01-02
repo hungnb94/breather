@@ -50,6 +50,8 @@ use sidebar::{Row, Selection};
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
+const PAGE_SIDE_MARGIN: f64 = 8.0;
+const PAGE_END_MARGIN: f64 = 12.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
@@ -630,12 +632,12 @@ impl Controller {
                 .widthAnchor()
                 .constraintEqualToAnchor(&clip.widthAnchor()),
             page.leadingAnchor()
-                .constraintEqualToAnchor_constant(&document.leadingAnchor(), 8.0),
+                .constraintEqualToAnchor_constant(&document.leadingAnchor(), PAGE_SIDE_MARGIN),
             page.topAnchor()
-                .constraintEqualToAnchor_constant(&document.topAnchor(), 12.0),
+                .constraintEqualToAnchor_constant(&document.topAnchor(), PAGE_END_MARGIN),
             document
                 .bottomAnchor()
-                .constraintEqualToAnchor_constant(&page.bottomAnchor(), 12.0),
+                .constraintEqualToAnchor_constant(&page.bottomAnchor(), PAGE_END_MARGIN),
         ];
         for pin in pins {
             pin.setActive(true);
