@@ -280,11 +280,7 @@ impl Panel {
     }
 
     fn lay_out(&mut self, mtm: MainThreadMarker) {
-        let buttons = NSStackView::new(mtm);
-        buttons.setSpacing(16.0);
-        for button in [&self.postpone, &self.skip, &self.end_early] {
-            buttons.addArrangedSubview(button);
-        }
+        let buttons = self.button_row(mtm);
         let column = self.column.clone();
         column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         column.setAlignment(NSLayoutAttribute::CenterX);
@@ -324,6 +320,15 @@ impl Panel {
         if self.stage.as_ref().is_some_and(Stage::ready) {
             self.frame(mtm);
         }
+    }
+
+    fn button_row(&self, mtm: MainThreadMarker) -> Retained<NSStackView> {
+        let buttons = NSStackView::new(mtm);
+        buttons.setSpacing(16.0);
+        for button in [&self.postpone, &self.skip, &self.end_early] {
+            buttons.addArrangedSubview(button);
+        }
+        buttons
     }
 
     fn frame(&mut self, mtm: MainThreadMarker) {
