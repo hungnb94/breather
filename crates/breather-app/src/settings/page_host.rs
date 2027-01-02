@@ -1,7 +1,9 @@
-//! Holds the page of Settings in its scroll view, and where it is scrolled to.
+//! Holds the page of Settings in its scroll view, where it is scrolled to and
+//! which of its tabs is open.
 
 use std::cell::{Cell, RefCell};
 
+use breather_core::config::{SettingsMode, Tab};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSLayoutConstraint, NSScrollView, NSStackView, NSView};
@@ -28,27 +30,38 @@ define_class!(
     }
 );
 
+/// What a page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub selection: Selection,
+    pub mode: SettingsMode,
+    pub tab: Tab,
+}
+
 /// Whether a new page is scrolled like the old one, as it shows the same thing.
-fn keeps_position(shown: Option<Selection>, next: Selection) -> bool {
+fn keeps_position(shown: Option<Shown>, next: Shown) -> bool {
     shown == Some(next)
 }
 
 pub struct PageHost {
     scroll: Retained<NSScrollView>,
-    /// Whose page is shown.
-    shown: Cell<Option<Selection>>,
+    /// What the page shows.
+    shown: Cell<Option<Shown>>,
+    /// The tab of the pages of the breaks, whichever break is shown.
+    tab: Cell<Tab>,
     /// Kept while the control whose action replaced it still runs.
     previous: RefCell<Option<Retained<NSView>>>,
 }
 
 impl PageHost {
-    pub fn new(mtm: MainThreadMarker) -> Self {
+    pub fn new(tab: Tab, mtm: MainThreadMarker) -> Self {
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         Self {
             scroll,
             shown: Cell::new(None),
+            tab: Cell::new(tab),
             previous: RefCell::default(),
         }
     }
@@ -57,9 +70,17 @@ impl PageHost {
         &self.scroll
     }
 
-    /// Replaces the shown page with `page`, the page of `selection`.
-    pub fn install(&self, selection: Selection, page: &NSStackView, mtm: MainThreadMarker) {
-        let keep_position = keeps_position(self.shown.replace(Some(selection)), selection);
+    pub fn tab(&self) -> Tab {
+        self.tab.get()
+    }
+
+    pub fn set_tab(&self, tab: Tab) {
+        self.tab.set(tab);
+    }
+
+    /// Replaces the shown page with `page`, which shows `next`.
+    pub fn install(&self, next: Shown, page: &NSStackView, mtm: MainThreadMarker) {
+        let keep_position = keeps_position(self.shown.replace(Some(next)), next);
         let scroll = &self.scroll;
         // SAFETY: `initWithFrame:` is the initialiser of `NSView`.
         let document: Retained<FlippedView> =
@@ -115,10 +136,29 @@ mod tests {
 
     #[test]
     fn only_the_page_of_the_same_thing_keeps_its_position() {
-        let normal = Selection::Break(BreakId(1));
+        let normal = Shown {
+            selection: Selection::Break(BreakId(1)),
+            mode: SettingsMode::Expert,
+            tab: Tab::Schedule,
+        };
 
         assert!(keeps_position(Some(normal), normal));
-        assert!(!keeps_position(Some(Selection::Rules), normal));
         assert!(!keeps_position(None, normal));
+        for other in [
+            Shown {
+                selection: Selection::Rules,
+                ..normal
+            },
+            Shown {
+                mode: SettingsMode::Simple,
+                ..normal
+            },
+            Shown {
+                tab: Tab::Look,
+                ..normal
+            },
+        ] {
+            assert!(!keeps_position(Some(other), normal), "{other:?}");
+        }
     }
 }

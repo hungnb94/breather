@@ -12,10 +12,11 @@ use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl, NSControlStateValue,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView, NSSwitch,
-    NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
+    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSSlider, NSStackView, NSSwitch, NSTextField, NSTextFieldDelegate,
+    NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
+use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
 use super::group;
 use crate::actions::ActionKey;
@@ -249,6 +250,29 @@ impl<'a> Form<'a> {
     pub fn heading(&mut self, key: Key) {
         let title = self.title(self.text_of(key));
         title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+    }
+
+    /// A segmented control that picks a part of the page. It sends `tabChosen:`.
+    pub fn tabs(&mut self, label: &str, titles: &[&str], selected: usize) {
+        let titles: Vec<_> = titles
+            .iter()
+            .map(|title| NSString::from_str(title))
+            .collect();
+        let titles = NSArray::from_retained_slice(&titles);
+        // SAFETY: the action takes the sender, and the target outlives the
+        // page.
+        let control = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &titles,
+                NSSegmentSwitchTracking::SelectOne,
+                Some(self.target),
+                Some(sel!(tabChosen:)),
+                self.mtm,
+            )
+        };
+        control.setSelectedSegment(selected.cast_signed());
+        control.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        self.add(&control);
     }
 
     /// A view of its own under the groups.

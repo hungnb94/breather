@@ -95,6 +95,8 @@ messages! {
     OneMoreChanged: "{count} more option is changed", "{count} tùy chọn khác đã đổi", "另有 {count} 项已更改";
     MoreChanged: "{count} more options are changed", "{count} tùy chọn khác đã đổi", "另有 {count} 项已更改";
     ShowInExpert: "Show in Expert", "Xem ở mức Nâng cao", "在高级模式中显示";
+    Tabs: "Section", "Phần", "分区";
+    TabLook: "Look", "Giao diện", "外观";
     Schedule: "Schedule", "Lịch", "日程";
     Duration: "Break length", "Thời lượng nghỉ", "休息时长";
     MinutesUnit: "min", "phút", "分";

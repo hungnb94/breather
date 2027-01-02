@@ -2,7 +2,7 @@
 
 use std::rc::Weak;
 
-use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, SettingsMode};
+use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, SettingsMode, Tab};
 use breather_core::i18n::{Key, Language};
 
 use super::form::{After, Form};
@@ -57,16 +57,36 @@ const GROUPS: [(Key, &[BreakOption]); 7] = [
     (Key::ActionsHeading, &[BreakOption::Actions]),
 ];
 
-/// Builds the page of `entry` and returns its Enabled switch.
+/// The tabs of Expert in the order of their segments.
+const TABS: [(Tab, Key); 4] = [
+    (Tab::Schedule, Key::Schedule),
+    (Tab::Look, Key::TabLook),
+    (Tab::Controls, Key::ControlsHeading),
+    (Tab::Actions, Key::ActionsHeading),
+];
+
+pub fn tab_at(segment: isize) -> Option<Tab> {
+    let (tab, _) = TABS.get(usize::try_from(segment).ok()?)?;
+    Some(*tab)
+}
+
+/// Builds the page of `entry`, on `tab` in Expert, and returns its Enabled
+/// switch.
 pub fn build(
     form: &mut Form<'_>,
     config: &Config,
     entry: &BreakConfig,
+    tab: Tab,
     runtime: &Weak<Runtime>,
 ) -> EnabledSwitch {
     let mode = config.general.settings_mode;
     let enabled = name_and_enabled(form, config, entry);
-    for (title, options) in groups(config, entry.id, mode) {
+    if mode == SettingsMode::Expert {
+        let titles = TABS.map(|(_, title)| form.text_of(title));
+        let selected = TABS.iter().position(|(other, _)| *other == tab);
+        form.tabs(form.text_of(Key::Tabs), &titles, selected.unwrap_or(0));
+    }
+    for (title, options) in groups(config, entry.id, mode, tab) {
         form.heading(title);
         for option in options {
             rows(form, option, config, entry, runtime);
@@ -83,14 +103,23 @@ pub fn build(
 }
 
 /// The groups that `mode` shows for the break `id`, each with its options.
-fn groups(config: &Config, id: BreakId, mode: SettingsMode) -> Vec<(Key, Vec<BreakOption>)> {
+/// Simple has them all on one page, so `tab` counts in Expert only.
+fn groups(
+    config: &Config,
+    id: BreakId,
+    mode: SettingsMode,
+    tab: Tab,
+) -> Vec<(Key, Vec<BreakOption>)> {
     GROUPS
         .iter()
         .filter_map(|&(title, options)| {
             let shown: Vec<_> = options
                 .iter()
                 .copied()
-                .filter(|option| mode == SettingsMode::Expert || option.level() == Level::Basic)
+                .filter(|option| match mode {
+                    SettingsMode::Simple => option.level() == Level::Basic,
+                    SettingsMode::Expert => option.tab() == tab,
+                })
                 .filter(|option| option.is_offered(config, id))
                 .collect();
             (!shown.is_empty()).then_some((title, shown))
@@ -191,7 +220,9 @@ mod tests {
     fn simple_shows_only_the_basic_options() {
         let config = Config::default();
 
-        let shown: Vec<_> = groups(&config, BreakId(1), SettingsMode::Simple)
+        let groups = groups(&config, BreakId(1), SettingsMode::Simple, Tab::Look);
+
+        let shown: Vec<_> = groups
             .into_iter()
             .flat_map(|(_, options)| options)
             .collect();
@@ -214,9 +245,8 @@ mod tests {
     fn expert_leaves_out_what_a_break_cannot_use() {
         let config = Config::default();
         let count = |id| {
-            let groups = groups(&config, id, SettingsMode::Expert);
-            groups
-                .iter()
+            TABS.iter()
+                .flat_map(|&(tab, _)| groups(&config, id, SettingsMode::Expert, tab))
                 .map(|(_, options)| options.len())
                 .sum::<usize>()
         };
@@ -224,6 +254,21 @@ mod tests {
         // The first break has none above it.
         assert_eq!(count(BreakId(1)), 22);
         assert_eq!(count(BreakId(2)), 24);
+    }
+
+    #[test]
+    fn a_tab_has_the_options_of_its_own() {
+        let config = Config::default();
+
+        for (segment, &(tab, _)) in TABS.iter().enumerate() {
+            let groups = groups(&config, BreakId(2), SettingsMode::Expert, tab);
+
+            assert!(!groups.is_empty(), "{tab:?}");
+            let mut options = groups.iter().flat_map(|(_, options)| options);
+            assert!(options.all(|option| option.tab() == tab));
+            assert_eq!(tab_at(segment.cast_signed()), Some(tab));
+        }
+        assert_eq!(tab_at(-1), None);
     }
 
     #[test]

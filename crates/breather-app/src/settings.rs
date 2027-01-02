@@ -28,7 +28,7 @@ mod window;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-use breather_core::config::{BreakId, Config};
+use breather_core::config::{BreakId, Config, Tab};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -46,7 +46,7 @@ use crate::window as app_window;
 use activity::ActivityViews;
 use break_edits::Direction;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
-use page_host::PageHost;
+use page_host::{PageHost, Shown};
 use recorder::Recorder;
 use sidebar::Selection;
 use sidebar_view::{ListEvent, SidebarView};
@@ -149,6 +149,17 @@ define_class!(
                 runtime.edit_config(|config| config.general.settings_mode = mode);
                 self.show_page();
             }
+        }
+
+        #[unsafe(method(tabChosen:))]
+        fn tab_chosen(&self, sender: &NSSegmentedControl) {
+            let Some(tab) = break_page::tab_at(sender.selectedSegment()) else {
+                return;
+            };
+            if let Some(host) = self.ivars().views.page.borrow().as_ref() {
+                host.set_tab(tab);
+            }
+            self.show_page();
         }
 
         #[unsafe(method(controlTextDidChange:))]
@@ -425,11 +436,12 @@ impl Controller {
             self.mtm(),
         );
         let selection = self.ivars().selection.get();
+        let tab = self.tab();
         let mut log = None;
         let enabled = match selection {
-            Selection::Break(id) => config
-                .break_by_id(id)
-                .map(|entry| break_page::build(&mut form, &config, entry, &self.ivars().runtime)),
+            Selection::Break(id) => config.break_by_id(id).map(|entry| {
+                break_page::build(&mut form, &config, entry, tab, &self.ivars().runtime)
+            }),
             Selection::Themes => {
                 themes::section(&mut form, &self.ivars().runtime);
                 None
@@ -460,10 +472,21 @@ impl Controller {
         views.enabled.replace(enabled);
         views.failures.replace(failures);
         if let Some(host) = views.page.borrow().as_ref() {
-            host.install(selection, &view, self.mtm());
+            let shown = Shown {
+                selection,
+                mode: config.general.settings_mode,
+                tab,
+            };
+            host.install(shown, &view, self.mtm());
         }
         views.log.replace(log);
         self.read_shown_log();
+    }
+
+    /// The open tab of the pages of the breaks.
+    fn tab(&self) -> Tab {
+        let host = self.ivars().views.page.borrow();
+        host.as_ref().map_or(Tab::Schedule, PageHost::tab)
     }
 
     /// Asks for the log anew if the page shows it.
@@ -501,7 +524,7 @@ impl Controller {
         let target: &AnyObject = self;
         let mode_switch = ModeSwitch::install(window, target, self.language(), mtm);
         let sidebar = self.build_sidebar();
-        let page = PageHost::new(mtm);
+        let page = PageHost::new(self.tab(), mtm);
         let content = window::content(sidebar.view(), page.view(), mtm);
         let views = &self.ivars().views;
         views
