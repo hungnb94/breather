@@ -44,19 +44,36 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
 
     form.heading(Key::YourThemes);
     let library = running.library();
-    for theme in library.themes() {
-        own(form, theme, runtime);
-    }
-    for id in library.unreadable() {
-        unreadable(form, id, runtime);
-    }
-    let own_themes = !library.themes().is_empty() || !library.unreadable().is_empty();
-    if !own_themes {
+    let themes = library.themes().iter().map(|theme| theme.id.clone());
+    let unreadable = library.unreadable().iter().cloned();
+    let listed: Vec<ThemeId> = themes.chain(unreadable).collect();
+    if listed.is_empty() {
         form.wrapping_note(Key::NoThemes);
+        new_theme_menu(form, runtime);
+        return;
     }
-    new_theme_menu(form, runtime);
-    if own_themes {
-        form.wrapping_note(Key::NetworkNote);
+    let last = listed.len() - 1;
+    for (index, id) in listed.into_iter().enumerate() {
+        let runtime = runtime.clone();
+        form.later(format!("theme {id:?}"), move |form, _| {
+            listed_theme(form, &id, &runtime);
+            // These stand in the box of the last theme.
+            if index == last {
+                new_theme_menu(form, &runtime);
+                form.wrapping_note(Key::NetworkNote);
+            }
+        });
+    }
+}
+
+fn listed_theme(form: &mut Form<'_>, id: &ThemeId, runtime: &Weak<Runtime>) {
+    let Some(running) = runtime.upgrade() else {
+        return;
+    };
+    let library = running.library();
+    match library.get(id) {
+        Some(theme) => own(form, theme, runtime),
+        None => unreadable(form, id, runtime),
     }
 }
 

@@ -8,10 +8,12 @@ mod calendar_filter;
 mod chart;
 mod controls;
 mod file_picker;
+mod filling;
 pub mod form;
 pub mod general;
 mod group;
 mod hours;
+mod lazy_menu;
 mod natural_break;
 mod page_host;
 mod preview_box;
@@ -28,6 +30,7 @@ mod themes;
 mod window;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use breather_core::config::{BreakId, Config};
@@ -36,17 +39,19 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSSegmentedControl,
-    NSSwitch, NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
+    NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSScrollView,
+    NSSegmentedControl, NSSwitch, NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
 };
-use objc2_foundation::{NSNotification, NSString};
+use objc2_foundation::{NSNotification, NSString, NSTimer};
 
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
+use crate::system::timer::{self, Repeat};
 use crate::window as app_window;
 use activity::ActivityViews;
 use break_edits::Direction;
+use filling::{LaterPart, Parts};
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use page_host::{PageHost, Shown, Unfolded};
 use preview_box::PreviewBox;
@@ -70,6 +75,8 @@ struct Views {
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
     /// The small preview of the page, which waits for its picture.
     preview: RefCell<Option<PreviewBox>>,
+    parts: RefCell<Parts>,
+    filling: RefCell<Option<Retained<NSTimer>>>,
     /// What of the Activity page shows the log, while it is shown.
     log: RefCell<Option<ActivityViews>>,
     /// The whole content, replaced when the language changes, kept while the
@@ -460,6 +467,22 @@ impl Controller {
         );
         let selection = self.ivars().selection.get();
         let unfolded = self.unfolded();
+        let shown = Shown {
+            selection,
+            mode: config.general.settings_mode,
+            tab: unfolded.tab,
+        };
+        let views = &self.ivars().views;
+        let keeps = views
+            .page
+            .borrow()
+            .as_ref()
+            .is_some_and(|host| host.keeps_position(shown));
+        let heights = if keeps {
+            views.parts.borrow().heights()
+        } else {
+            HashMap::new()
+        };
         let mut log = None;
         let enabled = match selection {
             Selection::Break(id) => config.break_by_id(id).map(|entry| {
@@ -489,23 +512,111 @@ impl Controller {
             failures,
             calendar,
             preview,
+            parts,
         } = form.finish();
         self.ivars().calendar.replace(calendar);
         self.ivars().bindings.replace(bindings);
-        let views = &self.ivars().views;
+        self.stop_filling();
+        views.parts.replace(Parts::new(parts, &heights));
         views.enabled.replace(enabled);
         views.failures.replace(failures);
         views.preview.replace(preview);
         if let Some(host) = views.page.borrow().as_ref() {
-            let shown = Shown {
-                selection,
-                mode: config.general.settings_mode,
-                tab: unfolded.tab,
-            };
-            host.install(shown, &view, self.mtm());
+            host.install(shown, &view, self.mtm(), |scroll, top| {
+                self.fill_in_view(scroll, top);
+            });
         }
         views.log.replace(log);
         self.read_shown_log();
+        self.fill_later();
+    }
+
+    fn fill_in_view(&self, scroll: &NSScrollView, top: f64) {
+        let parts = &self.ivars().views.parts;
+        while !parts.borrow().is_done() {
+            scroll.layoutSubtreeIfNeeded();
+            let Some(part) = self.take_in_view(scroll, top) else {
+                break;
+            };
+            self.fill(part);
+        }
+    }
+
+    fn take_in_view(&self, scroll: &NSScrollView, top: f64) -> Option<LaterPart> {
+        let document = scroll.documentView()?;
+        // A window that was never laid out has no height yet.
+        let height = match scroll.contentView().bounds().size.height {
+            height if height > 0.0 => height,
+            _ => window::FIRST_SIZE.height,
+        };
+        let mut parts = self.ivars().views.parts.borrow_mut();
+        parts.take_in_view(&document, top, top + height)
+    }
+
+    fn fill(&self, part: LaterPart) {
+        let Some(config) = self.config() else {
+            return;
+        };
+        let target: &AnyObject = self;
+        let mut form = Form::filling(
+            target,
+            ProtocolObject::from_ref(self),
+            self.language(),
+            self.mtm(),
+            part.slot,
+            self.ivars().bindings.borrow().len(),
+        );
+        if let Some(placeholder) = part.placeholder {
+            placeholder.setActive(false);
+        }
+        (part.build)(&mut form, &config);
+        let Page {
+            bindings,
+            failures,
+            calendar,
+            ..
+        } = form.finish();
+        self.ivars().bindings.borrow_mut().extend(bindings);
+        self.ivars().views.failures.borrow_mut().extend(failures);
+        if calendar.is_some() {
+            self.ivars().calendar.replace(calendar);
+        }
+    }
+
+    fn fill_later(&self) {
+        if self.ivars().views.parts.borrow().is_done() {
+            return;
+        }
+        let controller = self.retain();
+        let next = move |_: &NSTimer| controller.fill_next();
+        let timer = timer::schedule(self.mtm(), filling::PAUSE, Repeat::Once, next);
+        self.ivars().views.filling.replace(Some(timer));
+    }
+
+    fn fill_next(&self) {
+        let views = &self.ivars().views;
+        let Some(scroll) = views.page.borrow().as_ref().map(PageHost::scroll) else {
+            return;
+        };
+        let top = scroll.contentView().bounds().origin.y;
+        let part = self
+            .take_in_view(&scroll, top)
+            .or_else(|| views.parts.borrow_mut().take_first());
+        if let Some(part) = part {
+            self.fill(part);
+        }
+        if !views.parts.borrow().is_done() {
+            self.fill_later();
+        } else if let Some(window) = views.window.get() {
+            // The parts came after the order of the Tab key was made.
+            window.recalculateKeyViewLoop();
+        }
+    }
+
+    fn stop_filling(&self) {
+        if let Some(timer) = self.ivars().views.filling.take() {
+            timer.invalidate();
+        }
     }
 
     /// What is open on the pages of the breaks.
@@ -598,7 +709,6 @@ impl Settings {
             controller.ivars().selection.set(first);
         }
         controller.build_window();
-        controller.reload();
         Self { controller }
     }
 

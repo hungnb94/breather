@@ -16,7 +16,7 @@ use super::sidebar_view::SIDEBAR_WIDTH;
 use crate::window;
 
 /// The size of the window the first time.
-const FIRST_SIZE: NSSize = NSSize::new(860.0, 620.0);
+pub const FIRST_SIZE: NSSize = NSSize::new(860.0, 620.0);
 const SMALLEST_SIZE: NSSize = NSSize::new(760.0, 520.0);
 
 /// The modes in the order of their segments.

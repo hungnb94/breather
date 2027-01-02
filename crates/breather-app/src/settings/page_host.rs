@@ -93,8 +93,23 @@ impl PageHost {
         self.unfolded.set(unfolded);
     }
 
-    /// Replaces the shown page with `page`, which shows `next`.
-    pub fn install(&self, next: Shown, page: &NSStackView, mtm: MainThreadMarker) {
+    pub fn scroll(&self) -> Retained<NSScrollView> {
+        self.scroll.clone()
+    }
+
+    pub fn keeps_position(&self, next: Shown) -> bool {
+        keeps_position(self.shown.get(), next)
+    }
+
+    /// Replaces the shown page with `page`, which shows `next`. `fill` gets the
+    /// height the page is about to be scrolled to.
+    pub fn install(
+        &self,
+        next: Shown,
+        page: &NSStackView,
+        mtm: MainThreadMarker,
+        fill: impl FnOnce(&NSScrollView, f64),
+    ) {
         let keep_position = keeps_position(self.shown.replace(Some(next)), next);
         let scroll = &self.scroll;
         // SAFETY: `initWithFrame:` is the initialiser of `NSView`.
@@ -131,6 +146,7 @@ impl PageHost {
         for pin in pins {
             pin.setActive(true);
         }
+        fill(scroll, if keep_position { position.y } else { 0.0 });
         if keep_position {
             scroll.layoutSubtreeIfNeeded();
             document.scrollPoint(position);

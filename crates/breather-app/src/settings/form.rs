@@ -18,7 +18,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
+use super::filling::LaterPart;
 use super::group;
+use super::lazy_menu::LazyMenu;
 use super::preview_box::PreviewBox;
 use crate::actions::ActionKey;
 use crate::system::calendar;
@@ -127,6 +129,8 @@ pub struct Binding {
     show: Option<Show>,
     takes: Takes,
     after: After,
+    /// The delegate of the menu of a pop-up that fills when it opens.
+    _menu: Option<Retained<LazyMenu>>,
 }
 
 impl Binding {
@@ -197,6 +201,8 @@ pub struct Page {
     pub calendar: Option<calendar::Status>,
     /// The small preview, on the page of a break that has one.
     pub preview: Option<PreviewBox>,
+    /// What is still to build.
+    pub parts: Vec<LaterPart>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -216,6 +222,9 @@ pub struct Form<'a> {
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
     pub preview: Option<PreviewBox>,
+    parts: Vec<LaterPart>,
+    /// The tag of the first control, after those the page has already.
+    first_tag: usize,
 }
 
 impl<'a> Form<'a> {
@@ -225,7 +234,18 @@ impl<'a> Form<'a> {
         language: Language,
         mtm: MainThreadMarker,
     ) -> Self {
-        let page = column(mtm);
+        Self::filling(target, delegate, language, mtm, column(mtm), 0)
+    }
+
+    /// Builds into `page`, which is on a page with `first_tag` controls.
+    pub fn filling(
+        target: &'a AnyObject,
+        delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
+        language: Language,
+        mtm: MainThreadMarker,
+        page: Retained<NSStackView>,
+        first_tag: usize,
+    ) -> Self {
         Self {
             mtm,
             language,
@@ -238,6 +258,8 @@ impl<'a> Form<'a> {
             failures: Vec::new(),
             calendar: None,
             preview: None,
+            parts: Vec::new(),
+            first_tag,
         }
     }
 
@@ -248,6 +270,7 @@ impl<'a> Form<'a> {
             failures: self.failures,
             calendar: self.calendar,
             preview: self.preview,
+            parts: self.parts,
         }
     }
 
@@ -302,6 +325,22 @@ impl<'a> Form<'a> {
         self.group = None;
         self.title_above = None;
         self.page.addArrangedSubview(view);
+    }
+
+    /// A part of the page that `build` fills once the page is shown, at once
+    /// if it is in view. `key` names the part from one page to the next.
+    pub fn later(&mut self, key: String, build: impl FnOnce(&mut Form<'_>, &Config) + 'static) {
+        let slot = column(self.mtm);
+        self.add(&slot);
+        slot.widthAnchor()
+            .constraintEqualToAnchor(&self.page.widthAnchor())
+            .setActive(true);
+        self.parts.push(LaterPart {
+            key,
+            slot,
+            build: Box::new(build),
+            placeholder: None,
+        });
     }
 
     /// The title of a group inside a section, as long as it needs to be.
@@ -578,6 +617,23 @@ impl<'a> Form<'a> {
         popup
     }
 
+    /// Like `inline_popup`, for a long list, which the pop-up takes only when
+    /// it opens.
+    pub fn long_popup(
+        &mut self,
+        label: &str,
+        titles: Vec<String>,
+        selected: usize,
+        apply: impl Fn(usize, &mut Config) + 'static,
+    ) -> Retained<NSPopUpButton> {
+        let popup = self.inline_popup(label, &[], 0, apply);
+        let menu = LazyMenu::install(&popup, titles, selected, self.mtm);
+        if let Some(binding) = self.bindings.last_mut() {
+            binding._menu = Some(menu);
+        }
+        popup
+    }
+
     /// A date or time picker, which works in seconds since 1970.
     pub fn date(
         &mut self,
@@ -698,7 +754,7 @@ impl<'a> Form<'a> {
         show: Option<Show>,
         after: After,
     ) -> &mut Binding {
-        control.setTag(self.bindings.len().cast_signed());
+        control.setTag((self.first_tag + self.bindings.len()).cast_signed());
         // SAFETY: `changed:` takes the sending control, and the target outlives
         // the page.
         unsafe {
@@ -712,6 +768,7 @@ impl<'a> Form<'a> {
             show,
             takes: Takes::AsTyped,
             after,
+            _menu: None,
         });
         let last = self.bindings.len() - 1;
         &mut self.bindings[last]

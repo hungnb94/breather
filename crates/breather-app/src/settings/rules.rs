@@ -1,7 +1,7 @@
 //! The Rules page.
 
 use std::cell::LazyCell;
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 
 use breather_core::config::{
     AppRef, AppliesTo, BreakId, CalendarFilter, Condition, Config, Rule, RuleId, RuleOutcome,
@@ -110,11 +110,30 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     } else {
         form.wrapping_note(Key::RulesIntro);
     }
-    let running: Running = LazyCell::new(apps::choosable);
-    for (index, rule) in config.rules.iter().enumerate() {
-        one(form, config, index, rule, &running, runtime);
+    let running: Rc<Running> = Rc::new(LazyCell::new(apps::choosable));
+    for rule in &config.rules {
+        let (id, running, runtime) = (rule.id, Rc::clone(&running), runtime.clone());
+        form.later(format!("rule {}", id.0), move |form, config| {
+            let Some(index) = config.rules.iter().position(|rule| rule.id == id) else {
+                return;
+            };
+            one(
+                form,
+                config,
+                index,
+                &config.rules[index],
+                &running,
+                &runtime,
+            );
+            // Adding stands in the box of the last rule.
+            if index + 1 == config.rules.len() {
+                add_popup(form);
+            }
+        });
     }
-    add_popup(form);
+    if config.rules.is_empty() {
+        add_popup(form);
+    }
 }
 
 fn add_popup(form: &mut Form<'_>) {
@@ -215,12 +234,12 @@ fn app_rows(
         .iter()
         .position(|app| app.bundle_id == current.bundle_id)
         .map_or(0, |at| at + 1);
-    let mut titles = vec![form.text_of(Key::ChooseRunningApp)];
-    titles.extend(running.iter().map(|app| app.name.as_str()));
+    let mut titles = vec![form.text_of(Key::ChooseRunningApp).to_owned()];
+    titles.extend(running.iter().map(|app| app.name.clone()));
     let listed = running.to_vec();
-    let popup = form.inline_popup(
+    let popup = form.long_popup(
         &format!("{name}: {label}"),
-        &titles,
+        titles,
         selected,
         move |position, config| {
             if let Some(app) = position.checked_sub(1).and_then(|at| listed.get(at)) {
