@@ -19,7 +19,10 @@ use objc2_app_kit::{
     NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSString};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
+use objc2_quartz_core::{
+    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCAMediaTimingFunctionEaseInEaseOut,
+};
 
 use super::backdrop::{backdrop, has_light_text, text_appearance};
 use super::button::{button, main_button};
@@ -72,6 +75,51 @@ fn animate_alpha(window: &Retained<BreakPanel>, alpha: f64, length: Duration) {
         window.animator().setAlphaValue(alpha);
     });
     NSAnimationContext::runAnimationGroup(&changes);
+}
+
+/// Which of the two ways fades the overlay. macOS runs the one of the layer by
+/// itself, while the app moves the one of the window for every frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FadeOf {
+    Layer,
+    Window,
+}
+
+impl FadeOf {
+    /// A blur samples what is behind the window, which the opacity of a layer
+    /// around it can cut off.
+    fn over(background: Background) -> Self {
+        match background {
+            Background::Blur => Self::Window,
+            Background::Color { .. } | Background::Gradient { .. } | Background::RandomColor => {
+                Self::Layer
+            }
+        }
+    }
+}
+
+fn opacity_fade(from: f64, to: f64, length: Duration) -> Retained<CABasicAnimation> {
+    let fade = CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+    // SAFETY: an opacity is a number.
+    unsafe {
+        fade.setFromValue(Some(&NSNumber::new_f64(from)));
+        fade.setToValue(Some(&NSNumber::new_f64(to)));
+    }
+    fade.setDuration(length.as_secs_f64());
+    // SAFETY: the name is a constant that Core Animation initialises before
+    // any code of the process runs.
+    let ease = unsafe { kCAMediaTimingFunctionEaseInEaseOut };
+    fade.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(ease)));
+    fade
+}
+
+/// Leaves `content` at the opacity `to`.
+fn fade_layer(content: &NSView, from: f64, to: f64, length: Duration) {
+    content.setWantsLayer(true);
+    content.setAlphaValue(to);
+    if let Some(layer) = content.layer() {
+        layer.addAnimation_forKey(&opacity_fade(from, to, length), None);
+    }
 }
 
 /// How long a closing overlay stays up to fade. Nothing fades out of sight,
@@ -421,14 +469,27 @@ impl Panel {
     /// Fades the overlay in without activating the app.
     pub fn show(&self, take_keyboard: bool) {
         let fade = Duration::from_millis(u64::from(self.appearance.fade_in_ms));
-        self.window
-            .setAlphaValue(if fade.is_zero() { 1.0 } else { 0.0 });
+        let of_window = !fade.is_zero() && self.fade_of() == FadeOf::Window;
+        self.window.setAlphaValue(if of_window { 0.0 } else { 1.0 });
+        if !fade.is_zero() && !of_window {
+            self.fade_content(0.0, 1.0, fade);
+        }
         self.window.orderFrontRegardless();
         if take_keyboard {
             self.window.makeKeyWindow();
         }
-        if !fade.is_zero() {
+        if of_window {
             animate_alpha(&self.window, 1.0, fade);
+        }
+    }
+
+    fn fade_of(&self) -> FadeOf {
+        FadeOf::over(self.appearance.background)
+    }
+
+    fn fade_content(&self, from: f64, to: f64, length: Duration) {
+        if let Some(content) = self.window.contentView() {
+            fade_layer(&content, from, to, length);
         }
     }
 
@@ -478,7 +539,10 @@ impl Panel {
             return;
         };
         self.window.orderFrontRegardless();
-        animate_alpha(&self.window, 0.0, fade);
+        match self.fade_of() {
+            FadeOf::Layer => self.fade_content(1.0, 0.0, fade),
+            FadeOf::Window => animate_alpha(&self.window, 0.0, fade),
+        }
         let window = self.window.clone();
         let stage = Cell::new(stage);
         timer::schedule(self.window.mtm(), fade, Repeat::Once, move |_| {
@@ -518,6 +582,29 @@ mod tests {
 
             assert!(contrast >= 4.5, "over {pixel:?}: {contrast}");
         }
+    }
+
+    #[test]
+    fn only_a_blur_makes_the_app_move_the_fade() {
+        let color = breather_core::config::DEFAULT_COLOR;
+
+        assert_eq!(FadeOf::over(Background::Blur), FadeOf::Window);
+        for background in [Background::Color { color }, Background::RandomColor] {
+            assert_eq!(FadeOf::over(background), FadeOf::Layer);
+        }
+    }
+
+    #[test]
+    fn a_fade_goes_all_the_way_in_its_time() {
+        let fade = opacity_fade(0.0, 1.0, Duration::from_millis(500));
+
+        let number = |value: Option<Retained<objc2::runtime::AnyObject>>| {
+            let value = value.and_then(|value| value.downcast::<NSNumber>().ok());
+            value.expect("a number").as_f64()
+        };
+        assert_eq!(number(fade.fromValue()), 0.0);
+        assert_eq!(number(fade.toValue()), 1.0);
+        assert_eq!(fade.duration(), 0.5);
     }
 
     #[test]
