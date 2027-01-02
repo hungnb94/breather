@@ -14,11 +14,10 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
-    NSBoxType, NSButton, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
-    NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
-    NSStatusWindowLevel, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSBoxType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontWeightRegular,
+    NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField,
+    NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
@@ -91,7 +90,8 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
-const BUTTON_FONT: f64 = 17.0;
+/// Large enough to hit on a screen that is covered whole.
+const BUTTON_FONT: f64 = 24.0;
 
 /// Only End Break stands out. It gets no key, as Return would end a break by
 /// accident.
@@ -299,6 +299,9 @@ impl Panel {
         for row in rows {
             column.addArrangedSubview(row);
         }
+        // Takes no room unless the buttons of this break are locked at some
+        // time.
+        self.lock.setHidden(true);
         let Some(content) = self.window.contentView() else {
             return;
         };
@@ -330,7 +333,6 @@ impl Panel {
         let buttons = NSStackView::new(mtm);
         buttons.setSpacing(16.0);
         for button in [&self.postpone, &self.skip, &self.end_early] {
-            button.setControlSize(NSControlSize::Large);
             button.setFont(Some(&NSFont::systemFontOfSize(BUTTON_FONT)));
             buttons.addArrangedSubview(button);
         }
@@ -445,6 +447,11 @@ impl Panel {
         self.progress.set_name(language.text(Key::BreakProgress));
         self.progress.set(duration, view.remaining);
         set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        // Its line stays once shown, so that the buttons do not move under the
+        // pointer when they unlock.
+        if text.lock.is_some() {
+            self.lock.setHidden(false);
+        }
         set(&self.counts, text.counts.as_deref().unwrap_or_default());
         self.counts.setHidden(text.counts.is_none());
         for (button, key, state) in [
