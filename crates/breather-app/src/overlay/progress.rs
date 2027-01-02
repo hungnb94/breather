@@ -49,6 +49,12 @@ fn percent_of(duration: Duration, remaining: Duration) -> String {
     format!("{:.0}%", drawn(duration, remaining, true) * 100.0)
 }
 
+/// What is drawn as over and what VoiceOver is told is over, which differ while
+/// the ring glides ahead.
+fn over(duration: Duration, remaining: Duration, reduce_motion: bool) -> [f64; 2] {
+    [reduce_motion, true].map(|stepped| drawn(duration, remaining, stepped))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     /// Around the countdown, on a plain screen.
@@ -89,7 +95,7 @@ pub struct Progress {
     ring_pins: [Retained<NSLayoutConstraint>; 4],
     bar_pins: [Retained<NSLayoutConstraint>; 4],
     shape: Cell<Shape>,
-    shown: Cell<Option<(Duration, f64)>>,
+    shown: Cell<Option<(Duration, [f64; 2])>>,
 }
 
 impl Progress {
@@ -201,8 +207,9 @@ impl Progress {
 
     pub fn set(&self, duration: Duration, remaining: Duration) {
         let reduce_motion = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
-        let done = drawn(duration, remaining, reduce_motion);
-        if self.shown.replace(Some((duration, done))) == Some((duration, done)) {
+        let shown = over(duration, remaining, reduce_motion);
+        let [done, _] = shown;
+        if self.shown.replace(Some((duration, shown))) == Some((duration, shown)) {
             return;
         }
         let percent = NSString::from_str(&percent_of(duration, remaining));
@@ -299,6 +306,14 @@ mod tests {
     fn the_progress_is_said_in_percent() {
         assert_eq!(percent_of(secs(10.0), secs(10.0)), "0%");
         assert_eq!(percent_of(secs(10.0), secs(2.5)), "70%");
+    }
+
+    #[test]
+    fn the_last_second_changes_what_voiceover_is_told() {
+        let before = over(secs(10.0), secs(1.0), false);
+        let after = over(secs(10.0), secs(0.0), false);
+
+        assert_ne!(before, after);
     }
 
     #[test]
