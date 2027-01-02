@@ -25,6 +25,10 @@ use objc2_quartz_core::{CALayer, kCAGravityResizeAspect, kCAGravityResizeAspectF
 use super::loads::{Content, Loaded, Loads};
 use super::stage::hosting_view;
 
+/// The most pixels for a point of the screen. At the 2 of a Retina screen one
+/// picture would take more memory than the rest of the app.
+const SHARPEST: f64 = 1.0;
+
 pub struct Image(CFRetained<CGImage>);
 
 // SAFETY: a `CGImage` never changes after it is made, and retaining and
@@ -70,6 +74,7 @@ impl Picture {
         };
         layer.setContentsGravity(gravity);
         layer.setMasksToBounds(true);
+        let scale = scale.min(SHARPEST);
         let pixels = (frame.size.width * scale, frame.size.height * scale);
         let reporter = loads.reporter();
         let ticket = reporter.ticket();
