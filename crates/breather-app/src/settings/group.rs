@@ -140,6 +140,10 @@ fn wrapped(
     views: &[&NSView],
     mtm: MainThreadMarker,
 ) -> Option<Retained<NSStackView>> {
+    // One view has nothing to share a line with.
+    if views.len() < 2 {
+        return None;
+    }
     let taken = label.map_or(0.0, |label| label.fittingSize().width + SPACING);
     let widths: Vec<_> = views.iter().map(|view| view.fittingSize().width).collect();
     let lines = lines(&widths, SPACING, NARROWEST_ROW - taken);

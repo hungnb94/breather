@@ -1,5 +1,6 @@
 //! The Rules page.
 
+use std::cell::LazyCell;
 use std::rc::Weak;
 
 use breather_core::config::{
@@ -28,6 +29,9 @@ const KINDS: [Key; 7] = [
 ];
 const OUTCOMES: [Key; 3] = [Key::OutcomeSkip, Key::OutcomePostpone, Key::OutcomeRest];
 const DEFAULT_POSTPONE_MINUTES: u32 = 5;
+
+/// The apps a rule can be about.
+type Running = LazyCell<Vec<AppRef>>;
 
 /// A condition of the kind at `position` in `KINDS`.
 fn new_condition(position: usize) -> Option<Condition> {
@@ -106,8 +110,9 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     } else {
         form.wrapping_note(Key::RulesIntro);
     }
+    let running: Running = LazyCell::new(apps::choosable);
     for (index, rule) in config.rules.iter().enumerate() {
-        one(form, config, index, rule, runtime);
+        one(form, config, index, rule, &running, runtime);
     }
     add_popup(form);
 }
@@ -124,7 +129,14 @@ fn add_popup(form: &mut Form<'_>) {
     form.row("", &[&popup]);
 }
 
-fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime: &Weak<Runtime>) {
+fn one(
+    form: &mut Form<'_>,
+    config: &Config,
+    index: usize,
+    rule: &Rule,
+    running: &Running,
+    runtime: &Weak<Runtime>,
+) {
     let id = rule.id;
     let condition = rule_text::condition(&rule.condition, form.language);
     // Sets the controls of one rule apart for VoiceOver.
@@ -139,7 +151,7 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
 
     match &rule.condition {
         Condition::AppInFront { app } | Condition::AppRunning { app } => {
-            app_rows(form, id, app, &name, runtime);
+            app_rows(form, id, app, &name, running, runtime);
         }
         Condition::Script { .. } => script_rows(form, config, id, &name, runtime),
         Condition::CalendarEvent { .. } => {
@@ -195,17 +207,17 @@ fn app_rows(
     id: RuleId,
     current: &AppRef,
     name: &str,
+    running: &[AppRef],
     runtime: &Weak<Runtime>,
 ) {
     let label = form.text_of(Key::RuleApp);
-    let running = apps::choosable();
     let selected = running
         .iter()
         .position(|app| app.bundle_id == current.bundle_id)
         .map_or(0, |at| at + 1);
     let mut titles = vec![form.text_of(Key::ChooseRunningApp)];
     titles.extend(running.iter().map(|app| app.name.as_str()));
-    let listed = running.clone();
+    let listed = running.to_vec();
     let popup = form.inline_popup(
         &format!("{name}: {label}"),
         &titles,
