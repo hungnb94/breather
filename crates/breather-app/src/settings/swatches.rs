@@ -12,6 +12,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::form::{Form, edit_break};
+use crate::overlay::ns_color;
 
 const SIZE: f64 = 24.0;
 const CORNER_RADIUS: f64 = 5.0;
@@ -117,16 +118,6 @@ fn ends(background: Background) -> [Rgb; 2] {
     }
 }
 
-fn color_of(color: Rgb) -> Retained<NSColor> {
-    let part = |value: u8| f64::from(value) / 255.0;
-    NSColor::colorWithSRGBRed_green_blue_alpha(
-        part(color.red),
-        part(color.green),
-        part(color.blue),
-        1.0,
-    )
-}
-
 /// Drawn anew each time, so that the ring follows the accent color.
 fn square(ends: [Rgb; 2], chosen: bool) -> Retained<NSImage> {
     let draw = RcBlock::new(move |bounds: NSRect| -> Bool {
@@ -135,7 +126,7 @@ fn square(ends: [Rgb; 2], chosen: bool) -> Retained<NSImage> {
             CORNER_RADIUS,
             CORNER_RADIUS,
         );
-        let [start, end] = ends.map(color_of);
+        let [start, end] = ends.map(|color| ns_color(color, 1.0));
         if let Some(gradient) =
             NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &start, &end)
         {

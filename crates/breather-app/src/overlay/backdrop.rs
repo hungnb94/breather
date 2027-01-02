@@ -27,7 +27,7 @@ pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -
             view.setBoxType(NSBoxType::Custom);
             view.setTitlePosition(NSTitlePosition::NoTitle);
             view.setBorderWidth(0.0);
-            view.setFillColor(&color_of(color, alpha));
+            view.setFillColor(&ns_color(color, alpha));
             Retained::into_super(view)
         }
         Background::Gradient { gradient } => gradient_view(gradient, alpha, frame, mtm),
@@ -42,7 +42,7 @@ pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -
     }
 }
 
-fn color_of(color: Rgb, alpha: f64) -> Retained<NSColor> {
+pub fn ns_color(color: Rgb, alpha: f64) -> Retained<NSColor> {
     let part = |value: u8| f64::from(value) / 255.0;
     NSColor::colorWithSRGBRed_green_blue_alpha(
         part(color.red),
@@ -61,7 +61,7 @@ fn gradient_view(
 ) -> Retained<NSView> {
     let ends = gradient
         .colors()
-        .map(|color| color_of(color, 1.0).CGColor());
+        .map(|color| ns_color(color, 1.0).CGColor());
     let colors: [&AnyObject; 2] = [ends[0].as_ref(), ends[1].as_ref()];
     let layer = CAGradientLayer::new();
     // SAFETY: the colors of a gradient layer are `CGColor`s.
@@ -104,6 +104,25 @@ fn is_light(color: Rgb) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_color_keeps_its_parts_in_srgb() {
+        let stored = Rgb {
+            red: 255,
+            green: 51,
+            blue: 0,
+        };
+
+        let color = ns_color(stored, 0.5);
+
+        let parts = [
+            color.redComponent(),
+            color.greenComponent(),
+            color.blueComponent(),
+            color.alphaComponent(),
+        ];
+        assert_eq!(parts, [1.0, 0.2, 0.0, 0.5]);
+    }
 
     #[test]
     fn dark_text_only_on_light_backgrounds() {

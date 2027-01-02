@@ -24,6 +24,7 @@ use super::group;
 use super::lazy_menu::LazyMenu;
 use super::preview_box::PreviewBox;
 use crate::actions::ActionKey;
+use crate::overlay::ns_color;
 use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
 
@@ -677,13 +678,7 @@ impl<'a> Form<'a> {
         apply: impl Fn(Rgb, &mut Config) + 'static,
     ) -> Retained<NSColorWell> {
         let well = NSColorWell::initWithFrame(NSColorWell::alloc(self.mtm), NSRect::ZERO);
-        let part = |value: u8| f64::from(value) / 255.0;
-        well.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            part(shown.red),
-            part(shown.green),
-            part(shown.blue),
-            1.0,
-        ));
+        well.setColor(&ns_color(shown, 1.0));
         fix_width(&well, 60.0);
         let read = move |control: &NSControl, config: &mut Config| {
             let chosen = control

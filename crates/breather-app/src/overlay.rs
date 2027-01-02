@@ -25,7 +25,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 
 use crate::runtime::Runtime;
 use crate::system::screens;
-pub use backdrop::{backdrop, text_appearance};
+pub use backdrop::{backdrop, ns_color, text_appearance};
 pub use loads::{Loads, STAGE_LOADED};
 use panel::Panel;
 pub use picture::Arrival;
