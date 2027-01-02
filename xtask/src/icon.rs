@@ -23,7 +23,6 @@ const SQUARE_CORNER: f64 = 185.0 / 1024.0;
 /// The circles from the outer one in, as radius and how white each is.
 const CIRCLES: [(f64, f64); 3] = [(0.32, 0.18), (0.235, 0.32), (0.15, 0.92)];
 
-/// Writes `AppIcon.icns` into `resources`, building it in `scratch`.
 pub fn write(resources: &Path, scratch: &Path) -> Result<(), Box<dyn Error>> {
     let iconset = scratch.join(format!("{NAME}.iconset"));
     fs::create_dir_all(&iconset)?;

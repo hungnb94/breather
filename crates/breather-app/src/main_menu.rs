@@ -11,7 +11,6 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSString;
 
-/// An entry of a submenu and the keys that pick it.
 struct Entry {
     title: Key,
     action: Sel,

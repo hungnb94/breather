@@ -73,7 +73,6 @@ impl DismissView {
     }
 }
 
-/// What a preview shows.
 #[derive(Clone, Copy)]
 pub struct Content<'a> {
     pub scene: &'a Scene,

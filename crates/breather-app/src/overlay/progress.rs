@@ -45,7 +45,6 @@ fn drawn(duration: Duration, remaining: Duration, reduce_motion: bool) -> f64 {
     duration.saturating_sub(left).as_secs_f64() / duration.as_secs_f64()
 }
 
-/// How much of the break is over, for VoiceOver to read.
 fn percent_of(duration: Duration, remaining: Duration) -> String {
     format!("{:.0}%", drawn(duration, remaining, true) * 100.0)
 }
@@ -80,7 +79,6 @@ impl Shape {
     }
 }
 
-/// The countdown with its ring or bar.
 pub struct Progress {
     view: Retained<NSView>,
     /// The ring or bar, which VoiceOver reads as the progress.
@@ -170,7 +168,6 @@ impl Progress {
             .setAccessibilityLabel(Some(&NSString::from_str(name)));
     }
 
-    /// The color of the ring or bar, which has to be seen on what is behind.
     pub fn set_ink(&self, ink: &NSColor) {
         self.track
             .setStrokeColor(Some(&ink.colorWithAlphaComponent(0.2).CGColor()));

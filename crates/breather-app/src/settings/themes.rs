@@ -85,7 +85,6 @@ const NEW_THEMES: [Key; 4] = [
     Key::NewWebTheme,
 ];
 
-/// A new theme of the kind at `position` in `NEW_THEMES`.
 fn new_kind(position: usize) -> Option<ThemeKind> {
     Some(match position {
         0 => ThemeKind::Text {

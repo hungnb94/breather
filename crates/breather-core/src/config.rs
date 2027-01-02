@@ -70,7 +70,6 @@ pub struct General {
     pub settings_mode: SettingsMode,
 }
 
-/// How much of the options Settings shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsMode {

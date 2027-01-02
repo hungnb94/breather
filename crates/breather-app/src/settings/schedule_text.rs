@@ -4,7 +4,6 @@ use breather_core::config::{BreakConfig, EventEdge, Schedule, Span};
 use breather_core::i18n::{Key, Language};
 use jiff::civil;
 
-/// How long the break is and when it comes, such as "10 min every 60 min".
 pub fn summary(entry: &BreakConfig, language: Language) -> String {
     let length = length_of(entry.duration, language);
     let say = |key, values: &[(&str, &str)]| {
@@ -35,7 +34,6 @@ pub fn summary(entry: &BreakConfig, language: Language) -> String {
     }
 }
 
-/// Whole minutes and the seconds left over, without the part that is zero.
 fn length_of(span: Span, language: Language) -> String {
     let (minutes, seconds) = (span.as_secs() / 60, span.as_secs() % 60);
     let minutes = (minutes > 0)

@@ -32,7 +32,6 @@ pub fn move_by_one(config: &mut Config, id: BreakId, direction: Direction) -> Op
     Some(Selection::Break(id))
 }
 
-/// Moves a dragged break above the row `row`.
 pub fn drop_at(config: &mut Config, id: BreakId, row: usize) -> Option<Selection> {
     let from = position(config, id)?;
     config.move_break(id, drop_index(from, row, config.breaks.len()));
@@ -49,14 +48,11 @@ fn position(config: &Config, id: BreakId) -> Option<usize> {
     config.breaks.iter().position(|entry| entry.id == id)
 }
 
-/// Where a dragged break ends up when it is dropped above the row `row`.
 fn drop_index(from: usize, row: usize, breaks: usize) -> usize {
     let above = sidebar::position_above(row, breaks);
     if above > from { above - 1 } else { above }
 }
 
-/// What to select after the break at `removed` is gone: the one that moved into
-/// its place, else the one above, else General.
 fn after_removal(config: &Config, removed: usize) -> Selection {
     config
         .breaks

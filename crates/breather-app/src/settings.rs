@@ -240,7 +240,6 @@ fn outcome(
     ((valid && after != *before).then_some(after), rebuild)
 }
 
-/// Whether the menu action `action` works on the selected break.
 fn needs_a_break(action: Sel) -> bool {
     sidebar_view::break_actions()
         .iter()
@@ -628,14 +627,12 @@ impl Controller {
         }
     }
 
-    /// What is open on the pages of the breaks.
     fn unfolded(&self) -> Unfolded {
         let host = self.ivars().views.page.borrow();
         host.as_ref()
             .map_or_else(Unfolded::default, PageHost::unfolded)
     }
 
-    /// Opens something else of the page and builds it again.
     fn unfold(&self, change: impl FnOnce(&mut Unfolded)) {
         let mut unfolded = self.unfolded();
         change(&mut unfolded);
@@ -764,7 +761,6 @@ impl Settings {
         }
     }
 
-    /// Hands what was loaded to the preview of the page.
     pub fn show_loaded(&self) {
         if let Some(preview) = self.controller.ivars().views.preview.borrow_mut().as_mut() {
             preview.show_loaded();

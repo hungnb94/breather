@@ -17,15 +17,12 @@ pub struct Row {
     /// `None` for the title of a group, which cannot be selected.
     pub selection: Option<Selection>,
     pub title: String,
-    /// A second, smaller line.
     pub detail: Option<String>,
-    /// The name of the SF Symbol before the title.
     pub symbol: Option<&'static str>,
     /// A break that is switched off.
     pub dimmed: bool,
 }
 
-/// The SF Symbol of the row that selects `selection`.
 fn symbol_of(selection: Selection) -> &'static str {
     match selection {
         Selection::Break(_) => "cup.and.saucer",
@@ -45,13 +42,10 @@ pub fn position_above(row: usize, breaks: usize) -> usize {
     row.saturating_sub(ROWS_ABOVE_BREAKS).min(breaks)
 }
 
-/// The row a dragged break is dropped above, when it is dragged over `row`.
 pub fn drop_row(row: usize, breaks: usize) -> usize {
     position_above(row, breaks) + ROWS_ABOVE_BREAKS
 }
 
-/// The breaks in their order, then Themes, Activity, Rules and General, each
-/// group under its title.
 pub fn rows(config: &Config, language: Language) -> Vec<Row> {
     let heading = |title| Row {
         selection: None,

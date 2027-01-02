@@ -47,13 +47,11 @@ fn colors() -> impl Iterator<Item = (Background, Key)> {
     backgrounds.into_iter().zip(COLOR_NAMES)
 }
 
-/// A square and the background it stands for.
 type Square = (Background, Retained<NSButton>);
 
 pub struct Squares(Vec<Square>);
 
 impl Squares {
-    /// Moves the ring to the square of `shown`, if it has one.
     pub fn show(&self, shown: Background) {
         for (background, button) in &self.0 {
             let chosen = *background == shown;
@@ -65,7 +63,6 @@ impl Squares {
     }
 }
 
-/// A row of gradients, and a row of colors with `well`, the free choice.
 pub fn rows(form: &mut Form<'_>, id: BreakId, shown: Background, well: &NSColorWell) -> Squares {
     let label = form.text_of(Key::BackgroundGradient);
     let mut squares = buttons(form, id, shown, label, gradients());
@@ -112,7 +109,6 @@ fn buttons(
         .collect()
 }
 
-/// The colors at the two ends of a square.
 fn ends(background: Background) -> [Rgb; 2] {
     match background {
         Background::Color { color } => [color, color],

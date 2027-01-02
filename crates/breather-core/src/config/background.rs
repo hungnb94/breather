@@ -85,7 +85,6 @@ impl GradientPreset {
         Self::Midnight,
     ];
 
-    /// The colors of the two ends.
     pub const fn colors(self) -> [Rgb; 2] {
         match self {
             Self::Ocean => [rgb(12, 74, 110), rgb(17, 94, 89)],
@@ -129,7 +128,6 @@ fn encoded(linear: f64) -> f64 {
     }
 }
 
-/// The built-in colors beside the free choice.
 pub const PRESET_COLORS: [Rgb; 6] = [
     DEFAULT_COLOR,
     rgb(15, 48, 87),

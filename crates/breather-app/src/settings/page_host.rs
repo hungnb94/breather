@@ -46,7 +46,6 @@ impl Default for Unfolded {
     }
 }
 
-/// What a page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
     pub selection: Selection,
@@ -54,14 +53,12 @@ pub struct Shown {
     pub tab: Tab,
 }
 
-/// Whether a new page is scrolled like the old one, as it shows the same thing.
 fn keeps_position(shown: Option<Shown>, next: Shown) -> bool {
     shown == Some(next)
 }
 
 pub struct PageHost {
     scroll: Retained<NSScrollView>,
-    /// What the page shows.
     shown: Cell<Option<Shown>>,
     unfolded: Cell<Unfolded>,
     /// Kept while the control whose action replaced it still runs.
@@ -101,8 +98,7 @@ impl PageHost {
         keeps_position(self.shown.get(), next)
     }
 
-    /// Replaces the shown page with `page`, which shows `next`. `fill` gets the
-    /// height the page is about to be scrolled to.
+    /// `fill` gets the height the page is about to be scrolled to.
     pub fn install(
         &self,
         next: Shown,

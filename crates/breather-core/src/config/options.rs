@@ -3,7 +3,6 @@
 
 use super::{Anchor, Appearance, BreakConfig, BreakId, Config, Controls, Schedule};
 
-/// A tab of the page of a break in Expert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Schedule,
@@ -241,7 +240,6 @@ impl Config {
         })
     }
 
-    /// Whether Simple would hide something that was changed.
     pub fn has_hidden_changes(&self) -> bool {
         self.general.menu_bar.long_breaks_only
             || self

@@ -60,7 +60,6 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Appearance)) 
     edit_break(config, id, |entry| change(&mut entry.appearance));
 }
 
-/// The screens that a break covers.
 pub fn cover(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
     let titles = [

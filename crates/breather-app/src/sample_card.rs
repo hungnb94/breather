@@ -17,7 +17,6 @@ const HEIGHT: f64 = 64.0;
 const CORNER_RADIUS: f64 = 8.0;
 const PADDING: f64 = 10.0;
 
-/// What VoiceOver reads of a card.
 fn spoken(sample: &BreakConfig, language: Language) -> String {
     format!(
         "{}, {}",
@@ -26,8 +25,6 @@ fn spoken(sample: &BreakConfig, language: Language) -> String {
     )
 }
 
-/// A box with `checkbox`, which carries the name of `sample`, over its length
-/// and interval.
 pub fn view(
     checkbox: &NSButton,
     sample: &BreakConfig,

@@ -102,7 +102,6 @@ fn bezel(button: Key) -> Option<Retained<NSColor>> {
     (button == Key::EndBreak).then(|| under_white(&NSColor::controlAccentColor()))
 }
 
-/// `color` dark enough for a white title.
 fn under_white(color: &NSColor) -> Retained<NSColor> {
     let Some(color) = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else {
         return NSColor::blackColor();
@@ -116,7 +115,6 @@ fn under_white(color: &NSColor) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
 }
 
-/// The color of what is drawn straight on the background.
 fn ink(background: Background) -> Retained<NSColor> {
     if has_light_text(background) {
         NSColor::whiteColor()
@@ -128,7 +126,6 @@ fn ink(background: Background) -> Retained<NSColor> {
 /// Between the controls and the edge of the dark plate behind them.
 const PLATE_PADDING: f64 = 24.0;
 const PLATE_FROM_BOTTOM: f64 = 48.0;
-/// Red, green, blue and alpha.
 const PLATE_COLOR: [f64; 4] = [0.0, 0.0, 0.0, 0.72];
 
 /// The dark box that keeps the controls readable over any theme.

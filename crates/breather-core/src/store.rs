@@ -389,7 +389,6 @@ mod tests {
         );
     }
 
-    /// `config` as the file of `version`, read back.
     fn reloaded_from(config: &Config, version: u32, name: &str) -> Config {
         let dir = tempfile::tempdir().unwrap();
         let mut document = serde_json::to_value(config).unwrap();

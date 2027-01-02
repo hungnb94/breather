@@ -199,7 +199,6 @@ impl Controller {
         form.finish()
     }
 
-    /// The cards of the sample breaks, each chosen on its own.
     fn samples(&self, form: &mut Form<'_>) {
         let samples = self.ivars().samples.get();
         let normal = self.sample(
@@ -250,7 +249,6 @@ impl Controller {
     }
 }
 
-/// The icon of the app next to what it is for.
 fn introduction(language: Language, mtm: MainThreadMarker) -> Retained<NSStackView> {
     let header = NSStackView::new(mtm);
     header.setSpacing(12.0);

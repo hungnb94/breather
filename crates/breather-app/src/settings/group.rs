@@ -149,7 +149,6 @@ pub fn row(
     row
 }
 
-/// `views` on several lines, if one line has no room for them.
 fn wrapped(
     label: Option<&NSView>,
     views: &[&NSView],

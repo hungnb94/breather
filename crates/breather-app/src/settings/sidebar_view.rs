@@ -31,10 +31,8 @@ const TWO_LINE_HEIGHT: f64 = 36.0;
 const SYMBOL_WIDTH: f64 = 20.0;
 const CELL_SPACING: f64 = 4.0;
 const BUTTON_SPACING: f64 = 4.0;
-/// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
-/// Whether a key typed into the list deletes the selected break.
 fn deletes_break(typed: &str) -> bool {
     let mut typed = typed.chars().map(u32::from);
     let (Some(key), None) = (typed.next(), typed.next()) else {
@@ -74,8 +72,6 @@ impl BreakTable {
     }
 }
 
-/// What can be done with the selected break, offered by the "more" button and
-/// by the context menu of a break.
 pub fn break_actions() -> [(Key, Sel); 4] {
     [
         (Key::Duplicate, sel!(duplicateBreak:)),
@@ -85,13 +81,11 @@ pub fn break_actions() -> [(Key, Sel); 4] {
     ]
 }
 
-/// What the user did with the list.
 #[derive(Debug, Clone, Copy)]
 pub enum ListEvent {
     Chosen(Selection),
     /// A break was dragged above the row with this number.
     Dropped(BreakId, usize),
-    /// The delete key was pressed in the list.
     DeleteAsked,
 }
 
@@ -103,7 +97,6 @@ pub struct Ivars {
     filling: Cell<bool>,
     view: Retained<NSView>,
     table: OnceCell<Retained<NSTableView>>,
-    /// The button that needs a selected break.
     more_button: OnceCell<Retained<NSPopUpButton>>,
     context_items: OnceCell<Vec<Retained<NSMenuItem>>>,
 }
@@ -250,7 +243,6 @@ impl SidebarView {
         &self.ivars().view
     }
 
-    /// Fills the list and selects the row of `selection`.
     pub fn show(&self, rows: Vec<Row>, selection: Selection) {
         let selected = rows.iter().position(|row| row.selection == Some(selection));
         let ivars = self.ivars();
@@ -310,7 +302,6 @@ impl SidebarView {
         }
     }
 
-    /// Only breaks can be dragged, not the pages under them.
     fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
         let Selection::Break(id) = self.selection_at(row)? else {
             return None;
@@ -363,7 +354,6 @@ impl SidebarView {
         let _ = self.ivars().context_items.set(items);
     }
 
-    /// The table and the scroll view around it.
     fn build_table(&self) -> (Retained<NSScrollView>, Retained<NSTableView>) {
         let mtm = self.mtm();
         let place = NSRect::new(NSPoint::ZERO, NSSize::new(LIST_WIDTH, LIST_WIDTH));
@@ -410,7 +400,6 @@ impl SidebarView {
         row
     }
 
-    /// The list above the row of buttons.
     fn place(&self, list: &NSView, buttons: &NSView) {
         let pane = &self.ivars().view;
         for view in [list, buttons] {
@@ -471,7 +460,6 @@ impl SidebarView {
         button
     }
 
-    /// A menu item for each of `break_actions`.
     fn break_items(&self, target: &AnyObject) -> Vec<Retained<NSMenuItem>> {
         let language = self.ivars().language;
         break_actions()
@@ -561,7 +549,6 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     Retained::into_super(cell)
 }
 
-/// What VoiceOver reads of a row.
 fn spoken(row: &Row) -> String {
     match &row.detail {
         Some(detail) => format!("{}, {detail}", row.title),
@@ -569,7 +556,6 @@ fn spoken(row: &Row) -> String {
     }
 }
 
-/// The symbol at the start of `cell`.
 fn add_symbol(cell: &NSTableCellView, symbol: &NSImage, mtm: MainThreadMarker) {
     let image = NSImageView::imageViewWithImage(symbol, mtm);
     // SAFETY: the image view becomes a subview of the cell, which keeps it
@@ -591,7 +577,6 @@ fn add_symbol(cell: &NSTableCellView, symbol: &NSImage, mtm: MainThreadMarker) {
     }
 }
 
-/// A label that is cut short, with the whole of it in its tooltip.
 fn line(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let text = NSString::from_str(text);
     let label = NSTextField::labelWithString(&text, mtm);

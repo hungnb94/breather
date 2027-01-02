@@ -79,7 +79,6 @@ fn move_to_trash(folder: &Path) -> Result<(), String> {
         .map_err(|error| error.localizedDescription().to_string())
 }
 
-/// The theme and the background that the break `id` is previewed with.
 fn look_of(config: &Config, id: BreakId) -> Option<(ThemeId, Appearance)> {
     let entry = config.break_by_id(id)?;
     let theme = entry.themes.themes.first().cloned();
@@ -100,8 +99,6 @@ impl Runtime {
         self.show_preview(id, BreakConfig::normal(BreakId(0)).appearance);
     }
 
-    /// Like `preview_theme`, with the background and the first theme of the
-    /// break `id`.
     pub fn preview_break(self: &Rc<Self>, id: BreakId) {
         if let Some((theme, appearance)) = look_of(&self.config(), id) {
             self.show_preview(&theme, appearance);
@@ -134,14 +131,12 @@ impl Runtime {
         Loads::new(self.web_rules.clone())
     }
 
-    /// The first theme and the background of the break `id`.
     pub fn look_of_break(&self, id: BreakId) -> Option<(ThemeId, Appearance, Scene)> {
         let (theme, appearance) = look_of(&self.config(), id)?;
         let scene = self.scene_of(&theme);
         Some((theme, appearance, scene))
     }
 
-    /// What the theme shows first.
     fn scene_of(&self, id: &ThemeId) -> Scene {
         let look = Look {
             theme: id.clone(),

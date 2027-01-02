@@ -66,7 +66,6 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Controls)) {
     edit_break(config, id, |entry| change(&mut entry.controls));
 }
 
-/// A switch for one of the choices about a break's screen.
 fn switch(form: &mut Form<'_>, id: BreakId, label: Key, on: bool, set: fn(&mut BreakConfig, bool)) {
     let label = form.text_of(label);
     form.switch(label, on, After::Stay, move |on, config| {
@@ -135,7 +134,6 @@ pub fn postpone_limit(form: &mut Form<'_>, config: &Config, entry: &BreakConfig)
     limit_row(form, config, entry.id, Key::PostponeLimit, Action::Postpone);
 }
 
-/// The last of the limits, followed by what an empty field means.
 pub fn skip_limit(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     limit_row(form, config, entry.id, Key::SkipLimit, Action::Skip);
     form.note(Key::LimitHint);

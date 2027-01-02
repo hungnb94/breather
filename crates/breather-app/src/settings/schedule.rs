@@ -113,7 +113,6 @@ pub fn duration(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     );
 }
 
-/// The kind of schedule and the values of that kind.
 pub fn repeats(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
     let id = entry.id;
     let zone = clock::now().time_zone().clone();
@@ -181,7 +180,6 @@ pub fn repeats(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
     }
 }
 
-/// Whether the countdown starts when the last break started or ended.
 pub fn count_from(form: &mut Form<'_>, entry: &BreakConfig) {
     if let Schedule::Every { from, .. } | Schedule::Random { from, .. } = entry.schedule {
         anchor_popup(form, entry, from);

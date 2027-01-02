@@ -40,7 +40,6 @@ enum Takes {
     AfterPause,
 }
 
-/// What happens to the page once a control has changed the configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum After {
     Stay,
@@ -130,7 +129,7 @@ pub struct Binding {
     show: Option<Show>,
     takes: Takes,
     after: After,
-    /// The delegate of the menu of a pop-up that fills when it opens.
+    /// A menu holds its delegate weakly.
     _menu: Option<Retained<LazyMenu>>,
 }
 
@@ -200,10 +199,8 @@ pub struct Page {
     pub failures: Vec<(FailureSource, FailureLine)>,
     /// What the page shows of the calendars, if it does.
     pub calendar: Option<calendar::Status>,
-    /// The small preview, on the page of a break that has one.
     pub preview: Option<PreviewBox>,
     pub background: Option<BackgroundMarks>,
-    /// What is still to build.
     pub parts: Vec<LaterPart>,
 }
 
@@ -216,7 +213,6 @@ pub struct Form<'a> {
     target: &'a AnyObject,
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
-    /// Takes the rows of the group that is open.
     group: Option<Retained<NSStackView>>,
     /// What stands above the next group, which names it.
     title_above: Option<String>,
@@ -240,7 +236,6 @@ impl<'a> Form<'a> {
         Self::filling(target, delegate, language, mtm, column(mtm), 0)
     }
 
-    /// Builds into `page`, which is on a page with `first_tag` controls.
     pub fn filling(
         target: &'a AnyObject,
         delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
@@ -325,7 +320,6 @@ impl<'a> Form<'a> {
         self.title_above = Some(self.text_of(key).to_owned());
     }
 
-    /// A view of its own under the groups.
     pub fn add(&mut self, view: &NSView) {
         self.group = None;
         self.title_above = None;
@@ -348,7 +342,6 @@ impl<'a> Form<'a> {
         });
     }
 
-    /// The title of a group inside a section, as long as it needs to be.
     pub fn subheading(&mut self, text: &str) {
         self.title(text);
     }
@@ -398,7 +391,6 @@ impl<'a> Form<'a> {
         button
     }
 
-    /// `label` at the start and `views` at the end of a row of the open group.
     pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
         let title = (!label.is_empty())
             .then(|| NSTextField::labelWithString(&NSString::from_str(label), self.mtm));
@@ -661,8 +653,6 @@ impl<'a> Form<'a> {
         self.row(label, &[&picker]);
     }
 
-    /// A button that shows `picture` alone, which applies `apply` and rebuilds
-    /// the page. VoiceOver reads `label`, and whether it is the `chosen` one.
     pub fn picture_button(
         &mut self,
         picture: &NSImage,
@@ -680,7 +670,6 @@ impl<'a> Form<'a> {
         button
     }
 
-    /// A color well for the caller to place in a row.
     pub fn inline_color(
         &mut self,
         label: &str,

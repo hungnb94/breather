@@ -15,7 +15,6 @@ use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, ns_string};
 use super::sidebar_view::SIDEBAR_WIDTH;
 use crate::window;
 
-/// The size of the window the first time.
 pub const FIRST_SIZE: NSSize = NSSize::new(860.0, 620.0);
 const SMALLEST_SIZE: NSSize = NSSize::new(760.0, 520.0);
 
@@ -81,7 +80,6 @@ define_class!(
     }
 );
 
-/// The switch at the end of the toolbar.
 fn identifiers() -> Retained<NSArray<NSToolbarItemIdentifier>> {
     // SAFETY: a constant string of AppKit.
     let space = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
@@ -89,8 +87,7 @@ fn identifiers() -> Retained<NSArray<NSToolbarItemIdentifier>> {
 }
 
 impl ModeSwitch {
-    /// Gives `window` a toolbar with the switch, which sends `modeChosen:` to
-    /// `target`. The caller keeps the result as long as the toolbar.
+    /// The caller keeps the result as long as the toolbar.
     pub fn install(
         window: &NSWindow,
         target: &AnyObject,
@@ -130,7 +127,6 @@ impl ModeSwitch {
     }
 }
 
-/// The window, which has no content yet.
 pub fn build(
     delegate: &ProtocolObject<dyn NSWindowDelegate>,
     mtm: MainThreadMarker,

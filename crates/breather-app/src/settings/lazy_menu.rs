@@ -13,7 +13,6 @@ use objc2_foundation::{NSDictionary, NSString};
 
 pub struct Ivars {
     popup: Retained<NSPopUpButton>,
-    /// Taken once the pop-up has them.
     items: RefCell<Option<(Vec<String>, usize)>>,
 }
 
@@ -38,8 +37,7 @@ define_class!(
 );
 
 impl LazyMenu {
-    /// Gives `popup` the items `titles` with the one at `selected` chosen. The
-    /// menu holds its delegate weakly, so the caller keeps the result.
+    /// The menu holds its delegate weakly, so the caller keeps the result.
     pub fn install(
         popup: &Retained<NSPopUpButton>,
         titles: Vec<String>,
@@ -79,7 +77,6 @@ impl LazyMenu {
     }
 }
 
-/// Which of `titles` takes the most room in a menu.
 fn widest(titles: &[String]) -> Option<usize> {
     let font = NSFont::menuFontOfSize(0.0);
     // SAFETY: a constant string of AppKit.

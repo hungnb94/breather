@@ -120,7 +120,6 @@ pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Mo
     }
 }
 
-/// The symbol of an entry of the menu itself. Those of a submenu have none.
 fn symbol_of(entry: &Entry) -> Option<&'static str> {
     let action = match entry {
         Entry::Item { action, .. } => *action,
@@ -142,7 +141,6 @@ fn symbol_of(entry: &Entry) -> Option<&'static str> {
     }
 }
 
-/// The key that picks the command with Command held, if it has one.
 fn key_of(action: Action) -> &'static str {
     match action {
         Action::Settings => ",",

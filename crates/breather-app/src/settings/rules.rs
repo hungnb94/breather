@@ -30,7 +30,6 @@ const KINDS: [Key; 7] = [
 const OUTCOMES: [Key; 3] = [Key::OutcomeSkip, Key::OutcomePostpone, Key::OutcomeRest];
 const DEFAULT_POSTPONE_MINUTES: u32 = 5;
 
-/// The apps a rule can be about.
 type Running = LazyCell<Vec<AppRef>>;
 
 /// A condition of the kind at `position` in `KINDS`.
@@ -185,7 +184,6 @@ fn one(
     order_buttons(form, config, index, id, &name);
 }
 
-/// Moves the rule up or down, or deletes it.
 fn order_buttons(form: &mut Form<'_>, config: &Config, index: usize, id: RuleId, name: &str) {
     let button = |form: &mut Form<'_>, title: Key, enabled: bool, apply| {
         let title = form.text_of(title);

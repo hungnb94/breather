@@ -20,14 +20,11 @@ use crate::runtime::{ReadLog, Runtime};
 
 const EMPTY_TEXT_WIDTH: f64 = 380.0;
 
-/// Which parts of the page show, going by what there is to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Visible {
-    /// The sentence and the button of an empty log.
     empty: bool,
     chart: bool,
     list: bool,
-    /// Export and Delete All.
     buttons: bool,
 }
 

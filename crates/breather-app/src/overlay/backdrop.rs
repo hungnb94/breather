@@ -90,7 +90,6 @@ pub fn text_appearance(background: Background) -> Option<Retained<NSAppearance>>
     NSAppearance::appearanceNamed(name)
 }
 
-/// Whether the texts on the background are light, as it is dark.
 pub fn has_light_text(background: Background) -> bool {
     !matches!(background, Background::Color { color } if is_light(color))
 }

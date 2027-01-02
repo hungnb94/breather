@@ -37,15 +37,12 @@ fn card_symbol(scene: &Scene) -> Option<&'static str> {
     }
 }
 
-/// What the box shows: a theme over the background of a break.
 pub struct Look<'a> {
     pub scene: &'a Scene,
     pub appearance: Appearance,
-    /// The name of the theme.
     pub name: &'a str,
 }
 
-/// Whether `new` has another backdrop than `old`.
 fn repaints(old: &Appearance, new: &Appearance) -> bool {
     old.background != new.background || old.opacity != new.opacity
 }
@@ -100,7 +97,6 @@ impl PreviewBox {
         &self.view
     }
 
-    /// Follows a background or an opacity that is being dragged.
     pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
         if !repaints(&self.appearance, &appearance) {
             return;
@@ -113,7 +109,6 @@ impl PreviewBox {
         self.backdrop = backdrop;
     }
 
-    /// Brings in the picture the theme waits for.
     pub fn show_loaded(&mut self) {
         for loaded in self.loads.finished() {
             let Some(stage) = &mut self.stage else {
@@ -127,7 +122,6 @@ impl PreviewBox {
     }
 }
 
-/// VoiceOver reads the box as one picture.
 fn name_as_image(view: &NSView, label: &str) {
     view.setAccessibilityElement(true);
     // SAFETY: a constant string of AppKit.
@@ -135,8 +129,7 @@ fn name_as_image(view: &NSView, label: &str) {
     view.setAccessibilityLabel(Some(&NSString::from_str(label)));
 }
 
-/// The background of the break. A blur in the box blurs the window, not what
-/// is behind it.
+/// A blur in the box blurs the window, not what is behind it.
 fn behind(appearance: &Appearance, bounds: NSRect, mtm: MainThreadMarker) -> Retained<NSView> {
     let view = backdrop(appearance, bounds, mtm);
     if let Some(blur) = view.downcast_ref::<NSVisualEffectView>() {

@@ -15,7 +15,6 @@ use super::{
 };
 use crate::runtime::Runtime;
 
-/// The groups of the page in their order, each under its title.
 const GROUPS: [(Key, &[BreakOption]); 7] = [
     (
         Key::Schedule,
@@ -73,8 +72,6 @@ pub fn tab_at(segment: isize) -> Option<Tab> {
     Some(*tab)
 }
 
-/// Builds the page of `entry`, with what is `unfolded` in Expert, and returns
-/// its Enabled switch.
 pub fn build(
     form: &mut Form<'_>,
     config: &Config,
@@ -142,7 +139,6 @@ fn groups(
         .collect()
 }
 
-/// The options of `tab` that Expert keeps folded away.
 fn advanced(config: &Config, id: BreakId, mode: SettingsMode, tab: Tab) -> Vec<BreakOption> {
     if mode != SettingsMode::Expert {
         return Vec::new();
@@ -156,7 +152,6 @@ fn advanced(config: &Config, id: BreakId, mode: SettingsMode, tab: Tab) -> Vec<B
         .collect()
 }
 
-/// What Simple says about the changed options it does not show.
 fn hidden_note(
     config: &Config,
     id: BreakId,
@@ -195,7 +190,6 @@ fn name_and_enabled(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -
     )
 }
 
-/// The small preview of the break and the button for the full one.
 fn preview_row(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
     let shown = small_preview(form, id, runtime);
     let title = form.text_of(Key::PreviewBreak);
@@ -224,7 +218,6 @@ fn small_preview(form: &Form<'_>, id: BreakId, runtime: &Weak<Runtime>) -> Optio
     Some(PreviewBox::new(&look, form.language, loads, form.mtm))
 }
 
-/// The rows that set `option`.
 fn rows(
     form: &mut Form<'_>,
     option: BreakOption,
