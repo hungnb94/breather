@@ -3,18 +3,19 @@ use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
-use breather_core::config::{Appearance, Background, dimmed};
+use breather_core::config::{Appearance, Background};
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
+use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
-    NSBoxType, NSButton, NSColor, NSColorSpace, NSControlSize, NSEvent, NSEventModifierFlags,
-    NSFont, NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
+    NSBoxType, NSButton, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
+    NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
     NSStatusWindowLevel, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
     NSWindowOrderingMode, NSWindowStyleMask,
@@ -22,7 +23,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, has_light_text, text_appearance};
-use super::button::button;
+use super::button::{button, main_button};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
 use super::progress::{Progress, Shape};
@@ -92,27 +93,10 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
 
 const BUTTON_FONT: f64 = 17.0;
 
-/// On a bezel no brighter than this, white text has a contrast of 4.7:1.
-const BEZEL_LUMINANCE: f64 = 0.17;
-
 /// Only End Break stands out. It gets no key, as Return would end a break by
-/// accident. The title stays the light one of AppKit, which is also drawn in a
-/// window without the keyboard, where the bezel is not.
-fn bezel(button: Key) -> Option<Retained<NSColor>> {
-    (button == Key::EndBreak).then(|| under_white(&NSColor::controlAccentColor()))
-}
-
-fn under_white(color: &NSColor) -> Retained<NSColor> {
-    let Some(color) = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else {
-        return NSColor::blackColor();
-    };
-    let parts = [
-        color.redComponent(),
-        color.greenComponent(),
-        color.blueComponent(),
-    ];
-    let [red, green, blue] = dimmed(parts, BEZEL_LUMINANCE);
-    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
+/// accident.
+fn stands_out(button: Key) -> bool {
+    button == Key::EndBreak
 }
 
 fn ink(background: Background) -> Retained<NSColor> {
@@ -259,6 +243,13 @@ impl Panel {
         mtm: MainThreadMarker,
     ) -> Self {
         let window = break_window(rect(overlay.frame), mtm);
+        let made = |key: Key, action: Sel| {
+            if stands_out(key) {
+                main_button(target, action, mtm)
+            } else {
+                button(target, action, mtm)
+            }
+        };
         let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
         let countdown = label(96.0, mtm);
         let progress = Progress::new(&countdown, mtm);
@@ -282,9 +273,9 @@ impl Panel {
             progress,
             lock: label(15.0, mtm),
             counts: label(13.0, mtm),
-            postpone: button(target, sel!(postpone:), mtm),
-            skip: button(target, sel!(skip:), mtm),
-            end_early: button(target, sel!(endEarly:), mtm),
+            postpone: made(Key::Postpone, sel!(postpone:)),
+            skip: made(Key::Skip, sel!(skip:)),
+            end_early: made(Key::EndBreak, sel!(endEarly:)),
             window,
         };
         panel.lay_out(mtm);
@@ -338,14 +329,9 @@ impl Panel {
     fn button_row(&self, mtm: MainThreadMarker) -> Retained<NSStackView> {
         let buttons = NSStackView::new(mtm);
         buttons.setSpacing(16.0);
-        for (button, key) in [
-            (&self.postpone, Key::Postpone),
-            (&self.skip, Key::Skip),
-            (&self.end_early, Key::EndBreak),
-        ] {
+        for button in [&self.postpone, &self.skip, &self.end_early] {
             button.setControlSize(NSControlSize::Large);
             button.setFont(Some(&NSFont::systemFontOfSize(BUTTON_FONT)));
-            button.setBezelColor(bezel(key).as_deref());
             buttons.addArrangedSubview(button);
         }
         buttons
@@ -500,39 +486,13 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use breather_core::config::{label_contrast, luminance};
+    use breather_core::config::label_contrast;
 
     #[test]
     fn only_end_break_stands_out() {
-        assert!(bezel(Key::EndBreak).is_some());
-        assert!(bezel(Key::Postpone).is_none());
-        assert!(bezel(Key::Skip).is_none());
-    }
-
-    #[test]
-    fn white_can_be_read_on_end_break_whatever_the_accent_color_is() {
-        let accents = [
-            NSColor::systemBlueColor(),
-            NSColor::systemPurpleColor(),
-            NSColor::systemPinkColor(),
-            NSColor::systemRedColor(),
-            NSColor::systemOrangeColor(),
-            NSColor::systemYellowColor(),
-            NSColor::systemGreenColor(),
-            NSColor::systemGrayColor(),
-            NSColor::whiteColor(),
-        ];
-
-        for accent in accents {
-            let bezel = under_white(&accent);
-            let bezel = [
-                bezel.redComponent(),
-                bezel.greenComponent(),
-                bezel.blueComponent(),
-            ];
-            let contrast = 1.05 / (luminance(bezel) + 0.05);
-            assert!(contrast >= 4.5, "{accent:?}: {contrast}");
-        }
+        assert!(stands_out(Key::EndBreak));
+        assert!(!stands_out(Key::Postpone));
+        assert!(!stands_out(Key::Skip));
     }
 
     /// The contrast of the label color on the plate over a `pixel`.

@@ -5,14 +5,14 @@ use breather_core::i18n::{Key, Language, clock};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSColor, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel,
-    NSScreen, NSStackView, NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSBackingStoreType, NSButton, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel, NSScreen,
+    NSStackView, NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::OverlayTarget;
-use super::button::button;
+use super::button::{button, main_button};
 
 const SIZE: NSSize = NSSize::new(360.0, 120.0);
 /// Between the panel and the edges of the screen.
@@ -89,13 +89,10 @@ impl Prompt {
             window: window(mtm),
             name,
             countdown: NSTextField::labelWithString(&NSString::new(), mtm),
-            start: button(target, sel!(startAsked:), mtm),
+            start: main_button(target, sel!(startAsked:), mtm),
             postpone: button(target, sel!(postponeAsked:), mtm),
             skip: button(target, sel!(skipAsked:), mtm),
         };
-        prompt
-            .start
-            .setBezelColor(Some(&NSColor::controlAccentColor()));
         prompt.lay_out(mtm);
         prompt
     }
