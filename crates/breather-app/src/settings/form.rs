@@ -35,6 +35,14 @@ enum Takes {
     AfterPause,
 }
 
+/// What happens to the page once a control has changed the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    Stay,
+    /// Other controls of the page depend on this one.
+    Rebuild,
+}
+
 /// The value typed last and not applied yet.
 struct Debounce<T>(Option<T>);
 
@@ -116,7 +124,7 @@ pub struct Binding {
     apply: Apply,
     show: Option<Show>,
     takes: Takes,
-    rebuild: bool,
+    after: After,
 }
 
 impl Binding {
@@ -149,7 +157,7 @@ impl Binding {
 
     /// Whether the page has other controls after this one changed.
     pub fn rebuilds(&self) -> bool {
-        self.rebuild
+        self.after == After::Rebuild
     }
 }
 
@@ -286,7 +294,7 @@ impl<'a> Form<'a> {
         };
         button.setEnabled(enabled);
         let pressed = move |_: &NSControl, config: &mut Config| apply(config);
-        self.bind(&button, label, Box::new(pressed), None, true);
+        self.bind(&button, label, Box::new(pressed), None, After::Rebuild);
         button
     }
 
@@ -318,13 +326,13 @@ impl<'a> Form<'a> {
     }
 
     /// A checkbox that adds or removes the controls below it.
-    pub fn switch(
+    pub fn rebuilding_checkbox(
         &mut self,
         label: &str,
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
     ) -> Retained<NSButton> {
-        let checkbox = self.make_checkbox(label, on, apply, true);
+        let checkbox = self.make_checkbox(label, on, apply, After::Rebuild);
         self.row("", &[&checkbox]);
         checkbox
     }
@@ -336,7 +344,7 @@ impl<'a> Form<'a> {
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
     ) -> Retained<NSButton> {
-        self.make_checkbox(label, on, apply, false)
+        self.make_checkbox(label, on, apply, After::Stay)
     }
 
     fn make_checkbox(
@@ -344,7 +352,7 @@ impl<'a> Form<'a> {
         label: &str,
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
-        rebuild: bool,
+        after: After,
     ) -> Retained<NSButton> {
         // SAFETY: the target and the action are set by `bind`.
         let checkbox = unsafe {
@@ -361,7 +369,7 @@ impl<'a> Form<'a> {
                 apply(checkbox.state() == NSControlStateValueOn, config);
             }
         };
-        self.bind(&checkbox, label, Box::new(read), None, rebuild);
+        self.bind(&checkbox, label, Box::new(read), None, after);
         checkbox
     }
 
@@ -408,7 +416,7 @@ impl<'a> Form<'a> {
             apply(&control.stringValue().to_string(), config);
         };
         let show: Show = Box::new(show);
-        let binding = self.bind(&field, label, Box::new(read), Some(show), false);
+        let binding = self.bind(&field, label, Box::new(read), Some(show), After::Stay);
         binding.takes = takes;
         // Only typing saves, so that an unchanged field never writes.
         // SAFETY: removing the action has no requirements.
@@ -490,7 +498,7 @@ impl<'a> Form<'a> {
                 apply(chosen, config);
             }
         };
-        self.bind(&popup, label, Box::new(read), None, true);
+        self.bind(&popup, label, Box::new(read), None, After::Rebuild);
         popup
     }
 
@@ -512,7 +520,7 @@ impl<'a> Form<'a> {
                 apply(picker.dateValue().timeIntervalSince1970() as i64, config);
             }
         };
-        self.bind(&picker, label, Box::new(read), None, false);
+        self.bind(&picker, label, Box::new(read), None, After::Stay);
         self.row(label, &[&picker]);
     }
 
@@ -535,7 +543,7 @@ impl<'a> Form<'a> {
                 apply(chosen, config);
             }
         };
-        self.bind(&well, label, Box::new(read), None, false);
+        self.bind(&well, label, Box::new(read), None, After::Stay);
         self.row(label, &[&well]);
     }
 
@@ -562,7 +570,7 @@ impl<'a> Form<'a> {
             shown_value.setStringValue(&percent(chosen));
             apply(chosen, config);
         };
-        self.bind(&slider, label, Box::new(read), None, false);
+        self.bind(&slider, label, Box::new(read), None, After::Stay);
         self.row(label, &[&slider, &value]);
     }
 
@@ -586,7 +594,7 @@ impl<'a> Form<'a> {
         label: &str,
         apply: Apply,
         show: Option<Show>,
-        rebuild: bool,
+        after: After,
     ) -> &mut Binding {
         control.setTag(self.bindings.len().cast_signed());
         // SAFETY: `changed:` takes the sending control, and the target outlives
@@ -601,7 +609,7 @@ impl<'a> Form<'a> {
             apply,
             show,
             takes: Takes::AsTyped,
-            rebuild,
+            after,
         });
         let last = self.bindings.len() - 1;
         &mut self.bindings[last]

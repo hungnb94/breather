@@ -73,7 +73,7 @@ pub fn section(form: &mut Form<'_>, entry: &BreakConfig, runtime: &Weak<Runtime>
     for (theme, name) in offered {
         let on = entry.themes.themes.contains(&theme);
         let ids = ids.clone();
-        form.switch(&name, on, move |on, config| {
+        form.rebuilding_checkbox(&name, on, move |on, config| {
             edit_break(config, id, |entry| {
                 entry.themes = switched(&entry.themes, &ids, &theme, on);
             });

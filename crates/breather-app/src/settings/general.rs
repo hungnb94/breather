@@ -32,11 +32,11 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     form.heading(Key::General);
     let label = form.text_of(Key::LaunchAtLogin);
     // Rebuilds, so that a refused change is not left checked.
-    form.switch(label, general.launch_at_login, |on, config| {
+    form.rebuilding_checkbox(label, general.launch_at_login, |on, config| {
         config.general.launch_at_login = on;
     });
     let label = form.text_of(Key::HideDockIcon);
-    form.switch(label, general.hide_dock_icon, |on, config| {
+    form.rebuilding_checkbox(label, general.hide_dock_icon, |on, config| {
         config.general.hide_dock_icon = on;
     });
     language_popup(form, general.language);
@@ -57,7 +57,7 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
     let options = general.menu_bar;
     form.heading(Key::MenuBarHeading);
     let label = form.text_of(Key::ShowInMenuBar);
-    form.switch(label, options.shown, |on, config| {
+    form.rebuilding_checkbox(label, options.shown, |on, config| {
         config.general.menu_bar.shown = on;
     });
     if !options.shown {
@@ -67,7 +67,7 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
         return;
     }
     let label = form.text_of(Key::ShowMenuBarIcon);
-    let icon = form.switch(label, options.icon, |on, config| {
+    let icon = form.rebuilding_checkbox(label, options.icon, |on, config| {
         config.general.menu_bar.icon = on;
     });
     icon.setEnabled(!needs_icon(options));

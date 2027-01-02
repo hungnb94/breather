@@ -63,7 +63,7 @@ pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
     form.row(form.text_of(Key::Days), &views);
 
     let label = form.text_of(Key::LimitHours);
-    form.switch(label, hours.range.is_some(), move |on, config| {
+    form.rebuilding_checkbox(label, hours.range.is_some(), move |on, config| {
         edit(config, id, |hours| hours.range = limited(hours.range, on));
     });
     if let Some(range) = hours.range {
