@@ -99,6 +99,15 @@ define_class!(
         ) -> bool {
             self.drop_break(info, row)
         }
+
+        #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
+        fn writer_for_row(
+            &self,
+            _table: &NSTableView,
+            row: isize,
+        ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            self.dragged_row(row)
+        }
     }
 
     // SAFETY: every method is optional.
@@ -137,15 +146,6 @@ define_class!(
         #[unsafe(method(tableView:shouldSelectRow:))]
         fn should_select_row(&self, _table: &NSTableView, row: isize) -> bool {
             self.selection_at(row).is_some()
-        }
-
-        #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
-        fn writer_for_row(
-            &self,
-            _table: &NSTableView,
-            row: isize,
-        ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
-            self.dragged_row(row)
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
