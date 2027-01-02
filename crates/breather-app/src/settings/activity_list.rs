@@ -23,10 +23,10 @@ use super::form::{civil_from_seconds, column};
 const LIST: NSSize = NSSize::new(480.0, 280.0);
 /// The columns of the table and their widths.
 const COLUMNS: [(Key, f64); 4] = [
-    (Key::ColumnStarted, 110.0),
-    (Key::ColumnBreak, 140.0),
+    (Key::ColumnStarted, 130.0),
+    (Key::ColumnBreak, 130.0),
     (Key::ColumnLength, 60.0),
-    (Key::ColumnResult, 120.0),
+    (Key::ColumnResult, 110.0),
 ];
 
 /// The text of the cell of `record` in the column `index`.
@@ -297,6 +297,8 @@ mod tests {
     use crate::settings::group::NARROWEST_ROW;
     use breather_core::activity::Outcome;
     use objc2::ClassType;
+    use objc2_app_kit::{NSFont, NSFontAttributeName, NSStringDrawing};
+    use objc2_foundation::NSDictionary;
 
     #[test]
     fn the_class_matches_what_the_table_declares() {
@@ -311,6 +313,22 @@ mod tests {
 
         assert!(columns <= LIST.width, "{columns}");
         const { assert!(LIST.width <= NARROWEST_ROW) };
+    }
+
+    #[test]
+    fn a_date_is_whole_in_its_column() {
+        // Every digit of the system font is at most as wide as a zero.
+        let widest = NSString::from_str("0000-00-00 00:00");
+        let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
+        // SAFETY: a constant string of AppKit, used for the type it names.
+        let (key, font): (_, &AnyObject) = (unsafe { NSFontAttributeName }, &font);
+        let attributes = NSDictionary::from_slices(&[key], &[font]);
+
+        // SAFETY: the attributes hold a font under the key of a font.
+        let size = unsafe { widest.sizeWithAttributes(Some(&attributes)) };
+
+        // A label keeps two points free at each side.
+        assert!(size.width + 4.0 <= COLUMNS[0].1, "{}", size.width);
     }
 
     #[test]
