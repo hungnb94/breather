@@ -14,10 +14,11 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
-    NSBoxType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontWeightRegular,
-    NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView, NSStatusWindowLevel, NSTextField,
-    NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
+    NSBoxType, NSButton, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
+    NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
+    NSStatusWindowLevel, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
@@ -87,6 +88,14 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
         size, weight,
     )));
     label
+}
+
+const BUTTON_FONT: f64 = 17.0;
+
+/// Only End Break stands out. It gets no key, as Return would end a break by
+/// accident.
+fn bezel(button: Key) -> Option<Retained<NSColor>> {
+    (button == Key::EndBreak).then(NSColor::controlAccentColor)
 }
 
 /// The color of what is drawn straight on the background.
@@ -325,7 +334,14 @@ impl Panel {
     fn button_row(&self, mtm: MainThreadMarker) -> Retained<NSStackView> {
         let buttons = NSStackView::new(mtm);
         buttons.setSpacing(16.0);
-        for button in [&self.postpone, &self.skip, &self.end_early] {
+        for (button, key) in [
+            (&self.postpone, Key::Postpone),
+            (&self.skip, Key::Skip),
+            (&self.end_early, Key::EndBreak),
+        ] {
+            button.setControlSize(NSControlSize::Large);
+            button.setFont(Some(&NSFont::systemFontOfSize(BUTTON_FONT)));
+            button.setBezelColor(bezel(key).as_deref());
             buttons.addArrangedSubview(button);
         }
         buttons
@@ -479,6 +495,13 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_end_break_stands_out() {
+        assert!(bezel(Key::EndBreak).is_some());
+        assert!(bezel(Key::Postpone).is_none());
+        assert!(bezel(Key::Skip).is_none());
+    }
 
     #[test]
     fn a_closing_overlay_fades_only_where_it_can_be_seen() {
