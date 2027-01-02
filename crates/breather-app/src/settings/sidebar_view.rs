@@ -1,0 +1,348 @@
+//! The list of breaks and pages beside the page of Settings, which takes drags
+//! to reorder the breaks, and the buttons under it.
+
+use std::cell::{Cell, OnceCell, RefCell};
+
+use breather_core::config::BreakId;
+use breather_core::i18n::{Key, Language};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
+    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags,
+    NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSTableCellView,
+    NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSTableViewDropOperation, NSTextField, NSUpArrowFunctionKey, NSView,
+};
+use objc2_foundation::{NSArray, NSIndexSet, NSNotification, NSRect, NSString, ns_string};
+
+use super::sidebar::{self, Row, Selection};
+use super::{WINDOW, frame};
+
+pub const SIDEBAR_WIDTH: f64 = 210.0;
+const BUTTON_BAR: f64 = 76.0;
+/// Carries the id of a dragged break.
+const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
+
+/// What the user did with the list.
+#[derive(Debug, Clone, Copy)]
+pub enum ListEvent {
+    Chosen(Selection),
+    /// A break was dragged above the row with this number.
+    Dropped(BreakId, usize),
+}
+
+pub struct Ivars {
+    language: Language,
+    on_event: Box<dyn Fn(ListEvent)>,
+    rows: RefCell<Vec<Row>>,
+    /// Set while the table is filled, which is not a choice of the user.
+    filling: Cell<bool>,
+    table: OnceCell<Retained<NSTableView>>,
+    /// The buttons that need a selected break.
+    break_buttons: OnceCell<Vec<Retained<NSButton>>>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no subclassing requirements and `SidebarView` does
+    // not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    pub struct SidebarView;
+
+    // SAFETY: `NSObjectProtocol` has no safety requirements.
+    unsafe impl NSObjectProtocol for SidebarView {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSTableViewDataSource for SidebarView {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn number_of_rows(&self, _table: &NSTableView) -> isize {
+            self.ivars().rows.borrow().len().cast_signed()
+        }
+
+        #[unsafe(method(tableView:validateDrop:proposedRow:proposedDropOperation:))]
+        fn validate_drop(
+            &self,
+            table: &NSTableView,
+            _info: &ProtocolObject<dyn NSDraggingInfo>,
+            row: isize,
+            _operation: NSTableViewDropOperation,
+        ) -> NSDragOperation {
+            // Between two breaks, and never below the pages under them.
+            let rows = self.ivars().rows.borrow().len();
+            let breaks = rows.saturating_sub(sidebar::FIXED_ROWS);
+            let row = row.clamp(0, breaks.cast_signed());
+            table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
+            NSDragOperation::Move
+        }
+
+        #[unsafe(method(tableView:acceptDrop:row:dropOperation:))]
+        fn accept_drop(
+            &self,
+            _table: &NSTableView,
+            info: &ProtocolObject<dyn NSDraggingInfo>,
+            row: isize,
+            _operation: NSTableViewDropOperation,
+        ) -> bool {
+            self.drop_break(info, row)
+        }
+    }
+
+    // SAFETY: every method is optional.
+    unsafe impl NSControlTextEditingDelegate for SidebarView {}
+
+    // SAFETY: the signatures match the protocol's.
+    unsafe impl NSTableViewDelegate for SidebarView {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn view_for_row(
+            &self,
+            _table: &NSTableView,
+            _column: Option<&NSTableColumn>,
+            row: isize,
+        ) -> Option<Retained<NSView>> {
+            self.row_label(row)
+        }
+
+        #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
+        fn writer_for_row(
+            &self,
+            _table: &NSTableView,
+            row: isize,
+        ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            self.dragged_row(row)
+        }
+
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selection_changed(&self, _notification: &NSNotification) {
+            if !self.ivars().filling.get() {
+                self.follow_table();
+            }
+        }
+    }
+);
+
+impl SidebarView {
+    /// Builds the list into `content`. `target` takes the actions of the
+    /// buttons and keeps the sidebar as long as they are shown.
+    pub fn new(
+        content: &NSView,
+        target: &AnyObject,
+        language: Language,
+        on_event: impl Fn(ListEvent) + 'static,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            language,
+            on_event: Box::new(on_event),
+            rows: RefCell::default(),
+            filling: Cell::new(false),
+            table: OnceCell::new(),
+            break_buttons: OnceCell::new(),
+        });
+        // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
+        let sidebar: Retained<Self> = unsafe { msg_send![super(this), init] };
+        sidebar.build(content, target);
+        sidebar
+    }
+
+    /// Fills the list and selects the row of `selection`.
+    pub fn show(&self, rows: Vec<Row>, selection: Selection) {
+        let selected = rows.iter().position(|row| row.selection == selection);
+        let ivars = self.ivars();
+        ivars.rows.replace(rows);
+        let Some(table) = ivars.table.get() else {
+            return;
+        };
+        ivars.filling.set(true);
+        table.reloadData();
+        if let Some(selected) = selected {
+            table.selectRowIndexes_byExtendingSelection(
+                &NSIndexSet::indexSetWithIndex(selected),
+                false,
+            );
+        }
+        ivars.filling.set(false);
+        self.enable_buttons(selection);
+    }
+
+    fn follow_table(&self) {
+        let ivars = self.ivars();
+        let Some(table) = ivars.table.get() else {
+            return;
+        };
+        let chosen = usize::try_from(table.selectedRow())
+            .ok()
+            .and_then(|row| ivars.rows.borrow().get(row).map(|row| row.selection));
+        if let Some(selection) = chosen {
+            self.enable_buttons(selection);
+            (ivars.on_event)(ListEvent::Chosen(selection));
+        }
+    }
+
+    fn enable_buttons(&self, selection: Selection) {
+        let is_break = matches!(selection, Selection::Break(_));
+        for button in self.ivars().break_buttons.get().into_iter().flatten() {
+            button.setEnabled(is_break);
+        }
+    }
+
+    /// Only breaks can be dragged, not the pages under them.
+    fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+        let rows = self.ivars().rows.borrow();
+        let Selection::Break(id) = rows.get(usize::try_from(row).ok()?)?.selection else {
+            return None;
+        };
+        let item = NSPasteboardItem::new();
+        item.setString_forType(
+            &NSString::from_str(&id.0.to_string()),
+            ns_string!(DRAGGED_BREAK),
+        );
+        Some(ProtocolObject::from_retained(item))
+    }
+
+    fn drop_break(&self, info: &ProtocolObject<dyn NSDraggingInfo>, row: isize) -> bool {
+        let dragged = info
+            .draggingPasteboard()
+            .stringForType(ns_string!(DRAGGED_BREAK))
+            .and_then(|text| text.to_string().parse().ok());
+        let (Some(id), Ok(row)) = (dragged.map(BreakId), usize::try_from(row)) else {
+            return false;
+        };
+        (self.ivars().on_event)(ListEvent::Dropped(id, row));
+        true
+    }
+
+    fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
+        let rows = self.ivars().rows.borrow();
+        let row = rows.get(usize::try_from(row).ok()?)?;
+        let label = NSTextField::labelWithString(&NSString::from_str(&row.title), self.mtm());
+        if row.dimmed {
+            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        }
+        Some(centered(&label, self.mtm()))
+    }
+
+    fn build(&self, content: &NSView, target: &AnyObject) {
+        let list = frame(
+            12.0,
+            BUTTON_BAR,
+            SIDEBAR_WIDTH,
+            WINDOW.height - BUTTON_BAR - 12.0,
+        );
+        let table = self.build_table(content, list);
+
+        let add = self.list_button(target, Key::AddBreak, sel!(addBreak:));
+        let duplicate = self.list_button(target, Key::Duplicate, sel!(duplicateBreak:));
+        let delete = self.list_button(target, Key::Delete, sel!(deleteBreak:));
+        self.button_row(content, 12.0, &[&add, &duplicate, &delete]);
+
+        let up = self.list_button(target, Key::MoveUp, sel!(moveBreakUp:));
+        let down = self.list_button(target, Key::MoveDown, sel!(moveBreakDown:));
+        self.button_row(content, 44.0, &[&up, &down]);
+        // Command-Option with the arrows moves the selected break.
+        for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
+            let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
+            button.setKeyEquivalent(&NSString::from_str(&key));
+            button.setKeyEquivalentModifierMask(
+                NSEventModifierFlags::Command | NSEventModifierFlags::Option,
+            );
+        }
+        // Each is set here only.
+        let _ = self.ivars().table.set(table);
+        let _ = self
+            .ivars()
+            .break_buttons
+            .set(vec![duplicate, delete, up, down]);
+    }
+
+    fn build_table(&self, content: &NSView, place: NSRect) -> Retained<NSTableView> {
+        let mtm = self.mtm();
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), place);
+        scroll.setHasVerticalScroller(true);
+        scroll.setBorderType(NSBorderType::BezelBorder);
+        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), place);
+        let column =
+            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
+        column.setWidth(SIDEBAR_WIDTH - 24.0);
+        table.addTableColumn(&column);
+        table.setHeaderView(None);
+        table.setAllowsEmptySelection(false);
+        table.setAccessibilityLabel(Some(&NSString::from_str(
+            self.ivars().language.text(Key::BreakList),
+        )));
+        // SAFETY: the controller keeps the sidebar as long as the table.
+        unsafe {
+            table.setDataSource(Some(ProtocolObject::from_ref(self)));
+            table.setDelegate(Some(ProtocolObject::from_ref(self)));
+        }
+        scroll.setDocumentView(Some(&table));
+        content.addSubview(&scroll);
+
+        table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
+        table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
+        table
+    }
+
+    /// Buttons side by side under the list. A stack gives each the width of
+    /// its title in every language.
+    fn button_row(&self, content: &NSView, y: f64, buttons: &[&NSButton]) {
+        let row = NSStackView::new(self.mtm());
+        row.setSpacing(4.0);
+        row.setFrame(frame(12.0, y, SIDEBAR_WIDTH, 28.0));
+        for button in buttons {
+            row.addArrangedSubview(button);
+        }
+        content.addSubview(&row);
+    }
+
+    fn list_button(&self, target: &AnyObject, title: Key, action: Sel) -> Retained<NSButton> {
+        // SAFETY: the action takes the sender, and the controller owns the
+        // window and with it the button.
+        unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(self.ivars().language.text(title)),
+                Some(target),
+                Some(action),
+                self.mtm(),
+            )
+        }
+    }
+}
+
+/// The table gives a row's view its whole height, where a label alone would
+/// sit at the top. A cell view also turns the text light on a selected row.
+fn centered(label: &NSTextField, mtm: MainThreadMarker) -> Retained<NSView> {
+    let row = NSTableCellView::new(mtm);
+    // SAFETY: the label is a subview of the cell, which keeps it alive.
+    unsafe { row.setTextField(Some(label)) };
+    label.setTranslatesAutoresizingMaskIntoConstraints(false);
+    row.addSubview(label);
+    for pin in [
+        label
+            .leadingAnchor()
+            .constraintEqualToAnchor(&row.leadingAnchor()),
+        label
+            .trailingAnchor()
+            .constraintEqualToAnchor(&row.trailingAnchor()),
+        label
+            .centerYAnchor()
+            .constraintEqualToAnchor(&row.centerYAnchor()),
+    ] {
+        pin.setActive(true);
+    }
+    Retained::into_super(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_class_matches_what_the_table_declares() {
+        // Registering a class checks every method against its protocol.
+        let _ = SidebarView::class();
+    }
+}
