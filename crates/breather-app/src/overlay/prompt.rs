@@ -44,7 +44,9 @@ fn corner(visible: NSRect, size: NSSize) -> NSPoint {
 
 fn window(mtm: MainThreadMarker) -> Retained<QuietPanel> {
     let this = QuietPanel::alloc(mtm).set_ivars(());
-    let style = NSWindowStyleMask::Titled | NSWindowStyleMask::NonactivatingPanel;
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::NonactivatingPanel
+        | NSWindowStyleMask::FullSizeContentView;
     let frame = NSRect::new(NSPoint::ZERO, SIZE);
     // SAFETY: the signature is that of `NSPanel`'s initialiser.
     let window: Retained<QuietPanel> = unsafe {
@@ -65,8 +67,10 @@ fn window(mtm: MainThreadMarker) -> Retained<QuietPanel> {
     );
     window.setHidesOnDeactivate(false);
     window.setWorksWhenModal(true);
-    // The name stands in the panel. The title is still set, for VoiceOver.
+    // The name stands in the panel, which has no room set apart for a title.
+    // The title is still set, for VoiceOver.
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    window.setTitlebarAppearsTransparent(true);
     window
 }
 

@@ -3,26 +3,38 @@
 use breather_core::config::dimmed;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSBezierPath, NSButton, NSButtonType, NSColor, NSColorSpace};
-use objc2_foundation::{NSRect, NSSize, NSString};
+use objc2_foundation::{NSRect, NSSize};
 
 use super::OverlayTarget;
 
 /// On a fill no brighter than this, white text has a contrast of 4.7:1.
 const FILL_LUMINANCE: f64 = 0.17;
-const HEIGHT_PADDING: f64 = 8.0;
+/// The height of a button for each point of the height of its title.
+const HEIGHT_PER_TITLE: f64 = 1.75;
 const DISABLED_ALPHA: f64 = 0.4;
 const PRESSED_ALPHA: f64 = 0.75;
+/// How much of the label color fills a button that does not stand out.
+const PLAIN_ALPHA: f64 = 0.14;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Emphasis {
+    /// Filled in the accent color.
+    Main,
+    /// Filled in a shade of the text color of its window.
+    Plain,
+}
 
 define_class!(
-    // SAFETY: `NSButton` may be subclassed and `MainButton` does not implement
+    // SAFETY: `NSButton` may be subclassed and `RoundButton` does not implement
     // `Drop`.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
-    struct MainButton;
+    #[ivars = Emphasis]
+    struct RoundButton;
 
-    impl MainButton {
+    impl RoundButton {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
             self.fill();
@@ -41,31 +53,52 @@ define_class!(
             // SAFETY: the signature is that of `NSButton`'s method.
             padded(unsafe { msg_send![super(self), intrinsicContentSize] })
         }
+
+        #[unsafe(method(drawFocusRingMask))]
+        fn draw_focus_ring_mask(&self) {
+            self.outline().fill();
+        }
+
+        #[unsafe(method(focusRingMaskBounds))]
+        fn focus_ring_mask_bounds(&self) -> NSRect {
+            self.bounds()
+        }
     }
 );
 
-impl MainButton {
-    fn fill(&self) {
-        let alpha = if !self.isEnabled() {
-            DISABLED_ALPHA
-        } else if self.isHighlighted() {
-            PRESSED_ALPHA
-        } else {
-            1.0
-        };
-        under_white(&NSColor::controlAccentColor())
-            .colorWithAlphaComponent(alpha)
-            .setFill();
+impl RoundButton {
+    /// The shape of the button, with round ends.
+    fn outline(&self) -> Retained<NSBezierPath> {
         let bounds = self.bounds();
         let radius = bounds.size.height / 2.0;
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, radius, radius).fill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, radius, radius)
+    }
+
+    fn fill(&self) {
+        let (color, alpha, pressed) = match self.ivars() {
+            Emphasis::Main => (
+                under_white(&NSColor::controlAccentColor()),
+                1.0,
+                PRESSED_ALPHA,
+            ),
+            Emphasis::Plain => (NSColor::labelColor(), PLAIN_ALPHA, 2.0 * PLAIN_ALPHA),
+        };
+        let alpha = if !self.isEnabled() {
+            alpha * DISABLED_ALPHA
+        } else if self.isHighlighted() {
+            pressed
+        } else {
+            alpha
+        };
+        color.colorWithAlphaComponent(alpha).setFill();
+        self.outline().fill();
     }
 }
 
 /// The size of a button around a title of size `title`, with room for its
 /// round ends.
 fn padded(title: NSSize) -> NSSize {
-    let height = title.height + HEIGHT_PADDING;
+    let height = (title.height * HEIGHT_PER_TITLE).round();
     NSSize::new(title.width + height, height)
 }
 
@@ -89,13 +122,36 @@ pub(super) fn main_button(
     action: Sel,
     mtm: MainThreadMarker,
 ) -> Retained<NSButton> {
-    let this = MainButton::alloc(mtm).set_ivars(());
+    round_button(Emphasis::Main, target, action, mtm)
+}
+
+/// A button in the shape of the main one that does not stand out.
+pub(super) fn button(
+    target: &OverlayTarget,
+    action: Sel,
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
+    round_button(Emphasis::Plain, target, action, mtm)
+}
+
+/// A button without a title yet, which sends `action` to `target`.
+fn round_button(
+    emphasis: Emphasis,
+    target: &OverlayTarget,
+    action: Sel,
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
+    let this = RoundButton::alloc(mtm).set_ivars(emphasis);
     // SAFETY: `initWithFrame:` is an initialiser of `NSButton`.
-    let button: Retained<MainButton> =
+    let button: Retained<RoundButton> =
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
     button.setButtonType(NSButtonType::MomentaryPushIn);
     button.setBordered(false);
-    button.setContentTintColor(Some(&NSColor::whiteColor()));
+    let title = match emphasis {
+        Emphasis::Main => NSColor::whiteColor(),
+        Emphasis::Plain => NSColor::labelColor(),
+    };
+    button.setContentTintColor(Some(&title));
     let target: &AnyObject = target;
     // SAFETY: the actions of `OverlayTarget` take the sender, and the target
     // outlives every panel.
@@ -106,20 +162,6 @@ pub(super) fn main_button(
     button.into_super()
 }
 
-/// A button without a title yet, which sends `action` to `target`.
-pub(super) fn button(
-    target: &OverlayTarget,
-    action: Sel,
-    mtm: MainThreadMarker,
-) -> Retained<NSButton> {
-    let target: &AnyObject = target;
-    // SAFETY: the actions of `OverlayTarget` take the sender, and the target
-    // outlives every panel.
-    unsafe {
-        NSButton::buttonWithTitle_target_action(&NSString::new(), Some(target), Some(action), mtm)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,14 +170,14 @@ mod tests {
 
     #[test]
     fn the_class_registers() {
-        let _ = MainButton::class();
+        let _ = RoundButton::class();
     }
 
     #[test]
-    fn a_main_button_leaves_room_around_its_title() {
+    fn a_button_leaves_room_around_its_title() {
         let size = padded(NSSize::new(60.0, 16.0));
 
-        assert_eq!(size, NSSize::new(84.0, 24.0));
+        assert_eq!(size, NSSize::new(88.0, 28.0));
     }
 
     #[test]
