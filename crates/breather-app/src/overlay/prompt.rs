@@ -13,6 +13,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::OverlayTarget;
 use super::button::{button, main_button};
+use super::refresh::{set_button, set_text};
 
 const SIZE: NSSize = NSSize::new(360.0, 120.0);
 /// Between the panel and the edges of the screen.
@@ -136,12 +137,9 @@ impl Prompt {
 
     /// Shows the question, or brings the one on screen up to date.
     pub fn show(&self, view: &PromptView, language: Language) {
-        let set = |field: &NSTextField, value: &str| {
-            field.setStringValue(&NSString::from_str(value));
-        };
-        set(&self.name, &view.name);
+        set_text(&self.name, &view.name);
         let time = clock(view.remaining);
-        set(
+        set_text(
             &self.countdown,
             &language.format(Key::StartsIn, &[("time", &time)]),
         );
@@ -151,9 +149,7 @@ impl Prompt {
             (&self.postpone, Key::Postpone, view.postpone),
             (&self.skip, Key::Skip, view.skip),
         ] {
-            button.setTitle(&NSString::from_str(language.text(key)));
-            button.setHidden(state == Button::Hidden);
-            button.setEnabled(state == Button::Enabled);
+            set_button(button, language.text(key), state);
         }
         if !self.window.isVisible() {
             if let Some(screen) = NSScreen::mainScreen(self.window.mtm()) {

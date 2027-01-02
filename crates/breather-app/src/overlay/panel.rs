@@ -5,7 +5,7 @@ use std::time::Duration;
 use block2::RcBlock;
 use breather_core::config::{Appearance, Background};
 use breather_core::displays::Overlay;
-use breather_core::engine::{BreakView, Button};
+use breather_core::engine::BreakView;
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
@@ -19,13 +19,17 @@ use objc2_app_kit::{
     NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSString};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, ns_string};
+use objc2_quartz_core::{
+    CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCAMediaTimingFunctionEaseInEaseOut,
+};
 
 use super::backdrop::{backdrop, has_light_text, text_appearance};
 use super::button::{button, main_button};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
 use super::progress::{Progress, Shape};
+use super::refresh::{set_button, set_text};
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -71,6 +75,61 @@ fn animate_alpha(window: &Retained<BreakPanel>, alpha: f64, length: Duration) {
         window.animator().setAlphaValue(alpha);
     });
     NSAnimationContext::runAnimationGroup(&changes);
+}
+
+/// Which of the two ways fades the overlay. macOS runs the one of the layer by
+/// itself, while the app moves the one of the window for every frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FadeOf {
+    Layer,
+    Window,
+}
+
+impl FadeOf {
+    /// A blur samples what is behind the window, which the opacity of a layer
+    /// around it can cut off.
+    fn over(background: Background) -> Self {
+        match background {
+            Background::Blur => Self::Window,
+            Background::Color { .. } | Background::Gradient { .. } | Background::RandomColor => {
+                Self::Layer
+            }
+        }
+    }
+}
+
+fn opacity_fade(from: f64, to: f64, length: Duration) -> Retained<CABasicAnimation> {
+    let fade = CABasicAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+    // SAFETY: an opacity is a number.
+    unsafe {
+        fade.setFromValue(Some(&NSNumber::new_f64(from)));
+        fade.setToValue(Some(&NSNumber::new_f64(to)));
+    }
+    fade.setDuration(length.as_secs_f64());
+    // SAFETY: the name is a constant that Core Animation initialises before
+    // any code of the process runs.
+    let ease = unsafe { kCAMediaTimingFunctionEaseInEaseOut };
+    fade.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(ease)));
+    fade
+}
+
+/// Leaves `content` at the opacity `to`, and replaces a fade under way.
+fn fade_layer(content: &NSView, from: f64, to: f64, length: Duration) {
+    content.setWantsLayer(true);
+    content.setAlphaValue(to);
+    if let Some(layer) = content.layer() {
+        let fade = opacity_fade(from, to, length);
+        layer.addAnimation_forKey(&fade, Some(ns_string!("fade")));
+    }
+}
+
+/// The opacity `content` has on screen, also in the middle of a fade.
+fn shown_opacity(content: &NSView) -> f64 {
+    // SAFETY: the copy is only read, and at once.
+    let layer = content
+        .layer()
+        .and_then(|layer| unsafe { layer.presentationLayer() });
+    layer.map_or(1.0, |layer| f64::from(layer.opacity()))
 }
 
 /// How long a closing overlay stays up to fade. Nothing fades out of sight,
@@ -420,14 +479,27 @@ impl Panel {
     /// Fades the overlay in without activating the app.
     pub fn show(&self, take_keyboard: bool) {
         let fade = Duration::from_millis(u64::from(self.appearance.fade_in_ms));
-        self.window
-            .setAlphaValue(if fade.is_zero() { 1.0 } else { 0.0 });
+        let of_window = !fade.is_zero() && self.fade_of() == FadeOf::Window;
+        self.window.setAlphaValue(if of_window { 0.0 } else { 1.0 });
+        if !fade.is_zero() && !of_window {
+            self.fade_content(0.0, 1.0, fade);
+        }
         self.window.orderFrontRegardless();
         if take_keyboard {
             self.window.makeKeyWindow();
         }
-        if !fade.is_zero() {
+        if of_window {
             animate_alpha(&self.window, 1.0, fade);
+        }
+    }
+
+    fn fade_of(&self) -> FadeOf {
+        FadeOf::over(self.appearance.background)
+    }
+
+    fn fade_content(&self, from: f64, to: f64, length: Duration) {
+        if let Some(content) = self.window.contentView() {
+            fade_layer(&content, from, to, length);
         }
     }
 
@@ -438,30 +510,27 @@ impl Panel {
 
     pub fn update(&self, view: &BreakView, language: Language) {
         let text = PanelText::new(view, language);
-        let set = |field: &NSTextField, value: &str| {
-            field.setStringValue(&NSString::from_str(value));
-        };
-        set(&self.name, &view.name);
-        set(&self.countdown, &text.countdown);
+        set_text(&self.name, &view.name);
+        set_text(&self.countdown, &text.countdown);
         let duration = Duration::from_secs(u64::from(view.duration.as_secs()));
         self.progress.set_name(language.text(Key::BreakProgress));
         self.progress.set(duration, view.remaining);
-        set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        set_text(&self.lock, text.lock.as_deref().unwrap_or_default());
         // Its line stays once shown, so that the buttons do not move under the
         // pointer when they unlock.
-        if text.lock.is_some() {
+        if text.lock.is_some() && self.lock.isHidden() {
             self.lock.setHidden(false);
         }
-        set(&self.counts, text.counts.as_deref().unwrap_or_default());
-        self.counts.setHidden(text.counts.is_none());
+        set_text(&self.counts, text.counts.as_deref().unwrap_or_default());
+        if self.counts.isHidden() != text.counts.is_none() {
+            self.counts.setHidden(text.counts.is_none());
+        }
         for (button, key, state) in [
             (&self.postpone, Key::Postpone, view.postpone),
             (&self.skip, Key::Skip, view.skip),
             (&self.end_early, Key::EndBreak, view.end_early),
         ] {
-            button.setTitle(&NSString::from_str(language.text(key)));
-            button.setHidden(state == Button::Hidden);
-            button.setEnabled(state == Button::Enabled);
+            set_button(button, language.text(key), state);
         }
     }
 
@@ -474,13 +543,18 @@ impl Panel {
             .window
             .occlusionState()
             .contains(NSWindowOcclusionState::Visible);
+        let content = self.window.contentView();
+        let opacity = content.as_deref().map_or(1.0, shown_opacity);
         self.window.setIgnoresMouseEvents(true);
         self.window.orderOut(None);
         let Some(fade) = fade_on_close(self.appearance.fade_out_ms, on_screen) else {
             return;
         };
         self.window.orderFrontRegardless();
-        animate_alpha(&self.window, 0.0, fade);
+        match self.fade_of() {
+            FadeOf::Layer => self.fade_content(opacity, 0.0, fade),
+            FadeOf::Window => animate_alpha(&self.window, 0.0, fade),
+        }
         let window = self.window.clone();
         let stage = Cell::new(stage);
         timer::schedule(self.window.mtm(), fade, Repeat::Once, move |_| {
@@ -520,6 +594,29 @@ mod tests {
 
             assert!(contrast >= 4.5, "over {pixel:?}: {contrast}");
         }
+    }
+
+    #[test]
+    fn only_a_blur_makes_the_app_move_the_fade() {
+        let color = breather_core::config::DEFAULT_COLOR;
+
+        assert_eq!(FadeOf::over(Background::Blur), FadeOf::Window);
+        for background in [Background::Color { color }, Background::RandomColor] {
+            assert_eq!(FadeOf::over(background), FadeOf::Layer);
+        }
+    }
+
+    #[test]
+    fn a_fade_goes_all_the_way_in_its_time() {
+        let fade = opacity_fade(0.0, 1.0, Duration::from_millis(500));
+
+        let number = |value: Option<Retained<objc2::runtime::AnyObject>>| {
+            let value = value.and_then(|value| value.downcast::<NSNumber>().ok());
+            value.expect("a number").as_f64()
+        };
+        assert_eq!(number(fade.fromValue()), 0.0);
+        assert_eq!(number(fade.toValue()), 1.0);
+        assert_eq!(fade.duration(), 0.5);
     }
 
     #[test]

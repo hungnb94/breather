@@ -43,7 +43,7 @@ use objc2_app_kit::{
     NSSegmentedControl, NSSwitch, NSTextFieldDelegate, NSViewController, NSWindow,
     NSWindowDelegate,
 };
-use objc2_foundation::{NSNotification, NSString, NSTimer};
+use objc2_foundation::{NSNotification, NSString, NSTimer, ns_string};
 
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
@@ -55,7 +55,7 @@ use appearance::BackgroundMarks;
 use break_edits::Direction;
 use filling::{LaterPart, Parts};
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
-use page_host::{PageHost, Shown, Unfolded};
+use page_host::{PageHost, Shown, Stop, Unfolded};
 use preview_box::PreviewBox;
 use recorder::Recorder;
 use sidebar::Selection;
@@ -93,6 +93,8 @@ struct Ivars {
     selection: Cell<Selection>,
     bindings: RefCell<Vec<Rc<Binding>>>,
     typing: Typing,
+    /// The log was asked for and has not come yet.
+    log_asked: Cell<bool>,
     /// What the page shows of the calendars, if it does.
     calendar: RefCell<Option<calendar::Status>>,
     views: Views,
@@ -134,13 +136,18 @@ define_class!(
         fn window_will_close(&self, _notification: &NSNotification) {
             self.flush();
             self.stop_recording();
+            if let Some(runtime) = self.ivars().runtime.upgrade() {
+                runtime.settings_closed();
+            }
         }
 
         // The user may come back from granting access in System Settings.
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
             self.follow_calendar();
-            self.read_shown_log();
+            if !self.ivars().log_asked.get() {
+                self.read_shown_log();
+            }
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -667,6 +674,7 @@ impl Controller {
         if self.ivars().views.log.borrow().is_some()
             && let Some(runtime) = self.ivars().runtime.upgrade()
         {
+            self.ivars().log_asked.set(true);
             runtime.read_log();
         }
     }
@@ -715,24 +723,40 @@ impl Controller {
     }
 }
 
+/// Where the user was in Settings, to open it there again.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    selection: Selection,
+    page: Option<Stop>,
+}
+
 pub struct Settings {
     controller: Retained<Controller>,
 }
 
 impl Settings {
-    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+    /// Opens at the first break without a `place`.
+    pub fn new(
+        runtime: Weak<Runtime>,
+        language: Language,
+        place: Option<Place>,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = Controller::alloc(mtm).set_ivars(Ivars {
             runtime,
             language: Cell::new(language),
             selection: Cell::new(Selection::General),
             bindings: RefCell::default(),
             typing: Typing::default(),
+            log_asked: Cell::new(false),
             calendar: RefCell::default(),
             views: Views::default(),
         });
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let controller: Retained<Controller> = unsafe { msg_send![super(this), init] };
-        if let Some(config) = controller.config()
+        if let Some(place) = place {
+            controller.ivars().selection.set(place.selection);
+        } else if let Some(config) = controller.config()
             && let Some(first) = sidebar::rows(&config, language)
                 .iter()
                 .find_map(|row| row.selection)
@@ -740,7 +764,33 @@ impl Settings {
             controller.ivars().selection.set(first);
         }
         controller.build_window();
+        if let Some(stop) = place.and_then(|place| place.page)
+            && let Some(page) = controller.ivars().views.page.borrow().as_ref()
+        {
+            page.resume(stop);
+        }
         Self { controller }
+    }
+
+    /// Lets go of the window, which takes more memory than the rest of the
+    /// app.
+    pub fn release(&self) -> Place {
+        let controller = &self.controller;
+        controller.stop_filling();
+        if let Some(window) = controller.ivars().views.window.get() {
+            // The next window takes the name while this one may still be there.
+            window.setFrameAutosaveName(ns_string!(""));
+        }
+        Place {
+            selection: controller.ivars().selection.get(),
+            page: controller
+                .ivars()
+                .views
+                .page
+                .borrow()
+                .as_ref()
+                .map(PageHost::stop),
+        }
     }
 
     pub fn is_visible(&self) -> bool {
@@ -780,6 +830,7 @@ impl Settings {
     }
 
     pub fn log_read(&self, log: ReadLog) {
+        self.controller.ivars().log_asked.set(false);
         let page = self.controller.ivars().views.log.borrow().clone();
         if let Some(page) = page {
             page.show(log);

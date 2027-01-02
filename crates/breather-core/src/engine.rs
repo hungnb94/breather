@@ -350,10 +350,10 @@ impl Engine {
         let zoned = now;
         let now = now.timestamp();
         if let Some(running) = self.running.as_ref().filter(|_| !held_up) {
-            return Some(until(now, running.ends).min(COUNTDOWN_STEP));
+            return Some(to_next_second(until(now, running.ends)));
         }
-        if self.waiting.is_some() {
-            return Some(COUNTDOWN_STEP);
+        if let Some(waiting) = &self.waiting {
+            return Some(waiting.to_next_second(now));
         }
         let resume_by = self
             .next_pause_end()
@@ -381,7 +381,7 @@ impl Engine {
                 .map_or(due, |warning| due.min(warning)),
         );
         Some(if left <= FINE_GRAINED_WINDOW {
-            left.min(COUNTDOWN_STEP)
+            to_next_second(left)
         } else {
             (left - FINE_GRAINED_WINDOW).min(LONGEST_NAP)
         })
@@ -1086,6 +1086,15 @@ fn half_a_gap_after(minutes: &[Minute], now: &ZonedDateTime) -> Option<ZonedDate
 }
 
 /// Zero when `to` is not ahead of `from`.
+/// Until the seconds shown of `left` change. Counting a whole second from a
+/// moment between two of them would fall behind and in time skip one.
+fn to_next_second(left: Duration) -> Duration {
+    match left.subsec_nanos() {
+        0 => left.min(COUNTDOWN_STEP),
+        nanos => Duration::from_nanos(u64::from(nanos)),
+    }
+}
+
 fn until(from: Timestamp, to: Timestamp) -> Duration {
     if to > from {
         to.duration_since(from).unsigned_abs()

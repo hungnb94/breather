@@ -32,7 +32,7 @@ use crate::assistant::{Assistant, Purpose};
 use crate::menu_bar::{Action, MenuBar};
 use crate::notice::Notice;
 use crate::overlay::{Overlays, STAGE_LOADED};
-use crate::settings::Settings;
+use crate::settings::{Place, Settings};
 use crate::shortcuts::Reply;
 use crate::system::calendar::{self, CALENDAR_READ};
 use crate::system::clock::{self, Mark};
@@ -83,9 +83,11 @@ pub struct Runtime {
     menu_bar: RefCell<Option<MenuBar>>,
     language: Cell<Language>,
     overlays: RefCell<Option<Overlays>>,
-    /// Built when first shown.
+    /// While its window is open.
     settings: RefCell<Option<Rc<Settings>>>,
-    /// The one shown last.
+    /// Where Settings was when it was closed.
+    settings_place: Cell<Option<Place>>,
+    /// While its window is open.
     assistant: RefCell<Option<Rc<Assistant>>>,
     /// The clocks at the last change of the wall clock that was handled.
     clock_mark: Cell<Mark>,
@@ -127,6 +129,7 @@ impl Runtime {
             language: Cell::new(language),
             overlays: RefCell::default(),
             settings: RefCell::default(),
+            settings_place: Cell::new(None),
             assistant: RefCell::default(),
             clock_mark: Cell::new(Mark::now()),
             away_mark: Cell::new(None),
@@ -344,6 +347,13 @@ impl Runtime {
         self.menu_bar.replace(Some(menu_bar));
     }
 
+    /// Brings the menu up to date. Call before it opens.
+    pub fn fill_menu(&self) {
+        if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+            menu_bar.fill_menu();
+        }
+    }
+
     pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
         let web_rules = self.web_rules.clone();
         let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), web_rules, mtm);
@@ -375,11 +385,46 @@ impl Runtime {
         let existing = self.settings.borrow().clone();
         let settings = existing.unwrap_or_else(|| {
             let language = self.language.get();
-            let settings = Rc::new(Settings::new(Rc::downgrade(self), language, mtm));
+            let place = self.settings_place.get();
+            let settings = Rc::new(Settings::new(Rc::downgrade(self), language, place, mtm));
             self.settings.replace(Some(Rc::clone(&settings)));
             settings
         });
         settings.show();
+    }
+
+    /// Lets go of Settings once the event that closed it is over, as its views
+    /// take part in that event.
+    pub fn settings_closed(self: &Rc<Self>) {
+        self.after_this_event(|runtime| {
+            let closed = runtime.settings.borrow().clone();
+            if let Some(settings) = closed.filter(|settings| !settings.is_visible()) {
+                runtime.settings_place.set(Some(settings.release()));
+                runtime.settings.take();
+            }
+        });
+    }
+
+    /// Like `settings_closed`, for the assistant.
+    pub fn assistant_closed(self: &Rc<Self>) {
+        self.after_this_event(|runtime| {
+            let open = runtime.assistant.borrow().clone();
+            if open.is_some_and(|assistant| !assistant.is_visible()) {
+                runtime.assistant.take();
+            }
+        });
+    }
+
+    fn after_this_event(self: &Rc<Self>, action: impl Fn(&Rc<Self>) + 'static) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let runtime = Rc::downgrade(self);
+        timer::schedule(mtm, Duration::ZERO, Repeat::Once, move |_| {
+            if let Some(runtime) = runtime.upgrade() {
+                action(&runtime);
+            }
+        });
     }
 
     /// Brings the assistant to the front if it is open, whatever it was opened

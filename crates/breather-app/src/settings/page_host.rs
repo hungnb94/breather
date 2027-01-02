@@ -53,6 +53,14 @@ pub struct Shown {
     pub tab: Tab,
 }
 
+/// Where a host was when its window closed.
+#[derive(Debug, Clone, Copy)]
+pub struct Stop {
+    shown: Option<Shown>,
+    unfolded: Unfolded,
+    top: f64,
+}
+
 fn keeps_position(shown: Option<Shown>, next: Shown) -> bool {
     shown == Some(next)
 }
@@ -63,6 +71,8 @@ pub struct PageHost {
     unfolded: Cell<Unfolded>,
     /// Kept while the control whose action replaced it still runs.
     previous: RefCell<Option<Retained<NSView>>>,
+    /// Where the first page goes, when it is the one of the last time.
+    resumed: Cell<Option<f64>>,
 }
 
 impl PageHost {
@@ -75,11 +85,27 @@ impl PageHost {
             shown: Cell::new(None),
             unfolded: Cell::new(unfolded),
             previous: RefCell::default(),
+            resumed: Cell::new(None),
         }
     }
 
     pub fn view(&self) -> &NSView {
         &self.scroll
+    }
+
+    pub fn stop(&self) -> Stop {
+        Stop {
+            shown: self.shown.get(),
+            unfolded: self.unfolded.get(),
+            top: self.scroll.contentView().bounds().origin.y,
+        }
+    }
+
+    /// Goes on where another host stopped. Call before the first page.
+    pub fn resume(&self, stop: Stop) {
+        self.shown.set(stop.shown);
+        self.unfolded.set(stop.unfolded);
+        self.resumed.set(Some(stop.top));
     }
 
     pub fn unfolded(&self) -> Unfolded {
@@ -114,7 +140,10 @@ impl PageHost {
         document.addSubview(page);
         document.setTranslatesAutoresizingMaskIntoConstraints(false);
         page.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let position = scroll.contentView().bounds().origin;
+        let mut position = scroll.contentView().bounds().origin;
+        if let Some(top) = self.resumed.take() {
+            position.y = top;
+        }
         self.previous.replace(scroll.documentView());
         scroll.setDocumentView(Some(&document));
         let clip = scroll.contentView();

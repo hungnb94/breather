@@ -158,7 +158,11 @@ fn is_stale(read_at: SystemTime, now: SystemTime) -> bool {
 fn serve(jobs: Receiver<Job>, results: &Sender<Reading>) {
     let mut store: Option<Retained<EKEventStore>> = None;
     let mut granted = false;
-    for job in jobs {
+    let mut next = None;
+    while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
+        if matches!(job, Job::Read) {
+            next = after_reads(&jobs);
+        }
         let open = autoreleasepool(|_| {
             let access = access();
             if access == Access::NotInBundle {
@@ -196,6 +200,12 @@ fn serve(jobs: Receiver<Job>, results: &Sender<Reading>) {
         }
         post_on_main(CALENDAR_READ);
     }
+}
+
+/// Takes the reads that wait already, as one read answers them all, and returns
+/// the job behind them. A sync of the calendars tells of many changes at once.
+fn after_reads(jobs: &Receiver<Job>) -> Option<Job> {
+    jobs.try_iter().find(|job| !matches!(job, Job::Read))
 }
 
 fn ask(store: &EKEventStore, again: Sender<Job>) {
@@ -309,6 +319,18 @@ fn timestamp(date: &NSDate) -> Option<Timestamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_that_wait_are_done_as_one() {
+        let (sender, jobs) = mpsc::channel();
+        for job in [Job::Read, Job::Read, Job::Ask(sender.clone()), Job::Read] {
+            sender.send(job).unwrap();
+        }
+
+        assert!(matches!(after_reads(&jobs), Some(Job::Ask(_))));
+        assert!(after_reads(&jobs).is_none());
+        assert!(jobs.try_recv().is_err());
+    }
 
     #[test]
     fn only_full_access_lets_the_events_be_read() {

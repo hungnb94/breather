@@ -20,16 +20,41 @@ use objc2_image_io::{
     kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceShouldCacheImmediately,
     kCGImageSourceThumbnailMaxPixelSize,
 };
+use objc2_io_surface::IOSurfaceRef;
 use objc2_quartz_core::{CALayer, kCAGravityResizeAspect, kCAGravityResizeAspectFill};
 
 use super::loads::{Content, Loaded, Loads};
 use super::stage::hosting_view;
+use super::surface;
 
-pub struct Image(CFRetained<CGImage>);
+/// The most pixels for a point of the screen. At the 2 of a Retina screen one
+/// picture would take more memory than the rest of the app.
+const SHARPEST: f64 = 1.0;
 
-// SAFETY: a `CGImage` never changes after it is made, and retaining and
-// releasing one are safe from every thread.
+pub enum Image {
+    Shared(CFRetained<IOSurfaceRef>),
+    Own(CFRetained<CGImage>),
+}
+
+// SAFETY: neither changes after it is made, and retaining and releasing them
+// are safe from every thread.
 unsafe impl Send for Image {}
+
+impl Image {
+    fn new(picture: CFRetained<CGImage>) -> Self {
+        surface::shared(&picture).map_or(Self::Own(picture), Self::Shared)
+    }
+
+    /// What a layer takes as its contents.
+    fn contents(&self) -> &AnyObject {
+        let object: *const AnyObject = match self {
+            Self::Shared(surface) => CFRetained::as_ptr(surface).as_ptr().cast(),
+            Self::Own(image) => CFRetained::as_ptr(image).as_ptr().cast(),
+        };
+        // SAFETY: both are objects, which live as long as `self`.
+        unsafe { &*object }
+    }
+}
 
 /// A layer that waits for its picture.
 pub struct Picture {
@@ -70,11 +95,14 @@ impl Picture {
         };
         layer.setContentsGravity(gravity);
         layer.setMasksToBounds(true);
+        let scale = scale.min(SHARPEST);
         let pixels = (frame.size.width * scale, frame.size.height * scale);
         let reporter = loads.reporter();
         let ticket = reporter.ticket();
         let path = path.to_owned();
-        thread::spawn(move || reporter.send(Content::Picture(decode(&path, pixels, fit))));
+        thread::spawn(move || {
+            reporter.send(Content::Picture(decode(&path, pixels, fit).map(Image::new)))
+        });
         (view, Self { ticket, layer })
     }
 
@@ -82,15 +110,11 @@ impl Picture {
         if loaded.ticket != self.ticket {
             return Arrival::Other;
         }
-        let Content::Picture(Some(Image(image))) = &loaded.content else {
+        let Content::Picture(Some(image)) = &loaded.content else {
             return Arrival::Failed;
         };
-        let image: &CGImage = image;
-        // SAFETY: a `CGImage` is an object that a layer takes as its contents.
-        unsafe {
-            let object = &*std::ptr::from_ref(image).cast::<AnyObject>();
-            self.layer.setContents(Some(object));
-        }
+        // SAFETY: a layer takes both kinds of picture as its contents.
+        unsafe { self.layer.setContents(Some(image.contents())) };
         Arrival::Shown
     }
 }
@@ -137,7 +161,7 @@ fn pixel_size(source: &CGImageSource) -> Option<(f64, f64)> {
 
 /// The picture turned upright and scaled for the screen. `None` for a file
 /// that is missing or is no picture.
-fn decode(path: &Path, screen: (f64, f64), fit: PictureFit) -> Option<Image> {
+fn decode(path: &Path, screen: (f64, f64), fit: PictureFit) -> Option<CFRetained<CGImage>> {
     let url = CFURL::from_file_path(path)?;
     // SAFETY: no options are given.
     let source = unsafe { CGImageSource::with_url(&url, None) }?;
@@ -156,7 +180,7 @@ fn decode(path: &Path, screen: (f64, f64), fit: PictureFit) -> Option<Image> {
     let values: [&CFType; 4] = [yes, yes, yes, &longest];
     let options = CFDictionary::from_slices(&keys, &values);
     // SAFETY: every option has the type that ImageIO documents for it.
-    unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }.map(Image)
+    unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
 }
 
 #[cfg(test)]
@@ -172,11 +196,8 @@ mod tests {
         0xd8, 0xe3, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
     ];
 
-    fn size(image: &Image) -> (usize, usize) {
-        (
-            CGImage::width(Some(&image.0)),
-            CGImage::height(Some(&image.0)),
-        )
+    fn size(image: &CGImage) -> (usize, usize) {
+        (CGImage::width(Some(image)), CGImage::height(Some(image)))
     }
 
     #[test]
@@ -189,6 +210,25 @@ mod tests {
         assert_eq!(read((4.0, 4.0), PictureFit::Whole), (4, 2));
         assert_eq!(read((4.0, 4.0), PictureFit::Fill), (8, 4));
         assert_eq!(read((100.0, 100.0), PictureFit::Fill), (8, 4));
+    }
+
+    #[test]
+    fn a_shared_picture_has_the_pixels_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("red.png");
+        std::fs::write(&path, PNG).unwrap();
+        let picture = decode(&path, (8.0, 4.0), PictureFit::Whole).unwrap();
+
+        let Image::Shared(surface) = Image::new(picture) else {
+            panic!("the picture is not shared");
+        };
+
+        assert_eq!((surface.width(), surface.height()), (8, 4));
+        // SAFETY: nothing writes to the surface, which has at least a pixel.
+        let first = unsafe { surface.base_address().cast::<[u8; 4]>().read() };
+        let [blue, green, red, alpha] = first;
+        assert_eq!((blue, green, alpha), (0, 0, 255));
+        assert!(red > 250, "{red}");
     }
 
     #[test]

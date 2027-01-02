@@ -8,7 +8,9 @@ mod picture;
 mod preview;
 mod progress;
 mod prompt;
+mod refresh;
 mod stage;
+mod surface;
 mod web_page;
 
 use std::cell::{Cell, OnceCell, RefCell};
