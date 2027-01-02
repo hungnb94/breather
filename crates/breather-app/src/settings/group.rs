@@ -1,10 +1,12 @@
 //! The rounded box around the rows of a group, and how a row is laid out.
 
+use std::ops::Range;
+
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSColor, NSLayoutConstraint, NSStackView, NSStackViewGravity,
-    NSTitlePosition, NSView,
+    NSBox, NSBoxType, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSStackView,
+    NSStackViewGravity, NSTitlePosition, NSView,
 };
 
 use super::form::column;
@@ -13,6 +15,8 @@ const CORNER_RADIUS: f64 = 8.0;
 const BORDER_WIDTH: f64 = 1.0;
 const PADDING: f64 = 12.0;
 const SPACING: f64 = 8.0;
+/// The room for a row in the narrowest Settings window.
+pub const NARROWEST_ROW: f64 = 490.0;
 
 /// A new box at the end of `page`, as wide as the page. Returns the column
 /// that takes its rows.
@@ -62,7 +66,8 @@ pub fn open(page: &NSStackView, mtm: MainThreadMarker) -> Retained<NSStackView> 
 }
 
 /// A row at the end of `rows`: `label` at its start and `views` at its end.
-/// Without a label the views start the row.
+/// Without a label the views start the row. Views that do not fit side by side
+/// go on more lines.
 pub fn row(
     rows: &NSStackView,
     label: Option<&NSView>,
@@ -71,6 +76,9 @@ pub fn row(
 ) -> Retained<NSStackView> {
     let row = NSStackView::new(mtm);
     row.setSpacing(SPACING);
+    let wrapped = wrapped(label, views, mtm);
+    let wrapped = wrapped.as_ref().map(|column| -> [&NSView; 1] { [column] });
+    let views = wrapped.as_ref().map_or(views, |column| column.as_slice());
     let gravity = match label {
         Some(label) => {
             row.addView_inGravity(label, NSStackViewGravity::Leading);
@@ -88,8 +96,77 @@ pub fn row(
     row
 }
 
+/// `views` on several lines, if one line has no room for them.
+fn wrapped(
+    label: Option<&NSView>,
+    views: &[&NSView],
+    mtm: MainThreadMarker,
+) -> Option<Retained<NSStackView>> {
+    let taken = label.map_or(0.0, |label| label.fittingSize().width + SPACING);
+    let widths: Vec<_> = views.iter().map(|view| view.fittingSize().width).collect();
+    let lines = lines(&widths, SPACING, NARROWEST_ROW - taken);
+    if lines.len() < 2 {
+        return None;
+    }
+    let column = column(mtm);
+    if label.is_some() {
+        column.setAlignment(NSLayoutAttribute::Trailing);
+    }
+    for line in lines {
+        let stack = NSStackView::new(mtm);
+        stack.setSpacing(SPACING);
+        for view in &views[line] {
+            stack.addArrangedSubview(view);
+        }
+        column.addArrangedSubview(&stack);
+    }
+    Some(column)
+}
+
+/// Which views of `widths` share a line of `available`, filling each line in
+/// turn. A view wider than a line has one of its own.
+fn lines(widths: &[f64], spacing: f64, available: f64) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (index, &width) in widths.iter().enumerate() {
+        if index > start && used + spacing + width > available {
+            lines.push(start..index);
+            start = index;
+        }
+        used = if index == start {
+            width
+        } else {
+            used + spacing + width
+        };
+    }
+    if start < widths.len() {
+        lines.push(start..widths.len());
+    }
+    lines
+}
+
 fn activate(pins: &[Retained<NSLayoutConstraint>]) {
     for pin in pins {
         pin.setActive(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn views_fill_a_line_and_the_rest_go_to_the_next() {
+        let widths = [100.0, 100.0, 100.0];
+
+        assert_eq!(lines(&widths, 10.0, 320.0), [0..3]);
+        assert_eq!(lines(&widths, 10.0, 319.0), [0..2, 2..3]);
+        assert_eq!(lines(&widths, 10.0, 100.0), [0..1, 1..2, 2..3]);
+    }
+
+    #[test]
+    fn a_view_wider_than_a_line_is_on_its_own() {
+        assert_eq!(lines(&[500.0, 10.0, 10.0], 8.0, 100.0), [0..1, 1..3]);
+        assert_eq!(lines(&[], 8.0, 100.0), []);
     }
 }

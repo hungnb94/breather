@@ -1,6 +1,6 @@
 use breather_core::config::{BreakConfig, BreakId, Config, Controls, Limit};
 use breather_core::i18n::Key;
-use objc2_app_kit::{NSTextField, NSView};
+use objc2_app_kit::{NSStackView, NSTextField, NSView};
 use objc2_foundation::NSString;
 
 use super::form::{After, Form, edit_break};
@@ -160,7 +160,7 @@ fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, acti
         (Period::Hour, Key::PerHour),
         (Period::Day, Key::PerDay),
     ];
-    let mut views = Vec::with_capacity(2 * periods.len());
+    let mut pairs = Vec::with_capacity(periods.len());
     for (period, unit) in periods {
         let unit = form.text_of(unit);
         let field = form.number(
@@ -179,13 +179,14 @@ fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, acti
                 }
             },
         );
-        views.push(field);
-        views.push(NSTextField::labelWithString(
-            &NSString::from_str(unit),
-            form.mtm,
-        ));
+        let unit = NSTextField::labelWithString(&NSString::from_str(unit), form.mtm);
+        // A field stays on one line with its unit.
+        let pair = NSStackView::new(form.mtm);
+        pair.addArrangedSubview(&field);
+        pair.addArrangedSubview(&unit);
+        pairs.push(pair);
     }
-    let views: Vec<&NSView> = views.iter().map(|view| -> &NSView { view }).collect();
+    let views: Vec<&NSView> = pairs.iter().map(|pair| -> &NSView { pair }).collect();
     form.row(label, &views);
 }
 
