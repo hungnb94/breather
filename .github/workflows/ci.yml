@@ -36,12 +36,18 @@ jobs:
           cargo xtask dmg
           sh scripts/check-dmg.sh target/universal/Breather.dmg
       - name: Install and update from the disk image
-        # With settings of an earlier version the app opens without its setup
-        # assistant. On a runner that one waits forever for its icon.
+        # With settings there, the app opens without its setup assistant. On a
+        # runner that one waits forever for its icon.
         run: |
           data="$HOME/Library/Application Support/Breather"
           mkdir -p "$data"
-          cp crates/breather-core/tests/fixtures/config-v5.json "$data/config.json"
+          cat > "$data/config.json" <<'JSON'
+          {
+            "version": 1,
+            "breaks": [],
+            "general": { "launch_at_login": false, "hide_dock_icon": false, "language": null }
+          }
+          JSON
           sh scripts/check-install.sh target/universal/Breather.dmg
 
   shellcheck:
