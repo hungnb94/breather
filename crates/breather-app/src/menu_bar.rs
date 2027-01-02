@@ -426,6 +426,7 @@ impl MenuBar {
             };
             if let Some(symbol) = symbol_of(entry) {
                 added.setImage(symbol_image(symbol).as_deref());
+                keep_image_visible(&added);
             }
             menu.addItem(&added);
         }
@@ -460,6 +461,17 @@ impl MenuBar {
 
 fn symbol_image(symbol: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None)
+}
+
+/// From macOS 27 AppKit hides the images of menu items unless asked not to.
+fn keep_image_visible(item: &NSMenuItem) {
+    // `NSMenuItemImageVisibilityVisible`.
+    const VISIBLE: isize = 1;
+    let setter = sel!(setPreferredImageVisibility:);
+    if item.respondsToSelector(setter) {
+        // SAFETY: the item has the method, which takes an `NSInteger` enum.
+        let _: () = unsafe { msg_send![item, setPreferredImageVisibility: VISIBLE] };
+    }
 }
 
 fn icon(paused: bool) -> Option<Retained<NSImage>> {
