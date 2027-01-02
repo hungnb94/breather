@@ -101,7 +101,11 @@ fn edit(config: &mut Config, id: RuleId, change: impl FnOnce(&mut Rule)) {
 
 pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     form.heading(Key::Rules);
-    form.wrapping_note(Key::RulesIntro);
+    if config.rules.is_empty() {
+        form.wrapping_note(Key::NoRules);
+    } else {
+        form.wrapping_note(Key::RulesIntro);
+    }
     for (index, rule) in config.rules.iter().enumerate() {
         one(form, config, index, rule, runtime);
     }

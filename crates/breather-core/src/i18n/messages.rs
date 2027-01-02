@@ -253,6 +253,7 @@ messages! {
     RefusedUserAway: "The screen is off or locked", "Màn hình đang tắt hoặc bị khóa", "屏幕已关闭或锁定";
     Rules: "Rules", "Quy tắc", "规则";
     RulesIntro: "When a break is due, the first rule from the top that holds decides.", "Khi đến giờ nghỉ, quy tắc đúng đầu tiên tính từ trên xuống sẽ quyết định.", "休息时间到时，由从上往下第一条成立的规则决定。";
+    NoRules: "No rules yet. A rule skips or postpones a break, for example while an app is full screen.", "Chưa có quy tắc nào. Quy tắc giúp bỏ qua hoặc hoãn giờ nghỉ, ví dụ khi có app đang toàn màn hình.", "还没有规则。规则可以跳过或推迟休息，例如当有应用处于全屏时。";
     AddRule: "Add a rule…", "Thêm quy tắc…", "添加规则…";
     AnAppIsInFront: "An app is in front", "Một app đang ở trước", "某个应用位于最前";
     AnAppIsRunning: "An app is running", "Một app đang mở", "某个应用正在运行";
