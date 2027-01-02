@@ -506,6 +506,42 @@ mod tests {
         assert!(bezel(Key::Skip).is_none());
     }
 
+    /// The opacity of the system's label color in dark mode.
+    const LABEL: f64 = 0.847;
+
+    /// WCAG relative luminance of sRGB parts from 0 to 1.
+    fn luminance(parts: [f64; 3]) -> f64 {
+        let [red, green, blue] = parts.map(|part| {
+            if part <= 0.04045 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    /// The contrast of the label color on the plate over a `pixel`.
+    fn label_contrast(pixel: [f64; 3]) -> f64 {
+        let [red, green, blue, alpha] = PLATE_COLOR;
+        let shown = [0, 1, 2].map(|i| [red, green, blue][i] * alpha + pixel[i] * (1.0 - alpha));
+        let text = shown.map(|part| LABEL + part * (1.0 - LABEL));
+        (luminance(text) + 0.05) / (luminance(shown) + 0.05)
+    }
+
+    // A busy picture is any mix of pixels, and the corners of the color cube
+    // bound them all.
+    #[test]
+    fn the_plate_keeps_the_texts_readable_over_any_picture() {
+        for corner in 0..8_u8 {
+            let pixel = [1, 2, 4].map(|bit| f64::from(u8::from(corner & bit != 0)));
+
+            let contrast = label_contrast(pixel);
+
+            assert!(contrast >= 4.5, "over {pixel:?}: {contrast}");
+        }
+    }
+
     #[test]
     fn a_closing_overlay_fades_only_where_it_can_be_seen() {
         assert_eq!(fade_on_close(500, true), Some(Duration::from_millis(500)));
