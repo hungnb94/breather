@@ -78,17 +78,21 @@ fn gradient_view(
 
 /// The system appearance whose text colors can be read on the background.
 pub fn text_appearance(background: Background) -> Option<Retained<NSAppearance>> {
-    let light = matches!(background, Background::Color { color } if is_light(color));
     // SAFETY: the names are constants that AppKit initialises before any code
     // of the process runs.
     let name = unsafe {
-        if light {
-            NSAppearanceNameAqua
-        } else {
+        if has_light_text(background) {
             NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
         }
     };
     NSAppearance::appearanceNamed(name)
+}
+
+/// Whether the texts on the background are light, as it is dark.
+pub fn has_light_text(background: Background) -> bool {
+    !matches!(background, Background::Color { color } if is_light(color))
 }
 
 fn is_light(color: Rgb) -> bool {
