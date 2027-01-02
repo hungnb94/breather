@@ -2,6 +2,7 @@ mod actions;
 mod activity;
 mod activity_list;
 mod appearance;
+mod break_edits;
 mod calendar_filter;
 mod chart;
 mod controls;
@@ -44,6 +45,7 @@ use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
 use crate::window;
 use activity::ActivityViews;
+use break_edits::Direction;
 use form::{After, Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
@@ -237,30 +239,27 @@ define_class!(
         #[unsafe(method(addBreak:))]
         fn add_break(&self, _sender: Option<&AnyObject>) {
             let name = self.language().text(Key::NewBreakName);
-            self.change_list(|config| Some(Selection::Break(config.add_break(name))));
+            self.change_list(|config| Some(break_edits::add(config, name)));
         }
 
         #[unsafe(method(duplicateBreak:))]
         fn duplicate_break(&self, _sender: Option<&AnyObject>) {
             let language = self.language();
-            let Selection::Break(id) = self.ivars().selection.get() else {
-                return;
-            };
-            self.change_list(|config| {
-                let name = &config.break_by_id(id)?.name;
-                let name = language.format(Key::BreakCopyName, &[("name", name)]);
-                config.duplicate_break(id, name).map(Selection::Break)
-            });
+            self.change_selected(|config, id| break_edits::duplicate(config, id, language));
         }
 
         #[unsafe(method(moveBreakUp:))]
         fn move_break_up(&self, _sender: Option<&AnyObject>) {
-            self.move_selected(|index| index.checked_sub(1));
+            self.change_selected(|config, id| {
+                break_edits::move_by_one(config, id, Direction::Up)
+            });
         }
 
         #[unsafe(method(moveBreakDown:))]
         fn move_break_down(&self, _sender: Option<&AnyObject>) {
-            self.move_selected(|index| Some(index + 1));
+            self.change_selected(|config, id| {
+                break_edits::move_by_one(config, id, Direction::Down)
+            });
         }
 
         #[unsafe(method(deleteBreak:))]
@@ -269,11 +268,7 @@ define_class!(
                 return;
             };
             if self.confirm_delete(id) {
-                self.change_list(|config| {
-                    let index = config.breaks.iter().position(|b| b.id == id)?;
-                    config.remove_break(id);
-                    Some(sidebar::after_removal(config, index))
-                });
+                self.change_list(|config| break_edits::delete(config, id));
             }
         }
     }
@@ -324,24 +319,15 @@ impl Controller {
         let (Some(id), Ok(row)) = (dragged.map(BreakId), usize::try_from(row)) else {
             return false;
         };
-        self.change_list(|config| {
-            let from = config.breaks.iter().position(|b| b.id == id)?;
-            let to = sidebar::drop_index(from, row, config.breaks.len());
-            config.move_break(id, to);
-            Some(Selection::Break(id))
-        });
+        self.change_list(|config| break_edits::drop_at(config, id, row));
         true
     }
 
-    fn move_selected(&self, target: impl FnOnce(usize) -> Option<usize>) {
+    fn change_selected(&self, change: impl FnOnce(&mut Config, BreakId) -> Option<Selection>) {
         let Selection::Break(id) = self.ivars().selection.get() else {
             return;
         };
-        self.change_list(|config| {
-            let from = config.breaks.iter().position(|b| b.id == id)?;
-            config.move_break(id, target(from)?);
-            Some(Selection::Break(id))
-        });
+        self.change_list(|config| change(config, id));
     }
 
     fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
@@ -959,6 +945,13 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_controller_class_matches_what_its_protocols_declare() {
+        // Registering a class checks every method against its protocol.
+        let _ = Controller::class();
+    }
 
     #[test]
     fn a_value_out_of_range_is_not_applied() {
