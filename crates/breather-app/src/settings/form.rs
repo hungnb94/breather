@@ -672,7 +672,7 @@ impl Part {
     }
 }
 
-fn style_as_note(note: &NSTextField) {
+pub(super) fn style_as_note(note: &NSTextField) {
     note.setFont(Some(&NSFont::systemFontOfSize(
         NSFont::smallSystemFontSize(),
     )));

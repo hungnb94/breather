@@ -352,6 +352,8 @@ messages! {
     OutcomeNaturalBreak: "Natural break", "Nghỉ tự nhiên", "自然休息";
     LogLoading: "Loading…", "Đang đọc…", "正在读取…";
     LogEmpty: "Nothing is logged here.", "Chưa có gì được ghi.", "这里没有记录。";
+    NoActivity: "Your breaks show up here once they are logged.", "Các giờ nghỉ sẽ hiện ở đây sau khi được ghi lại.", "休息记录后会显示在这里。";
+    TurnOnLog: "Turn On Logging", "Bật ghi nhật ký", "开启记录";
     DeleteAllActivity: "Delete All…", "Xóa toàn bộ…", "全部删除…";
     DeleteAllActivityTitle: "Delete all activity?", "Xóa toàn bộ hoạt động?", "删除全部活动记录？";
     DeleteAllActivityDetail: "The log of breaks and the time in apps are deleted and cannot be restored. Today's postpone and skip counts stay.", "Nhật ký giờ nghỉ và thời gian dùng ứng dụng bị xóa và không khôi phục được. Số lần hoãn, bỏ qua hôm nay vẫn giữ.", "休息日志和应用使用时间将被删除且无法恢复。今天的推迟和跳过次数保持不变。";
