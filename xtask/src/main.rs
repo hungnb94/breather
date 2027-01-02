@@ -1,4 +1,5 @@
 mod bundle;
+mod icon;
 mod install;
 mod shortcuts;
 
