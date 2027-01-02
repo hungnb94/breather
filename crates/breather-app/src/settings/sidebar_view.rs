@@ -29,6 +29,7 @@ const LINE_HEIGHT: f64 = 24.0;
 const TWO_LINE_HEIGHT: f64 = 36.0;
 const SYMBOL_WIDTH: f64 = 20.0;
 const CELL_SPACING: f64 = 4.0;
+const BUTTON_SPACING: f64 = 4.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
@@ -322,7 +323,7 @@ impl SidebarView {
     /// every language.
     fn button_row(&self, buttons: &[&NSButton]) -> Retained<NSStackView> {
         let row = NSStackView::new(self.mtm());
-        row.setSpacing(4.0);
+        row.setSpacing(BUTTON_SPACING);
         for button in buttons {
             row.addArrangedSubview(button);
         }
@@ -349,7 +350,7 @@ impl SidebarView {
                 .constraintEqualToAnchor_constant(&list.bottomAnchor(), SIDE_MARGIN),
             lower
                 .topAnchor()
-                .constraintEqualToAnchor_constant(&upper.bottomAnchor(), 4.0),
+                .constraintEqualToAnchor_constant(&upper.bottomAnchor(), BUTTON_SPACING),
             pane.bottomAnchor()
                 .constraintEqualToAnchor_constant(&lower.bottomAnchor(), END_MARGIN),
         ] {
