@@ -327,6 +327,18 @@ impl<'a> Form<'a> {
         self.page.addArrangedSubview(view);
     }
 
+    /// A box of its own for `views` and for the rows added next. Returns it,
+    /// for the caller to hide.
+    pub fn boxed(&mut self, views: &[&NSView]) -> Retained<NSView> {
+        let (container, rows) = group::open(&self.page, None, self.mtm);
+        for view in views {
+            rows.addArrangedSubview(view);
+        }
+        self.group = Some(rows);
+        self.title_above = None;
+        container
+    }
+
     /// A part of the page that `build` fills once the page is shown, at once
     /// if it is in view. `key` names the part from one page to the next.
     pub fn later(&mut self, key: String, build: impl FnOnce(&mut Form<'_>, &Config) + 'static) {
@@ -395,9 +407,9 @@ impl<'a> Form<'a> {
     pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
         let title = (!label.is_empty())
             .then(|| NSTextField::labelWithString(&NSString::from_str(label), self.mtm));
-        let rows = self
-            .group
-            .get_or_insert_with(|| group::open(&self.page, self.title_above.as_deref(), self.mtm));
+        let rows = self.group.get_or_insert_with(|| {
+            group::open(&self.page, self.title_above.as_deref(), self.mtm).1
+        });
         group::row(
             rows,
             title.as_ref().map(|t| -> &NSView { t }),

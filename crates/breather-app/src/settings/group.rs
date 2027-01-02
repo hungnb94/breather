@@ -23,12 +23,13 @@ const SPACING: f64 = 8.0;
 pub const NARROWEST_ROW: f64 = 480.0;
 
 /// A new box at the end of `page`, as wide as the page, which VoiceOver reads
-/// as a group named `title`. Returns the column that takes its rows.
+/// as a group named `title`. Returns the box and the column that takes its
+/// rows.
 pub fn open(
     page: &NSStackView,
     title: Option<&str>,
     mtm: MainThreadMarker,
-) -> Retained<NSStackView> {
+) -> (Retained<NSView>, Retained<NSStackView>) {
     let container = NSView::new(mtm);
     if let Some(title) = title {
         name_as_group(&container, title);
@@ -73,7 +74,7 @@ pub fn open(
             .widthAnchor()
             .constraintEqualToAnchor(&page.widthAnchor()),
     ]);
-    rows
+    (container, rows)
 }
 
 fn name_as_group(view: &NSView, title: &str) {

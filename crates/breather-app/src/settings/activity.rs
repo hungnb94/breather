@@ -7,13 +7,13 @@ use breather_core::engine::Command;
 use breather_core::i18n::{Key, Language};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSStackView, NSTextField, NSView};
+use objc2_app_kit::{NSTextField, NSView};
 use objc2_foundation::NSString;
 
 use super::activity_list::LogList;
 use super::chart::Chart;
 use super::file_picker::pick_destination;
-use super::form::{After, Form, column, style_as_note};
+use super::form::{After, Form, style_as_note};
 use crate::menu_bar::Action;
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
@@ -43,8 +43,11 @@ fn visible(records_empty: bool, apps_empty: bool) -> Visible {
 pub struct ActivityViews {
     chart: Retained<Chart>,
     list: Retained<LogList>,
-    empty: Retained<NSStackView>,
-    buttons: Retained<NSStackView>,
+    /// The boxes around the parts, which are hidden as a whole.
+    empty: Retained<NSView>,
+    chart_box: Retained<NSView>,
+    list_box: Retained<NSView>,
+    buttons: Retained<NSView>,
 }
 
 impl ActivityViews {
@@ -53,8 +56,8 @@ impl ActivityViews {
             self.chart.show(&logged.records, &logged.apps);
             let visible = visible(logged.records.is_empty(), logged.apps.is_empty());
             self.empty.setHidden(!visible.empty);
-            self.chart.view().setHidden(!visible.chart);
-            self.list.view().setHidden(!visible.list);
+            self.chart_box.setHidden(!visible.chart);
+            self.list_box.setHidden(!visible.list);
             self.buttons.setHidden(!visible.buttons);
         }
         self.list.show(log.map(|logged| logged.records));
@@ -84,26 +87,23 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) ->
     );
     form.wrapping_note(Key::AppTimeNote);
     let empty = empty_log(form, config, runtime);
-    form.add(&empty);
     let chart = Chart::new(form.language, form.mtm);
-    form.add(chart.view());
+    let chart_box = form.boxed(&[chart.view()]);
     let list = LogList::new(form.language, form.mtm);
-    form.add(list.view());
+    let list_box = form.boxed(&[list.view()]);
     let buttons = log_buttons(form, runtime);
     ActivityViews {
         chart,
         list,
         empty,
+        chart_box,
+        list_box,
         buttons,
     }
 }
 
 /// Hidden until the log turns out to have nothing.
-fn empty_log(
-    form: &mut Form<'_>,
-    config: &Config,
-    runtime: &Weak<Runtime>,
-) -> Retained<NSStackView> {
+fn empty_log(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> Retained<NSView> {
     let text = NSString::from_str(form.text_of(Key::NoActivity));
     let note = NSTextField::wrappingLabelWithString(&text, form.mtm);
     note.setPreferredMaxLayoutWidth(EMPTY_TEXT_WIDTH);
@@ -123,14 +123,13 @@ fn empty_log(
             config.general.activity.log = true;
         })
     };
-    let view = column(form.mtm);
-    view.addArrangedSubview(&note);
-    view.addArrangedSubview(&button);
+    let view = form.boxed(&[&note]);
+    form.row("", &[&button]);
     view.setHidden(true);
     view
 }
 
-fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) -> Retained<NSStackView> {
+fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) -> Retained<NSView> {
     let (language, mtm) = (form.language, form.mtm);
     let title = form.text_of(Key::ExportActivity);
     let exported = runtime.clone();
@@ -150,12 +149,9 @@ fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) -> Retained<NSStack
             runtime.clear_log();
         }
     });
-    let buttons = NSStackView::new(mtm);
-    for button in [&*export as &NSView, &delete] {
-        buttons.addArrangedSubview(button);
-    }
-    form.add(&buttons);
-    buttons
+    let view = form.boxed(&[]);
+    form.row("", &[&export, &delete]);
+    view
 }
 
 fn confirm_delete_all(language: Language, mtm: MainThreadMarker) -> bool {
