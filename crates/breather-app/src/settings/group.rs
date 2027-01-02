@@ -119,9 +119,10 @@ pub fn disclosure(
     button
 }
 
-/// A row at the end of `rows`: `label` at its start and `views` at its end.
-/// Without a label the views start the row. Views that do not fit side by side
-/// go on more lines.
+/// A row at the end of `rows`: `label` at its start and `views` at its end,
+/// where every control stands, also a button without a label. Only what is read
+/// or ticked in a list, such as a note or a checkbox without a label, starts
+/// the row. Views that do not fit side by side go on more lines.
 pub fn row(
     rows: &NSStackView,
     label: Option<&NSView>,
@@ -130,6 +131,7 @@ pub fn row(
 ) -> Retained<NSStackView> {
     let row = NSStackView::new(mtm);
     row.setSpacing(SPACING);
+    let at_end = label.is_some() || only_buttons(views);
     let wrapped = wrapped(label, views, mtm);
     // The label stands on the first line of views that take several.
     if wrapped.is_some() {
@@ -137,12 +139,13 @@ pub fn row(
     }
     let wrapped = wrapped.as_ref().map(|column| -> [&NSView; 1] { [column] });
     let views = wrapped.as_ref().map_or(views, |column| column.as_slice());
-    let gravity = match label {
-        Some(label) => {
-            row.addView_inGravity(label, NSStackViewGravity::Leading);
-            NSStackViewGravity::Trailing
-        }
-        None => NSStackViewGravity::Leading,
+    if let Some(label) = label {
+        row.addView_inGravity(label, NSStackViewGravity::Leading);
+    }
+    let gravity = if at_end {
+        NSStackViewGravity::Trailing
+    } else {
+        NSStackViewGravity::Leading
     };
     for view in views {
         row.addView_inGravity(view, gravity);
@@ -152,6 +155,14 @@ pub fn row(
         .widthAnchor()
         .constraintEqualToAnchor(&rows.widthAnchor())]);
     row
+}
+
+/// Push buttons and menus, which have a border, unlike checkboxes.
+fn only_buttons(views: &[&NSView]) -> bool {
+    views.iter().all(|view| {
+        view.downcast_ref::<NSButton>()
+            .is_some_and(NSButton::isBordered)
+    })
 }
 
 fn wrapped(

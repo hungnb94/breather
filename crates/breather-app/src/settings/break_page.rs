@@ -199,9 +199,11 @@ fn preview_row(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
             runtime.preview_break(id);
         }
     });
-    let mut views: Vec<&NSView> = shown.iter().map(PreviewBox::view).collect();
-    views.push(&button);
-    form.row("", &views);
+    // On lines of their own in every language, however long the title.
+    if let Some(preview) = &shown {
+        form.row("", &[preview.view()]);
+    }
+    form.row("", &[&button]);
     form.preview = shown;
 }
 
