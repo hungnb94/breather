@@ -215,8 +215,8 @@ define_class!(
 );
 
 impl SidebarView {
-    /// `target` takes the actions of the
-    /// buttons and keeps the sidebar as long as they are shown.
+    /// `target` takes the actions of the buttons and keeps the sidebar as long
+    /// as they are shown.
     pub fn new(
         target: &AnyObject,
         language: Language,
@@ -589,6 +589,7 @@ fn line(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::ClassType;
 
     #[test]
     fn a_row_is_read_with_its_second_line() {
@@ -603,7 +604,6 @@ mod tests {
         assert_eq!(spoken(&row(None)), "Micro");
         assert_eq!(spoken(&row(Some("15 s"))), "Micro, 15 s");
     }
-    use objc2::ClassType;
 
     #[test]
     fn the_class_matches_what_the_table_declares() {
