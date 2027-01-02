@@ -226,6 +226,27 @@ fn wakeups_are_coarse_when_far_and_every_second_when_near() {
 }
 
 #[test]
+fn a_countdown_shows_every_second_however_long_a_step_takes() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    harness.skip_ahead(600);
+    let mut shown = Vec::new();
+
+    while let Some(Status::OnBreak { remaining, .. }) = {
+        harness.tick();
+        harness.menu.clone().map(|menu| menu.status)
+    } {
+        shown.push(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0));
+        let work = Duration::from_millis(120);
+        harness.now = &harness.now + work;
+        let nap = harness.engine.next_wakeup(&harness.now).unwrap();
+        harness.now = &harness.now + nap;
+    }
+
+    let every: Vec<u64> = (1..=30).rev().collect();
+    assert_eq!(shown, every);
+}
+
+#[test]
 fn a_one_time_break_switches_itself_off_and_is_saved() {
     let mut config = config_of(&[(10, 30)]);
     config.breaks[0].schedule = Schedule::Once {

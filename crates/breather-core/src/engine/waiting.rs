@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use jiff::{Timestamp, ZonedDateTime};
 
-use super::{Button, Effect, Engine, Hold, button, until};
+use super::{Button, COUNTDOWN_STEP, Effect, Engine, Hold, button, until};
 use crate::config::{BreakId, StartMode};
 
 /// This long without input is a good moment.
@@ -33,6 +33,12 @@ pub(super) struct Waiting {
 impl Waiting {
     pub(super) fn shift(&mut self, by: jiff::SignedDuration) {
         self.since = self.since.checked_add(by).unwrap_or(self.since);
+    }
+
+    /// Until the seconds shown of the wait change.
+    pub(super) fn to_next_second(self, now: Timestamp) -> Duration {
+        let into_second = until(self.since, now).subsec_nanos();
+        COUNTDOWN_STEP - Duration::from_nanos(u64::from(into_second))
     }
 
     fn left_of(&self, longest: Duration, now: Timestamp) -> Duration {
