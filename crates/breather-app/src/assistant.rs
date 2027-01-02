@@ -5,13 +5,13 @@ use breather_core::config::{BreakConfig, BreakId, Config, General, Samples};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBox, NSButton, NSControl, NSControlTextEditingDelegate, NSImageScaling,
-    NSImageView, NSStackView, NSTextField, NSTextFieldDelegate, NSView, NSWindow,
+    NSImageView, NSStackView, NSTextField, NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
     NSWindowStyleMask,
 };
-use objc2_foundation::{NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSNotification, NSRect, NSSize, NSString, ns_string};
 
 use crate::runtime::Runtime;
 use crate::settings::form::{After, Binding, Form, Page, fix_width};
@@ -97,6 +97,16 @@ define_class!(
     // SAFETY: every method is optional.
     unsafe impl NSTextFieldDelegate for Controller {}
 
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            if let Some(runtime) = self.ivars().runtime.upgrade() {
+                runtime.assistant_closed();
+            }
+        }
+    }
+
     impl Controller {
         #[unsafe(method(changed:))]
         fn changed(&self, sender: &NSControl) {
@@ -114,7 +124,10 @@ define_class!(
 
         #[unsafe(method(done:))]
         fn done(&self, _sender: Option<&AnyObject>) {
-            let ivars = self.ivars();
+            // An alert about what was chosen runs the events that let go of the
+            // closed assistant.
+            let this = self.retain();
+            let ivars = this.ivars();
             if let Some(window) = ivars.window.get() {
                 window.close();
             }
@@ -298,6 +311,7 @@ impl Assistant {
         let controller: Retained<Controller> = unsafe { msg_send![super(this), init] };
         let window = window::closable(NSSize::ZERO, NSWindowStyleMask::empty(), mtm);
         let window = controller.ivars().window.get_or_init(|| window);
+        window.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
         controller.fill_window();
         window.center();
         Self { controller }

@@ -43,7 +43,7 @@ use objc2_app_kit::{
     NSSegmentedControl, NSSwitch, NSTextFieldDelegate, NSViewController, NSWindow,
     NSWindowDelegate,
 };
-use objc2_foundation::{NSNotification, NSString, NSTimer};
+use objc2_foundation::{NSNotification, NSString, NSTimer, ns_string};
 
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
@@ -134,6 +134,9 @@ define_class!(
         fn window_will_close(&self, _notification: &NSNotification) {
             self.flush();
             self.stop_recording();
+            if let Some(runtime) = self.ivars().runtime.upgrade() {
+                runtime.settings_closed();
+            }
         }
 
         // The user may come back from granting access in System Settings.
@@ -715,12 +718,25 @@ impl Controller {
     }
 }
 
+/// Where the user was in Settings, to open it there again.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    selection: Selection,
+    unfolded: Unfolded,
+}
+
 pub struct Settings {
     controller: Retained<Controller>,
 }
 
 impl Settings {
-    pub fn new(runtime: Weak<Runtime>, language: Language, mtm: MainThreadMarker) -> Self {
+    /// Opens at the first break without a `place`.
+    pub fn new(
+        runtime: Weak<Runtime>,
+        language: Language,
+        place: Option<Place>,
+        mtm: MainThreadMarker,
+    ) -> Self {
         let this = Controller::alloc(mtm).set_ivars(Ivars {
             runtime,
             language: Cell::new(language),
@@ -732,7 +748,9 @@ impl Settings {
         });
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let controller: Retained<Controller> = unsafe { msg_send![super(this), init] };
-        if let Some(config) = controller.config()
+        if let Some(place) = place {
+            controller.ivars().selection.set(place.selection);
+        } else if let Some(config) = controller.config()
             && let Some(first) = sidebar::rows(&config, language)
                 .iter()
                 .find_map(|row| row.selection)
@@ -740,7 +758,26 @@ impl Settings {
             controller.ivars().selection.set(first);
         }
         controller.build_window();
+        if let (Some(place), Some(page)) = (place, controller.ivars().views.page.borrow().as_ref())
+        {
+            page.unfold(place.unfolded);
+        }
         Self { controller }
+    }
+
+    /// Lets go of the window, which takes more memory than the rest of the
+    /// app.
+    pub fn release(&self) -> Place {
+        let controller = &self.controller;
+        controller.stop_filling();
+        if let Some(window) = controller.ivars().views.window.get() {
+            // The next window takes the name while this one may still be there.
+            window.setFrameAutosaveName(ns_string!(""));
+        }
+        Place {
+            selection: controller.ivars().selection.get(),
+            unfolded: controller.unfolded(),
+        }
     }
 
     pub fn is_visible(&self) -> bool {
