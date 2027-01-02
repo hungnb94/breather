@@ -55,7 +55,7 @@ use appearance::BackgroundMarks;
 use break_edits::Direction;
 use filling::{LaterPart, Parts};
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
-use page_host::{PageHost, Shown, Unfolded};
+use page_host::{PageHost, Shown, Stop, Unfolded};
 use preview_box::PreviewBox;
 use recorder::Recorder;
 use sidebar::Selection;
@@ -93,6 +93,8 @@ struct Ivars {
     selection: Cell<Selection>,
     bindings: RefCell<Vec<Rc<Binding>>>,
     typing: Typing,
+    /// The log was asked for and has not come yet.
+    log_asked: Cell<bool>,
     /// What the page shows of the calendars, if it does.
     calendar: RefCell<Option<calendar::Status>>,
     views: Views,
@@ -143,7 +145,9 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
             self.follow_calendar();
-            self.read_shown_log();
+            if !self.ivars().log_asked.get() {
+                self.read_shown_log();
+            }
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -670,6 +674,7 @@ impl Controller {
         if self.ivars().views.log.borrow().is_some()
             && let Some(runtime) = self.ivars().runtime.upgrade()
         {
+            self.ivars().log_asked.set(true);
             runtime.read_log();
         }
     }
@@ -722,7 +727,7 @@ impl Controller {
 #[derive(Debug, Clone, Copy)]
 pub struct Place {
     selection: Selection,
-    unfolded: Unfolded,
+    page: Option<Stop>,
 }
 
 pub struct Settings {
@@ -743,6 +748,7 @@ impl Settings {
             selection: Cell::new(Selection::General),
             bindings: RefCell::default(),
             typing: Typing::default(),
+            log_asked: Cell::new(false),
             calendar: RefCell::default(),
             views: Views::default(),
         });
@@ -758,9 +764,10 @@ impl Settings {
             controller.ivars().selection.set(first);
         }
         controller.build_window();
-        if let (Some(place), Some(page)) = (place, controller.ivars().views.page.borrow().as_ref())
+        if let Some(stop) = place.and_then(|place| place.page)
+            && let Some(page) = controller.ivars().views.page.borrow().as_ref()
         {
-            page.unfold(place.unfolded);
+            page.resume(stop);
         }
         Self { controller }
     }
@@ -776,7 +783,13 @@ impl Settings {
         }
         Place {
             selection: controller.ivars().selection.get(),
-            unfolded: controller.unfolded(),
+            page: controller
+                .ivars()
+                .views
+                .page
+                .borrow()
+                .as_ref()
+                .map(PageHost::stop),
         }
     }
 
@@ -817,6 +830,7 @@ impl Settings {
     }
 
     pub fn log_read(&self, log: ReadLog) {
+        self.controller.ivars().log_asked.set(false);
         let page = self.controller.ivars().views.log.borrow().clone();
         if let Some(page) = page {
             page.show(log);
