@@ -50,6 +50,16 @@ pub struct Loaded {
     pub first_run: bool,
 }
 
+impl Loaded {
+    /// The configuration to start with. On a first run it says that the
+    /// assistant is still to be shown, also after a restart.
+    pub fn into_config(self) -> Config {
+        let mut config = self.config;
+        config.setup_pending |= self.first_run;
+        config
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ConfigStore {
     dir: PathBuf,
@@ -116,6 +126,23 @@ mod tests {
 
         fs::write(dir.path().join(BACKUP), b"not json").unwrap();
         assert!(!store.load().unwrap().first_run);
+    }
+
+    #[test]
+    fn the_setup_of_a_first_run_stays_pending_until_it_was_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        let started = || store.load().unwrap().into_config();
+        let file = || fs::read_to_string(dir.path().join(PRIMARY)).unwrap();
+
+        store.save(&started()).unwrap();
+        let mut config = started();
+        assert!(config.setup_pending);
+
+        config.setup_pending = false;
+        store.save(&config).unwrap();
+        assert!(!started().setup_pending);
+        assert!(!file().contains("setup_pending"));
     }
 
     #[test]

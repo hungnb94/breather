@@ -133,6 +133,9 @@ enum Postponed {
     Length,
     /// A fixed time moved on, which stays a time of day.
     Time,
+    /// Made due by the user after a length of time, which counts down and
+    /// holds outside the active hours too.
+    Asked,
 }
 
 #[derive(Debug, Clone)]
@@ -532,7 +535,8 @@ impl Engine {
             if !self.slots[index].is_due(now.timestamp()) || self.slots[index].pause.is_some() {
                 continue;
             }
-            if !self.config.breaks[index].active_hours.contains(now) {
+            let asked = self.slots[index].postponed == Some(Postponed::Asked);
+            if !asked && !self.config.breaks[index].active_hours.contains(now) {
                 self.schedule(index, now);
                 continue;
             }
@@ -806,10 +810,11 @@ impl Engine {
     }
 
     /// Sets the next due time counted from `now`, and switches off a one-time
-    /// break whose moment has passed.
+    /// break whose moment has passed. Its pause ends with it.
     fn schedule(&mut self, index: usize, now: &ZonedDateTime) {
         if self.set_next_due(index, now) {
             self.config.breaks[index].enabled = false;
+            self.slots[index].pause = None;
             self.unsaved = true;
         }
     }
@@ -1009,7 +1014,7 @@ impl Slot {
 
     /// Whether `due` is a length of time left rather than a time of day.
     fn counts_down(&self, schedule: &Schedule) -> bool {
-        self.postponed == Some(Postponed::Length)
+        matches!(self.postponed, Some(Postponed::Length | Postponed::Asked))
             || matches!(schedule, Schedule::Every { .. } | Schedule::Random { .. })
     }
 

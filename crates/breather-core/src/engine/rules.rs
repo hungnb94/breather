@@ -269,8 +269,9 @@ impl Engine {
     pub(super) fn postpone_by_rule(&mut self, index: usize, minutes: u32, now: &ZonedDateTime) {
         let delay = Span::from_minutes(minutes).duration();
         let slot = &mut self.slots[index];
+        let asked = slot.postponed.filter(|how| *how == Postponed::Asked);
         slot.set_due(now.timestamp().checked_add(delay).ok(), now.timestamp());
-        slot.postponed = Some(Postponed::Time);
+        slot.postponed = asked.or(Some(Postponed::Time));
     }
 }
 

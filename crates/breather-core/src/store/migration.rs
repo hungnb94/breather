@@ -16,8 +16,8 @@ const STEPS: [Step; CONFIG_VERSION as usize] = [
     |_| {},
     // Version 4 adds the random background and themes, which no older file has.
     |_| {},
-    // Version 5 adds the Focus condition, the highest id given out and the menu
-    // bar options, which no older file has.
+    // Version 5 adds the Focus condition, the highest id given out, the menu
+    // bar options and the pending setup, which no older file has.
     |_| {},
 ];
 

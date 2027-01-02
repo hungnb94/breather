@@ -10,14 +10,15 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSCellImagePosition, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAccessibility, NSCellImagePosition, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::NSString;
 
 use crate::rule_text;
 use crate::runtime::Runtime;
 
+const APP_NAME: &str = "Breather";
 const PAUSE_MINUTES: [u64; 4] = [15, 30, 60, 120];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +295,10 @@ impl MenuBar {
         menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
         status_item.setMenu(Some(&menu));
         status_item.setVisible(options.shown);
+        // The icon names the item only while it is shown.
+        if let Some(button) = status_item.button(mtm) {
+            button.setAccessibilityLabel(Some(&NSString::from_str(APP_NAME)));
+        }
         Self {
             mtm,
             status_item,
@@ -414,7 +419,7 @@ fn icon(paused: bool) -> Option<Retained<NSImage>> {
     };
     NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(symbol),
-        Some(&NSString::from_str("Breather")),
+        Some(&NSString::from_str(APP_NAME)),
     )
 }
 

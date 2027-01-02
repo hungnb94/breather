@@ -1,5 +1,6 @@
 mod bundle;
 mod install;
+mod shortcuts;
 
 use std::error::Error;
 use std::path::Path;

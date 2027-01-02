@@ -26,5 +26,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Lint the code behind Shortcuts
+        run: cargo clippy --package breather-app --all-targets --features shortcuts --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Bundle with Shortcuts
+        run: |
+          cargo xtask bundle
+          test -f target/release/Breather.app/Contents/Resources/Metadata.appintents/extract.actionsdata
+          codesign --verify --strict target/release/Breather.app

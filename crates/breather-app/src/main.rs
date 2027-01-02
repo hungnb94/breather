@@ -6,10 +6,11 @@ mod overlay;
 mod rule_text;
 mod runtime;
 mod settings;
+mod shortcuts;
 mod system;
 mod window;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
 
@@ -35,9 +36,6 @@ struct DelegateIvars {
     runtime: Rc<Runtime>,
     /// Shown once the app has finished launching.
     notice: RefCell<Option<Notice>>,
-    /// A first run whose assistant was not shown yet, as a shortcut may have
-    /// started the app, which must not open a window.
-    setup_pending: Cell<bool>,
 }
 
 define_class!(
@@ -82,6 +80,8 @@ define_class!(
 
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
+            // What is asked from now on would not be saved.
+            shortcuts::close();
             self.ivars().runtime.shut_down();
         }
     }
@@ -109,9 +109,10 @@ impl AppDelegate {
 
     /// Returns whether there was a setup to show.
     fn show_pending_setup(&self) -> bool {
-        let pending = self.ivars().setup_pending.take();
+        let runtime = &self.ivars().runtime;
+        let pending = runtime.config().setup_pending;
         if pending {
-            self.ivars().runtime.show_assistant(Purpose::FirstRun);
+            runtime.show_assistant(Purpose::FirstRun);
         }
         pending
     }
@@ -212,6 +213,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     system::show_dock_icon(false, mtm);
     let stores = Stores::in_dir(&dir);
     let Some(loaded) = load(&stores.config, mtm) else {
+        shortcuts::close();
         return Ok(());
     };
     let general = &loaded.config.general;
@@ -219,8 +221,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     system::show_dock_icon(!general.hide_dock_icon, mtm);
     install_main_menu(&app, language, mtm);
 
+    let notice = loaded
+        .notice
+        .as_ref()
+        .map(|notice| Notice::recovered(notice, language));
     let seed = jiff::Timestamp::now().as_nanosecond() as u64;
-    let mut engine = Engine::new(loaded.config, &system::clock::now(), seed);
+    let mut engine = Engine::new(loaded.into_config(), &system::clock::now(), seed);
     match stores.usage.load() {
         Ok(usage) => engine.restore_usage(&usage),
         Err(error) => eprintln!("today's counts cannot be read: {error}"),
@@ -234,16 +240,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         stores.themes.empty()
     });
     let runtime = Runtime::new(engine, stores, library, language);
-    let notice = loaded
-        .notice
-        .as_ref()
-        .map(|notice| Notice::recovered(notice, language));
     let delegate = AppDelegate::new(
         mtm,
         DelegateIvars {
             runtime: Rc::clone(&runtime),
             notice: RefCell::new(notice),
-            setup_pending: Cell::new(loaded.first_run),
         },
     );
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -257,6 +258,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     runtime.watch_system(mtm);
     runtime.register_hotkeys(mtm);
     runtime.tick();
+    let asked = Rc::downgrade(&runtime);
+    shortcuts::open(move |request, reply| {
+        if let Some(runtime) = asked.upgrade() {
+            runtime.asked(request, reply);
+        }
+    });
     app.run();
     runtime.shut_down();
     Ok(())

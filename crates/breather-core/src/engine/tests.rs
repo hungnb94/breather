@@ -663,6 +663,20 @@ fn switching_a_break_off_drops_its_pause() {
 }
 
 #[test]
+fn a_one_time_break_that_is_over_leaves_no_pause_behind() {
+    let mut harness = fixed(Some("2027-01-04T09:30:00"));
+    pause_break(&mut harness, 1, None);
+    harness.skip_ahead(3600);
+    command(&mut harness, Command::Start(BreakId(1)));
+    harness.run(30);
+
+    assert!(!harness.engine.config().breaks[0].enabled);
+    assert_eq!(harness.menu.clone().unwrap().paused, []);
+    set_once(&mut harness, "2027-01-04T11:00:30");
+    assert_eq!(status(&harness), next("a", 3600));
+}
+
+#[test]
 fn a_paused_break_neither_waits_to_start_nor_costs_a_lower_one_its_turn() {
     let mut harness = Harness::new(waiting_config(&[(1, 30)]));
     harness.run(60);
@@ -740,6 +754,50 @@ fn a_break_can_be_made_due_after_any_minutes() {
     command(&mut harness, due(1, 1));
     command(&mut harness, Command::Resume);
     assert_eq!(status(&harness), next("a", 600));
+}
+
+#[test]
+fn a_break_made_due_by_the_user_shows_once_outside_the_active_hours() {
+    let due = Command::DueIn {
+        id: BreakId(1),
+        minutes: 30,
+    };
+    for (active, afterwards) in [(true, next("a", 600)), (false, Status::NothingScheduled)] {
+        let mut config = config_of(&[(10, 30)]);
+        config.breaks[0].active_hours.days = [active; 7];
+        let mut harness = Harness::new(config);
+        command(&mut harness, due);
+
+        let shown = log(&[(1800, "show a"), (1830, "end 1")]);
+        assert_eq!(harness.run(1830), shown, "{active}");
+        assert_eq!(status(&harness), afterwards, "{active}");
+    }
+}
+
+#[test]
+fn a_rule_still_acts_on_a_break_made_due_outside_the_active_hours() {
+    let due = Command::DueIn {
+        id: BreakId(1),
+        minutes: 1,
+    };
+    for (outcome, expected) in [
+        (RuleOutcome::Skip, log(&[])),
+        (
+            RuleOutcome::Postpone { minutes: 2 },
+            log(&[(120, "show a")]),
+        ),
+    ] {
+        let mut config = config_of(&[(10, 30)]);
+        config.breaks[0].active_hours.days = [false; 7];
+        on_full_screen(&mut config, outcome);
+        let mut harness = Harness::new(config);
+        full_screen(&mut harness, true);
+        command(&mut harness, due);
+
+        assert_eq!(harness.run(60), log(&[]));
+        full_screen(&mut harness, false);
+        assert_eq!(harness.run(120), expected);
+    }
 }
 
 #[test]
@@ -906,6 +964,23 @@ fn pauses_and_resets_wait_for_the_break_on_screen_and_a_due_time_for_the_pause()
     let mut harness = Harness::new(config_of(&[(10, 30)]));
     command(&mut harness, Command::Pause(None));
     assert_eq!(respond(&mut harness, due), Err(Refusal::Paused));
+}
+
+#[test]
+fn one_break_is_not_resumed_while_all_are_paused() {
+    let mut harness = Harness::new(config_of(&[(10, 30)]));
+    pause_break(&mut harness, 1, None);
+    command(&mut harness, Command::Pause(Some(Duration::from_secs(60))));
+    let one = Ask::Resume {
+        id: Some(BreakId(1)),
+    };
+
+    assert_eq!(respond(&mut harness, one), Err(Refusal::Paused));
+    harness.run(100);
+    assert_eq!(status(&harness), Status::NothingScheduled);
+
+    assert_eq!(respond(&mut harness, one), Ok(Answer::Done));
+    assert_eq!(harness.run(600), log(&[(600, "show a")]));
 }
 
 #[test]
@@ -1122,6 +1197,29 @@ fn set_clock_forward(harness: &mut Harness, secs: i64) {
     let shift = SignedDuration::from_secs(secs);
     harness.now = harness.now.checked_add(shift).unwrap();
     harness.send(Event::ClockChanged { shift });
+}
+
+#[test]
+fn a_pause_of_one_break_keeps_its_length_when_the_clock_is_set() {
+    for shift in [7200, -7200] {
+        for all in [None, Some(Duration::from_secs(30))] {
+            let mut harness = Harness::new(config_of(&[(10, 30)]));
+            harness.run(100);
+            if all.is_some() {
+                command(&mut harness, Command::Pause(all));
+            }
+            pause_break(&mut harness, 1, Some(60));
+
+            set_clock_forward(&mut harness, shift);
+
+            let paused = &harness.menu.as_ref().unwrap().paused;
+            assert_eq!(paused[0].remaining, Some(Duration::from_secs(60)));
+            harness.run(59);
+            assert_eq!(status(&harness), Status::NothingScheduled);
+            harness.run(1);
+            assert_eq!(status(&harness), next("a", 500), "{shift} {all:?}");
+        }
+    }
 }
 
 #[test]

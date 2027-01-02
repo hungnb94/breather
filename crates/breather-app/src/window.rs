@@ -26,7 +26,6 @@ pub fn closable(
     window
 }
 
-/// Shows the window over those of other apps.
 pub fn bring_to_front(window: &NSWindow, mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).activate();
     window.makeKeyAndOrderFront(None);

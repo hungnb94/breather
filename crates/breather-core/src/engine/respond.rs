@@ -1,15 +1,10 @@
 //! Answers what another app asks, and says why when nothing can be done.
 
-use std::ops::RangeInclusive;
-use std::time::Duration;
-
 use jiff::ZonedDateTime;
 
 use super::{Button, Command, Effect, Engine};
-use crate::ask::{Answer, Ask, BreakStatus, Refusal};
+use crate::ask::{ASKED_MINUTES, Answer, Ask, BreakStatus, Refusal, length_of};
 use crate::config::BreakId;
-
-const ASKED_MINUTES: RangeInclusive<u32> = 1..=7 * 24 * 60;
 
 /// The buttons of the break on screen that can be asked for.
 #[derive(Debug, Clone, Copy)]
@@ -33,7 +28,7 @@ impl Engine {
             Ask::Postpone { minutes } => self.asked_postpone(minutes, now),
             Ask::Skip => self.pressable(Pressed::Skip, now).map(|()| Command::Skip),
             Ask::Pause { id, minutes } => self.asked_pause(id, minutes),
-            Ask::Resume { id } => self.asked_of(id, Command::Resume, Command::ResumeBreak),
+            Ask::Resume { id } => self.asked_resume(id),
             Ask::Reset { id } => self.asked_of(id, Command::Reset, Command::ResetBreak),
             Ask::DueIn { id, minutes } => self.asked_due_in(id, minutes),
         };
@@ -93,9 +88,18 @@ impl Engine {
 
     fn asked_pause(&self, id: Option<BreakId>, minutes: Option<u32>) -> Result<Command, Refusal> {
         minutes.map_or(Ok(()), in_range)?;
-        let length = minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60));
+        let length = minutes.map(length_of);
         let one = |id| Command::PauseBreak { id, length };
         self.asked_of(id, Command::Pause(length), one)
+    }
+
+    /// One break alone cannot go on while all are paused.
+    fn asked_resume(&self, id: Option<BreakId>) -> Result<Command, Refusal> {
+        let command = self.asked_of(id, Command::Resume, Command::ResumeBreak)?;
+        if id.is_some() {
+            self.not_all_paused()?;
+        }
+        Ok(command)
     }
 
     /// `all` without an id, or else what `one` makes of it.
@@ -116,10 +120,15 @@ impl Engine {
         in_range(minutes)?;
         self.usable(id)?;
         self.nothing_on_screen()?;
-        if self.pause.is_some() {
-            return Err(Refusal::Paused);
-        }
+        self.not_all_paused()?;
         Ok(Command::DueIn { id, minutes })
+    }
+
+    fn not_all_paused(&self) -> Result<(), Refusal> {
+        match self.pause {
+            Some(_) => Err(Refusal::Paused),
+            None => Ok(()),
+        }
     }
 
     fn usable(&self, id: BreakId) -> Result<(), Refusal> {

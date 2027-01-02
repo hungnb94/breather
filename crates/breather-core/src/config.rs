@@ -38,6 +38,10 @@ pub struct Config {
     /// id up to this one is given out again. Zero in a file that never said.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub highest_id: u64,
+    /// The assistant of the first run was not shown yet, as a shortcut may
+    /// have started the app, which must not open a window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_pending: bool,
 }
 
 fn is_zero(id: &u64) -> bool {
@@ -178,6 +182,7 @@ impl Default for Config {
             general: General::default(),
             rules: Vec::new(),
             highest_id: 0,
+            setup_pending: false,
         }
     }
 }

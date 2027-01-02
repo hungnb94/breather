@@ -4,11 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::install::copy_tree;
+use crate::shortcuts;
+
 pub const BUNDLE_NAME: &str = "Breather.app";
 const EXECUTABLE: &str = "Breather";
 const BUNDLE_ID: &str = "io.github.hungnb94.breather";
 const URL_SCHEME: &str = "breather";
-const MINIMUM_MACOS: &str = "26.0";
+pub const MINIMUM_MACOS: &str = "26.0";
 
 /// Builds the release binary and wraps it into `Breather.app` next to it.
 pub fn release() -> Result<PathBuf, Box<dyn Error>> {
@@ -17,9 +20,13 @@ pub fn release() -> Result<PathBuf, Box<dyn Error>> {
         .ok_or("xtask has no parent directory")?;
     let target =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = std::path::absolute(target)?;
+    let shortcuts = shortcuts::build(&root.join("shortcuts"), &target.join("shortcuts"))?;
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    run(Command::new(cargo)
+    let mut build = Command::new(cargo);
+    build
         .current_dir(root)
+        .env("MACOSX_DEPLOYMENT_TARGET", MINIMUM_MACOS)
         .args([
             "build",
             "--release",
@@ -27,12 +34,28 @@ pub fn release() -> Result<PathBuf, Box<dyn Error>> {
             "breather-app",
             "--target-dir",
         ])
-        .arg(&target))?;
+        .arg(&target);
+    let metadata = if let Some(shortcuts) = shortcuts {
+        build
+            .args(["--features", "shortcuts"])
+            .env("BREATHER_SHORTCUTS_LIBRARY", shortcuts.library)
+            .env("BREATHER_SWIFT_FOLDERS", shortcuts.swift_folders);
+        Some(shortcuts.metadata)
+    } else {
+        println!("No Shortcuts actions and no Focus filter in this build: they need Xcode.");
+        None
+    };
+    run(&mut build)?;
     let release = target.join("release");
-    bundle(&release.join("breather"), &release)
+    bundle(&release.join("breather"), metadata.as_deref(), &release)
 }
 
-pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>> {
+/// `metadata` tells macOS which actions the binary has.
+pub fn bundle(
+    binary: &Path,
+    metadata: Option<&Path>,
+    directory: &Path,
+) -> Result<PathBuf, Box<dyn Error>> {
     let app = directory.join(BUNDLE_NAME);
     if app.exists() {
         fs::remove_dir_all(&app)?;
@@ -42,10 +65,18 @@ pub fn bundle(binary: &Path, directory: &Path) -> Result<PathBuf, Box<dyn Error>
     fs::create_dir_all(&executables)?;
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
+    let resources = contents.join("Resources");
     for reasons in &REASONS {
-        let folder = contents.join(format!("Resources/{}.lproj", reasons.language));
+        let folder = resources.join(format!("{}.lproj", reasons.language));
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("InfoPlist.strings"), info_strings(reasons))?;
+    }
+    if let Some(metadata) = metadata {
+        copy_tree(metadata, &resources.join(shortcuts::METADATA))?;
+        for (language, strings) in shortcuts::texts::tables() {
+            let folder = resources.join(format!("{language}.lproj"));
+            fs::write(folder.join("Localizable.strings"), strings)?;
+        }
     }
     run(Command::new("codesign")
         .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
@@ -146,7 +177,7 @@ fn info_plist() -> String {
     )
 }
 
-fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
+pub fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
     let status = command.status()?;
     if status.success() {
         Ok(())
@@ -199,7 +230,7 @@ mod tests {
     fn the_app_says_why_it_reads_calendars_in_every_language() {
         let dir = tempfile::tempdir().unwrap();
 
-        let app = bundle(&std::env::current_exe().unwrap(), dir.path()).unwrap();
+        let app = bundle(&std::env::current_exe().unwrap(), None, dir.path()).unwrap();
 
         assert!(info_plist().contains("<key>NSCalendarsFullAccessUsageDescription</key>"));
         for language in ["en", "vi", "zh-Hans"] {
@@ -217,11 +248,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = std::env::current_exe().unwrap();
 
-        let app = bundle(&binary, dir.path()).unwrap();
+        let metadata = dir.path().join("metadata");
+        fs::create_dir(&metadata).unwrap();
+        fs::write(metadata.join("extract.actionsdata"), "{}").unwrap();
+
+        let app = bundle(&binary, Some(&metadata), dir.path()).unwrap();
         // A second run replaces the first one.
-        bundle(&binary, dir.path()).unwrap();
+        bundle(&binary, Some(&metadata), dir.path()).unwrap();
 
         assert!(app.join("Contents/MacOS/Breather").is_file());
+        assert!(
+            app.join("Contents/Resources/Metadata.appintents/extract.actionsdata")
+                .is_file()
+        );
+        for reasons in &REASONS {
+            let strings = format!("Resources/{}.lproj/Localizable.strings", reasons.language);
+            assert!(app.join("Contents").join(strings).is_file());
+        }
         run(Command::new("codesign")
             .args(["--verify", "--strict"])
             .arg(&app))

@@ -14,7 +14,10 @@ written in Rust and uses the standard AppKit controls.
 - A log of your breaks with statistics, and optionally the time in each app.
 - Actions around a break: sounds, volume, speech, notifications, screen
   flash, scripts and shortcuts.
-- Global keyboard shortcuts and `breather://` URLs.
+- Global keyboard shortcuts, `breather://` URLs and actions for the Shortcuts
+  app.
+- A Focus filter that your rules can follow.
+- A menu bar item that shows as much as you choose.
 - English, Vietnamese and Simplified Chinese.
 - No analytics. Nothing uses the network except a web theme that you add.
 
@@ -44,6 +47,38 @@ This builds a release, signs it ad hoc and puts `Breather.app` in
 `/Applications`. Open it from there. To update, run the same command again,
 then quit Breather and open it again. Your settings are kept.
 
+The command line tools are enough for everything except the actions for
+Shortcuts and the Focus filter. For those, install Xcode from the App Store,
+open it once, select it, and then build:
+
+```sh
+sudo xcode-select --switch /Applications/Xcode.app
+```
+
+Without Xcode the build says that they are missing, and the rest of the app
+works.
+
+### The first time
+
+On its first run Breather opens an assistant: choose the language, whether to
+open at login, and the breaks to start with: Normal (10 minutes every 60
+minutes), Micro (15 seconds every 15 minutes), both or none. Closing it
+without Done keeps both. "Setup Assistant…" under General opens it again; it
+then only adds the breaks you choose and changes none that are there.
+
+## Menu bar
+
+The menu of the menu bar item starts, postpones, skips, pauses and resets
+breaks. It also lists each break that is paused by itself, to resume it. Under
+General choose:
+
+- Whether the item is shown at all. Without it and without the Dock icon, open
+  Breather again from the Finder to get to Settings.
+- Whether it has an icon, and next to it nothing, the time left, or the name
+  and the time left. The icon comes back while there is no time to show, as
+  during a pause.
+- Whether only breaks of 1 minute or longer count for it.
+
 ## Rules
 
 The Rules page of Settings holds rules that act when a break comes due. A
@@ -58,6 +93,7 @@ to: every break or chosen ones.
 | The screen saver is on | The screen saver runs. Breather learns of it when it starts, so one already running when Breather opens is not seen. |
 | A calendar event | A matching event is going on. |
 | A script succeeds | The script exits with 0. |
+| A Focus with Breather is on | A Focus is on whose Breather filter is switched on. |
 
 | Then | What happens to a break that comes due |
 |---|---|
@@ -81,6 +117,14 @@ has these limits:
 - It gets `BREATHER_EVENT=rule` and no break name, as one answer serves every
   break.
 - It is stopped when Breather quits.
+
+### Focus
+
+To let a rule follow a Focus, open System Settings, Focus, pick one, and under
+Focus Filters add Breather and switch on "Apply the rules for a Focus", which is
+off at first. The condition "A Focus with Breather is on" then holds while that
+Focus is on. No permission is needed. The filter needs a build made with Xcode,
+as described under Install.
 
 ## Calendar
 
@@ -214,6 +258,30 @@ skipping, and pausing or resuming. None is set at first. A shortcut needs
 Command, Option or Control, or a function key. No Accessibility permission
 is needed. While a break is shown, Postpone and Skip act like its buttons.
 
+## Actions for the Shortcuts app
+
+In a build made with Xcode, the Shortcuts app lists these actions under
+Breather:
+
+| Action | What it does |
+|---|---|
+| Start Break | Starts the chosen break, or the next one. |
+| Postpone Break | Postpones the break on screen, or else the next one, by the given minutes. |
+| Skip Break | Skips the break on screen. |
+| Pause Breaks | Pauses one break or all, for the given minutes or until resumed. |
+| Resume Breaks | Resumes one break or all. |
+| Reset Breaks | Counts one break or all again from now. |
+| Set When Break Is Due | Makes a break due after the given minutes, for once also outside its days and hours. |
+| Get Break Status | Gives the name of a break, whether it is switched on, paused or on screen, and when it is due. |
+
+Minutes go from 1 to 10080. A shortcut remembers the break itself, so renaming
+it does no harm. The limits on postponing and skipping and the locked buttons
+hold here too. When an action cannot be done, Shortcuts shows the reason. If
+Breather is not running, macOS starts it in the background, and no window
+opens.
+
+While one break is paused the others go on. Quitting Breather ends a pause.
+
 ## URLs
 
 Other apps and scripts can control Breather, for example with
@@ -266,6 +334,8 @@ cargo xtask bundle   # target/release/Breather.app, without installing
 
 `crates/breather-core` holds the break rules, the configuration file and the
 texts, and does not depend on macOS. `crates/breather-app` is the AppKit app.
+`shortcuts` is the Swift code for Shortcuts and the Focus filter. Only
+`cargo xtask bundle` compiles it, so the other commands need no Swift.
 
 ## License
 

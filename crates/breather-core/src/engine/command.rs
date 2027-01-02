@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::{Button, Effect, Engine, Postponed};
 use crate::activity::Outcome;
+use crate::ask::length_of;
 use crate::config::{BreakId, HotkeyAction, Schedule, Span, Timing};
 use crate::schedule::next_due_within;
 use crate::url::Request;
@@ -33,8 +34,8 @@ pub enum Command {
     ResetBreak(BreakId),
     /// Counts every break again from now.
     Reset,
-    /// The break comes due after this long, whatever its schedule says. It
-    /// uses no postpone.
+    /// The break comes due after this long, whatever its schedule and its
+    /// active hours say. It uses no postpone.
     DueIn {
         id: BreakId,
         minutes: u32,
@@ -58,9 +59,7 @@ impl Engine {
             }
             Request::Postpone => self.command_for(HotkeyAction::Postpone),
             Request::Skip => self.command_for(HotkeyAction::Skip),
-            Request::Pause { minutes } => {
-                Command::Pause(minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60)))
-            }
+            Request::Pause { minutes } => Command::Pause(minutes.map(length_of)),
             Request::Resume => Command::Resume,
             Request::Reset => Command::Reset,
             Request::Settings => return None,
@@ -209,7 +208,7 @@ impl Engine {
         slot.pause = None;
         let due = at.checked_add(Span::from_minutes(minutes).duration()).ok();
         slot.set_due(due, at);
-        slot.postponed = Some(Postponed::Length);
+        slot.postponed = Some(Postponed::Asked);
     }
 
     fn record_postpone(&mut self, index: usize, now: &ZonedDateTime) {

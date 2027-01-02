@@ -34,7 +34,7 @@ pub fn install(bundle: &Path, applications: &Path) -> io::Result<PathBuf> {
     Ok(installed)
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
