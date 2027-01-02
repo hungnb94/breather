@@ -350,11 +350,11 @@ impl Controller {
         };
         let ivars = self.ivars();
         let rows = sidebar::rows(&config, self.language());
-        if !rows
-            .iter()
-            .any(|row| row.selection == ivars.selection.get())
+        let chosen = Some(ivars.selection.get());
+        if !rows.iter().any(|row| row.selection == chosen)
+            && let Some(first) = rows.iter().find_map(|row| row.selection)
         {
-            ivars.selection.set(rows[0].selection);
+            ivars.selection.set(first);
         }
         if let Some(sidebar) = ivars.views.sidebar.borrow().as_ref() {
             sidebar.show(rows, ivars.selection.get());
@@ -526,9 +526,11 @@ impl Settings {
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let controller: Retained<Controller> = unsafe { msg_send![super(this), init] };
         if let Some(config) = controller.config()
-            && let Some(first) = sidebar::rows(&config, language).first()
+            && let Some(first) = sidebar::rows(&config, language)
+                .iter()
+                .find_map(|row| row.selection)
         {
-            controller.ivars().selection.set(first.selection);
+            controller.ivars().selection.set(first);
         }
         controller.build_window();
         controller.reload();

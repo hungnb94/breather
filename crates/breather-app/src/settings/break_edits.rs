@@ -4,7 +4,7 @@
 use breather_core::config::{BreakId, Config};
 use breather_core::i18n::{Key, Language};
 
-use super::sidebar::Selection;
+use super::sidebar::{self, Selection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -49,11 +49,10 @@ fn position(config: &Config, id: BreakId) -> Option<usize> {
     config.breaks.iter().position(|entry| entry.id == id)
 }
 
-/// Where a dragged break ends up when it is dropped above the row `row`. The
-/// rows below the breaks count as the end of the list.
+/// Where a dragged break ends up when it is dropped above the row `row`.
 fn drop_index(from: usize, row: usize, breaks: usize) -> usize {
-    let row = row.min(breaks);
-    if row > from { row - 1 } else { row }
+    let above = sidebar::position_above(row, breaks);
+    if above > from { above - 1 } else { above }
 }
 
 /// What to select after the break at `removed` is gone: the one that moved into
@@ -113,7 +112,7 @@ mod tests {
     fn a_dropped_break_is_moved_and_selected() {
         let mut config = Config::default();
 
-        let selected = drop_at(&mut config, BreakId(1), 2);
+        let selected = drop_at(&mut config, BreakId(1), 3);
 
         assert_eq!(names(&config), ["Micro", "Normal"]);
         assert_eq!(selected, Some(Selection::Break(BreakId(1))));
@@ -122,12 +121,13 @@ mod tests {
 
     #[test]
     fn a_break_lands_above_the_row_it_is_dropped_on() {
-        assert_eq!(drop_index(0, 2, 3), 1);
-        assert_eq!(drop_index(0, 3, 3), 2);
+        assert_eq!(drop_index(0, 3, 3), 1);
         assert_eq!(drop_index(0, 4, 3), 2);
+        assert_eq!(drop_index(0, 5, 3), 2);
+        assert_eq!(drop_index(2, 1, 3), 0);
         assert_eq!(drop_index(2, 0, 3), 0);
-        assert_eq!(drop_index(1, 1, 3), 1);
         assert_eq!(drop_index(1, 2, 3), 1);
+        assert_eq!(drop_index(1, 3, 3), 1);
     }
 
     #[test]

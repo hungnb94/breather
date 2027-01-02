@@ -12,19 +12,37 @@ pub enum Selection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    pub selection: Selection,
+    /// `None` for the title of a group, which cannot be selected.
+    pub selection: Option<Selection>,
     pub title: String,
     /// A break that is switched off.
     pub dimmed: bool,
 }
 
-/// The rows that follow the breaks and stay where they are.
-pub const FIXED_ROWS: usize = 4;
+/// The rows above the first break: the title of their group.
+const ROWS_ABOVE_BREAKS: usize = 1;
 
-/// The breaks in their order, then Themes, Activity, Rules and General.
+/// The place among `breaks` breaks that is above the row `row`. The rows below
+/// the breaks count as the end of the list.
+pub fn position_above(row: usize, breaks: usize) -> usize {
+    row.saturating_sub(ROWS_ABOVE_BREAKS).min(breaks)
+}
+
+/// The row a dragged break is dropped above, when it is dragged over `row`.
+pub fn drop_row(row: usize, breaks: usize) -> usize {
+    position_above(row, breaks) + ROWS_ABOVE_BREAKS
+}
+
+/// The breaks in their order, then Themes, Activity, Rules and General, each
+/// group under its title.
 pub fn rows(config: &Config, language: Language) -> Vec<Row> {
+    let heading = |title| Row {
+        selection: None,
+        title: language.text(title).to_owned(),
+        dimmed: false,
+    };
     let breaks = config.breaks.iter().map(|entry| Row {
-        selection: Selection::Break(entry.id),
+        selection: Some(Selection::Break(entry.id)),
         title: if entry.enabled {
             entry.name.clone()
         } else {
@@ -33,17 +51,21 @@ pub fn rows(config: &Config, language: Language) -> Vec<Row> {
         dimmed: !entry.enabled,
     });
     let page = |selection, title| Row {
-        selection,
+        selection: Some(selection),
         title: language.text(title).to_owned(),
         dimmed: false,
     };
-    let pages: [Row; FIXED_ROWS] = [
+    let pages = [
+        heading(Key::AppGroup),
         page(Selection::Themes, Key::Themes),
         page(Selection::Activity, Key::Activity),
         page(Selection::Rules, Key::Rules),
         page(Selection::General, Key::General),
     ];
-    breaks.chain(pages).collect()
+    std::iter::once(heading(Key::BreakList))
+        .chain(breaks)
+        .chain(pages)
+        .collect()
 }
 
 #[cfg(test)]
@@ -63,13 +85,23 @@ mod tests {
         assert_eq!(
             titles,
             [
+                ("Breaks".to_owned(), false),
                 ("Normal".to_owned(), false),
                 ("Micro (off)".to_owned(), true),
+                ("Breather".to_owned(), false),
                 ("Themes".to_owned(), false),
                 ("Activity".to_owned(), false),
                 ("Rules".to_owned(), false),
                 ("General".to_owned(), false),
             ]
+        );
+    }
+
+    #[test]
+    fn a_dragged_row_stays_among_the_breaks() {
+        assert_eq!(
+            [0, 1, 2, 3, 4, 9].map(|row| drop_row(row, 2)),
+            [1, 1, 2, 3, 3, 3]
         );
     }
 }

@@ -10,7 +10,7 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
-    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags,
+    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags, NSFont,
     NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSTableCellView,
     NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSUpArrowFunctionKey, NSView,
@@ -75,10 +75,13 @@ define_class!(
             _operation: NSTableViewDropOperation,
         ) -> NSDragOperation {
             // Between two breaks, and never below the pages under them.
-            let rows = self.ivars().rows.borrow().len();
-            let breaks = rows.saturating_sub(sidebar::FIXED_ROWS);
-            let row = row.clamp(0, breaks.cast_signed());
-            table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
+            let rows = self.ivars().rows.borrow();
+            let breaks = rows
+                .iter()
+                .filter(|row| matches!(row.selection, Some(Selection::Break(_))))
+                .count();
+            let row = sidebar::drop_row(usize::try_from(row).unwrap_or(0), breaks);
+            table.setDropRow_dropOperation(row.cast_signed(), NSTableViewDropOperation::Above);
             NSDragOperation::Move
         }
 
@@ -107,6 +110,16 @@ define_class!(
             row: isize,
         ) -> Option<Retained<NSView>> {
             self.row_label(row)
+        }
+
+        #[unsafe(method(tableView:isGroupRow:))]
+        fn is_group_row(&self, _table: &NSTableView, row: isize) -> bool {
+            self.selection_at(row).is_none()
+        }
+
+        #[unsafe(method(tableView:shouldSelectRow:))]
+        fn should_select_row(&self, _table: &NSTableView, row: isize) -> bool {
+            self.selection_at(row).is_some()
         }
 
         #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
@@ -157,7 +170,7 @@ impl SidebarView {
 
     /// Fills the list and selects the row of `selection`.
     pub fn show(&self, rows: Vec<Row>, selection: Selection) {
-        let selected = rows.iter().position(|row| row.selection == selection);
+        let selected = rows.iter().position(|row| row.selection == Some(selection));
         let ivars = self.ivars();
         ivars.rows.replace(rows);
         let Some(table) = ivars.table.get() else {
@@ -180,13 +193,16 @@ impl SidebarView {
         let Some(table) = ivars.table.get() else {
             return;
         };
-        let chosen = usize::try_from(table.selectedRow())
-            .ok()
-            .and_then(|row| ivars.rows.borrow().get(row).map(|row| row.selection));
-        if let Some(selection) = chosen {
+        if let Some(selection) = self.selection_at(table.selectedRow()) {
             self.enable_buttons(selection);
             (ivars.on_event)(ListEvent::Chosen(selection));
         }
+    }
+
+    /// `None` for the title of a group and for a row that is not there.
+    fn selection_at(&self, row: isize) -> Option<Selection> {
+        let rows = self.ivars().rows.borrow();
+        rows.get(usize::try_from(row).ok()?)?.selection
     }
 
     fn enable_buttons(&self, selection: Selection) {
@@ -198,8 +214,7 @@ impl SidebarView {
 
     /// Only breaks can be dragged, not the pages under them.
     fn dragged_row(&self, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
-        let rows = self.ivars().rows.borrow();
-        let Selection::Break(id) = rows.get(usize::try_from(row).ok()?)?.selection else {
+        let Selection::Break(id) = self.selection_at(row)? else {
             return None;
         };
         let item = NSPasteboardItem::new();
@@ -226,7 +241,12 @@ impl SidebarView {
         let rows = self.ivars().rows.borrow();
         let row = rows.get(usize::try_from(row).ok()?)?;
         let label = NSTextField::labelWithString(&NSString::from_str(&row.title), self.mtm());
-        if row.dimmed {
+        if row.selection.is_none() {
+            label.setFont(Some(&NSFont::boldSystemFontOfSize(
+                NSFont::smallSystemFontSize(),
+            )));
+        }
+        if row.dimmed || row.selection.is_none() {
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
         Some(centered(&label, self.mtm()))
@@ -274,6 +294,7 @@ impl SidebarView {
         table.addTableColumn(&column);
         table.setHeaderView(None);
         table.setAllowsEmptySelection(false);
+        table.setFloatsGroupRows(false);
         table.setAccessibilityLabel(Some(&NSString::from_str(
             self.ivars().language.text(Key::BreakList),
         )));

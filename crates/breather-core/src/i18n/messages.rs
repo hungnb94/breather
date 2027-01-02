@@ -68,6 +68,7 @@ messages! {
     SettingsTitle: "Breather Settings", "Cài đặt Breather", "Breather 设置";
     General: "General", "Chung", "通用";
     BreakList: "Breaks", "Giờ nghỉ", "休息";
+    AppGroup: "Breather", "Breather", "Breather";
     AddBreak: "Add", "Thêm", "添加";
     Duplicate: "Duplicate", "Nhân bản", "复制";
     Delete: "Delete", "Xóa", "删除";
