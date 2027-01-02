@@ -151,6 +151,11 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     outcome_rows(form, config, rule, &name);
     break_rows(form, config, rule, &name);
 
+    order_buttons(form, config, index, id, &name);
+}
+
+/// Moves the rule up or down, or deletes it.
+fn order_buttons(form: &mut Form<'_>, config: &Config, index: usize, id: RuleId, name: &str) {
     let button = |form: &mut Form<'_>, title: Key, enabled: bool, apply| {
         let title = form.text_of(title);
         form.button(title, &format!("{name}: {title}"), enabled, apply)
