@@ -501,7 +501,7 @@ impl Runtime {
         let language = Language::resolve(choice, &system::preferred_languages());
         self.language.set(language);
         let app = NSApplication::sharedApplication(mtm);
-        crate::install_main_menu(&app, language, mtm);
+        crate::main_menu::install(&app, language, mtm);
         if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
             menu_bar.set_language(language);
         }
