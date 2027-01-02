@@ -1,5 +1,6 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use breather_core::config::{BreakConfig, BreakId, Config, General, Samples};
 use breather_core::i18n::{Key, Language};
@@ -16,6 +17,7 @@ use objc2_foundation::{NSNotification, NSRect, NSSize, NSString, ns_string};
 use crate::runtime::Runtime;
 use crate::settings::form::{After, Binding, Form, Page, fix_width};
 use crate::settings::general::language_popup;
+use crate::system::timer::{self, Repeat};
 use crate::{sample_card, system, window};
 
 const MARGIN: f64 = 20.0;
@@ -127,7 +129,7 @@ define_class!(
             // An alert about what was chosen runs the events that let go of the
             // closed assistant.
             let this = self.retain();
-            let ivars = this.ivars();
+            let ivars = self.ivars();
             if let Some(window) = ivars.window.get() {
                 window.close();
             }
@@ -137,6 +139,10 @@ define_class!(
                     finish(ivars.purpose, &ivars.opened, &chosen, ivars.samples.get(), config);
                 });
             }
+            // AppKit still works with the button once this returns.
+            timer::schedule(self.mtm(), Duration::ZERO, Repeat::Once, move |_| {
+                let _ = &this;
+            });
         }
     }
 );
