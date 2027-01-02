@@ -378,15 +378,7 @@ impl MenuBar {
                     action,
                     enabled,
                 } => {
-                    let added = self.titled(title);
-                    added.setTag(actions.len().cast_signed());
-                    actions.push(*action);
-                    // SAFETY: `chosen:` takes the sending item, and the target
-                    // lives as long as the menu.
-                    unsafe {
-                        added.setTarget(Some(&self.target));
-                        added.setAction(Some(sel!(chosen:)));
-                    }
+                    let added = self.command_item(title, *action, actions);
                     added.setEnabled(*enabled);
                     added
                 }
@@ -402,6 +394,25 @@ impl MenuBar {
             };
             menu.addItem(&added);
         }
+    }
+
+    /// An item that runs `action`, which it keeps at the end of `actions`.
+    fn command_item(
+        &self,
+        title: &str,
+        action: Action,
+        actions: &mut Vec<Action>,
+    ) -> Retained<NSMenuItem> {
+        let added = self.titled(title);
+        added.setTag(actions.len().cast_signed());
+        actions.push(action);
+        // SAFETY: `chosen:` takes the sending item, and the target lives as
+        // long as the menu.
+        unsafe {
+            added.setTarget(Some(&self.target));
+            added.setAction(Some(sel!(chosen:)));
+        }
+        added
     }
 
     fn titled(&self, title: &str) -> Retained<NSMenuItem> {
