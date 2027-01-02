@@ -6,9 +6,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSButton, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel, NSScreen,
-    NSStackView, NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSBackingStoreType, NSButton, NSColor, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel,
+    NSScreen, NSStackView, NSStatusWindowLevel, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSView, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -65,6 +65,8 @@ fn window(mtm: MainThreadMarker) -> Retained<QuietPanel> {
     );
     window.setHidesOnDeactivate(false);
     window.setWorksWhenModal(true);
+    // The name stands in the panel. The title is still set, for VoiceOver.
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window
 }
 
@@ -104,6 +106,9 @@ impl Prompt {
             postpone: button(sel!(postponeAsked:)),
             skip: button(sel!(skipAsked:)),
         };
+        prompt
+            .start
+            .setBezelColor(Some(&NSColor::controlAccentColor()));
         prompt.lay_out(mtm);
         prompt
     }
@@ -179,6 +184,20 @@ impl Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_panel_never_takes_the_keyboard() {
+        // SAFETY: the method reads nothing of the panel, which therefore is
+        // only allocated and then leaked, as a window needs the main thread
+        // to be set up.
+        let takes: bool = unsafe {
+            let panel: *mut AnyObject = msg_send![QuietPanel::class(), alloc];
+            msg_send![panel, canBecomeKeyWindow]
+        };
+
+        assert!(!takes);
+    }
 
     #[test]
     fn the_panel_sits_in_the_top_right_corner() {
