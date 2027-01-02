@@ -2,8 +2,8 @@
 
 use std::rc::Weak;
 
-use breather_core::config::{BreakConfig, BreakOption, Config};
-use breather_core::i18n::Key;
+use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, SettingsMode};
+use breather_core::i18n::{Key, Language};
 
 use super::form::{After, Form};
 use super::{
@@ -64,20 +64,54 @@ pub fn build(
     entry: &BreakConfig,
     runtime: &Weak<Runtime>,
 ) -> EnabledSwitch {
+    let mode = config.general.settings_mode;
     let enabled = name_and_enabled(form, config, entry);
-    for (title, options) in GROUPS {
-        let mut offered = options
-            .iter()
-            .filter(|option| option.is_offered(config, entry.id))
-            .peekable();
-        if offered.peek().is_some() {
-            form.heading(title);
-        }
-        for &option in offered {
+    for (title, options) in groups(config, entry.id, mode) {
+        form.heading(title);
+        for option in options {
             rows(form, option, config, entry, runtime);
         }
     }
+    if let Some(note) = hidden_note(config, entry.id, mode, form.language) {
+        let title = form.text_of(Key::ShowInExpert);
+        let button = form.button(title, title, true, |config| {
+            config.general.settings_mode = SettingsMode::Expert;
+        });
+        form.row(&note, &[&button]);
+    }
     enabled
+}
+
+/// The groups that `mode` shows for the break `id`, each with its options.
+fn groups(config: &Config, id: BreakId, mode: SettingsMode) -> Vec<(Key, Vec<BreakOption>)> {
+    GROUPS
+        .iter()
+        .filter_map(|&(title, options)| {
+            let shown: Vec<_> = options
+                .iter()
+                .copied()
+                .filter(|option| mode == SettingsMode::Expert || option.level() == Level::Basic)
+                .filter(|option| option.is_offered(config, id))
+                .collect();
+            (!shown.is_empty()).then_some((title, shown))
+        })
+        .collect()
+}
+
+/// What Simple says about the changed options it does not show.
+fn hidden_note(
+    config: &Config,
+    id: BreakId,
+    mode: SettingsMode,
+    language: Language,
+) -> Option<String> {
+    let count = config.hidden_changes(id);
+    let key = match (mode, count) {
+        (SettingsMode::Expert, _) | (SettingsMode::Simple, 0) => return None,
+        (SettingsMode::Simple, 1) => Key::OneMoreChanged,
+        (SettingsMode::Simple, _) => Key::MoreChanged,
+    };
+    Some(language.format(key, &[("count", &count.to_string())]))
 }
 
 fn name_and_enabled(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -> EnabledSwitch {
@@ -151,5 +185,64 @@ mod tests {
             assert!(!options[..index].contains(option), "{option:?}");
         }
         assert_eq!(options.len(), 24);
+    }
+
+    #[test]
+    fn simple_shows_only_the_basic_options() {
+        let config = Config::default();
+
+        let shown: Vec<_> = groups(&config, BreakId(1), SettingsMode::Simple)
+            .into_iter()
+            .flat_map(|(_, options)| options)
+            .collect();
+
+        assert_eq!(
+            shown,
+            [
+                BreakOption::Duration,
+                BreakOption::Repeats,
+                BreakOption::ActiveHours,
+                BreakOption::Background,
+                BreakOption::Themes,
+                BreakOption::ShowPostpone,
+                BreakOption::ShowSkip,
+            ]
+        );
+    }
+
+    #[test]
+    fn expert_leaves_out_what_a_break_cannot_use() {
+        let config = Config::default();
+        let count = |id| {
+            let groups = groups(&config, id, SettingsMode::Expert);
+            groups
+                .iter()
+                .map(|(_, options)| options.len())
+                .sum::<usize>()
+        };
+
+        // The first break has none above it.
+        assert_eq!(count(BreakId(1)), 22);
+        assert_eq!(count(BreakId(2)), 24);
+    }
+
+    #[test]
+    fn only_simple_counts_the_changed_options_it_hides() {
+        let mut config = Config::default();
+        let note = |config: &Config, mode| hidden_note(config, BreakId(1), mode, Language::English);
+        assert_eq!(note(&config, SettingsMode::Simple), None);
+
+        config.breaks[0].show_counts = true;
+        assert_eq!(
+            note(&config, SettingsMode::Simple).as_deref(),
+            Some("1 more option is changed")
+        );
+
+        config.breaks[0].stay_until_ended = true;
+        assert_eq!(
+            note(&config, SettingsMode::Simple).as_deref(),
+            Some("2 more options are changed")
+        );
+        assert_eq!(note(&config, SettingsMode::Expert), None);
     }
 }
