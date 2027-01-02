@@ -13,8 +13,8 @@ use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl, NSControlStateValue,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSFont, NSImage, NSLayoutAttribute, NSPopUpButton, NSSegmentSwitchTracking,
-    NSSegmentedControl, NSSlider, NSStackView, NSSwitch, NSTextField, NSTextFieldDelegate,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSSegmentedControl, NSSlider, NSStackView, NSStackViewGravity, NSSwitch, NSTextField,
+    NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
@@ -325,6 +325,16 @@ impl<'a> Form<'a> {
         self.group = None;
         self.title_above = None;
         self.page.addArrangedSubview(view);
+    }
+
+    /// `view` at the end of a line of its own, outside any box.
+    pub fn footer(&mut self, view: &NSView) {
+        let line = NSStackView::new(self.mtm);
+        line.addView_inGravity(view, NSStackViewGravity::Trailing);
+        self.add(&line);
+        line.widthAnchor()
+            .constraintEqualToAnchor(&self.page.widthAnchor())
+            .setActive(true);
     }
 
     /// A box of its own for `views` and for the rows added next. Returns it,

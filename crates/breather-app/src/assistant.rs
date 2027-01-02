@@ -195,7 +195,7 @@ impl Controller {
         } else {
             Key::ReopenFromFinder
         });
-        form.row("", &[&self.done_button(language)]);
+        form.footer(&self.done_button(language));
         form.finish()
     }
 
