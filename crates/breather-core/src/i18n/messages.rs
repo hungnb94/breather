@@ -309,6 +309,8 @@ messages! {
     ThemeReminders: "Reminders", "Lời nhắc", "提醒语";
     BuiltInThemes: "Built in", "Có sẵn", "内置";
     YourThemes: "Your themes", "Của bạn", "我的主题";
+    NoThemes: "No themes of your own yet. Make one from your words, pictures or page.", "Chưa có theme riêng. Hãy tạo theme từ câu chữ, ảnh hoặc trang của bạn.", "还没有自己的主题。可以用你的文字、图片或页面创建一个。";
+    NewTheme: "New Theme…", "Theme mới…", "新建主题…";
     NewTextTheme: "New Text Theme", "Theme chữ mới", "新建文字主题";
     NewThemeName: "My theme", "Theme của tôi", "我的主题";
     ThemeUntitled: "Untitled theme", "Theme chưa đặt tên", "未命名主题";
