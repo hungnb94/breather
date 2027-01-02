@@ -6,7 +6,9 @@ use breather_core::i18n::Key;
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
-use objc2_app_kit::{NSBezierPath, NSButton, NSColor, NSColorWell, NSGradient, NSImage, NSView};
+use objc2_app_kit::{
+    NSAccessibility, NSBezierPath, NSButton, NSColor, NSColorWell, NSGradient, NSImage, NSView,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::form::{Form, edit_break};
@@ -45,18 +47,41 @@ fn colors() -> impl Iterator<Item = (Background, Key)> {
     backgrounds.into_iter().zip(COLOR_NAMES)
 }
 
-/// A row of gradients, and a row of colors with `well`, the free choice.
-pub fn rows(form: &mut Form<'_>, id: BreakId, shown: Background, well: &NSColorWell) {
-    let label = form.text_of(Key::BackgroundGradient);
-    let squares = buttons(form, id, shown, label, gradients());
-    row(form, label, &squares, None);
-    let label = form.text_of(Key::Color);
-    let squares = buttons(form, id, shown, label, colors());
-    row(form, label, &squares, Some(well));
+/// A square and the background it stands for.
+type Square = (Background, Retained<NSButton>);
+
+pub struct Squares(Vec<Square>);
+
+impl Squares {
+    /// Moves the ring to the square of `shown`, if it has one.
+    pub fn show(&self, shown: Background) {
+        for (background, button) in &self.0 {
+            let chosen = *background == shown;
+            if button.isAccessibilitySelected() != chosen {
+                button.setImage(Some(&square(ends(*background), chosen)));
+                button.setAccessibilitySelected(chosen);
+            }
+        }
+    }
 }
 
-fn row(form: &mut Form<'_>, label: &str, buttons: &[Retained<NSButton>], well: Option<&NSView>) {
-    let mut views: Vec<&NSView> = buttons.iter().map(|button| -> &NSView { button }).collect();
+/// A row of gradients, and a row of colors with `well`, the free choice.
+pub fn rows(form: &mut Form<'_>, id: BreakId, shown: Background, well: &NSColorWell) -> Squares {
+    let label = form.text_of(Key::BackgroundGradient);
+    let mut squares = buttons(form, id, shown, label, gradients());
+    row(form, label, &squares, None);
+    let label = form.text_of(Key::Color);
+    let colors = buttons(form, id, shown, label, colors());
+    row(form, label, &colors, Some(well));
+    squares.extend(colors);
+    Squares(squares)
+}
+
+fn row(form: &mut Form<'_>, label: &str, squares: &[Square], well: Option<&NSView>) {
+    let mut views: Vec<&NSView> = squares
+        .iter()
+        .map(|(_, button)| -> &NSView { button })
+        .collect();
     views.extend(well);
     form.row(label, &views);
 }
@@ -67,7 +92,7 @@ fn buttons(
     shown: Background,
     group: &str,
     choices: impl Iterator<Item = (Background, Key)>,
-) -> Vec<Retained<NSButton>> {
+) -> Vec<Square> {
     choices
         .map(|(background, key)| {
             let name = form.text_of(key);
@@ -82,7 +107,7 @@ fn buttons(
                 },
             );
             button.setToolTip(Some(&NSString::from_str(name)));
-            button
+            (background, button)
         })
         .collect()
 }

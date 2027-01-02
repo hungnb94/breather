@@ -3,9 +3,11 @@ use breather_core::config::{
     ScreenScope,
 };
 use breather_core::i18n::Key;
+use objc2::rc::Retained;
+use objc2_app_kit::NSPopUpButton;
 
 use super::form::{Form, edit_break};
-use super::swatches;
+use super::swatches::{self, Squares};
 
 const SCOPES: [ScreenScope; 2] = [ScreenScope::All, ScreenScope::Active];
 
@@ -73,7 +75,21 @@ pub fn cover(form: &mut Form<'_>, entry: &BreakConfig) {
     });
 }
 
-/// The kind of background and what that kind can be set to.
+/// What shows the chosen background and has to follow the color well, which
+/// does not build the page again.
+pub struct BackgroundMarks {
+    kind: Retained<NSPopUpButton>,
+    squares: Squares,
+}
+
+impl BackgroundMarks {
+    pub fn show(&self, background: Background) {
+        self.kind
+            .selectItemAtIndex(kind_of(background).cast_signed());
+        self.squares.show(background);
+    }
+}
+
 pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
     let shown = entry.appearance;
@@ -84,16 +100,13 @@ pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
         form.text_of(Key::BackgroundGradient),
     ];
     let selected = kind_of(shown.background);
-    form.popup(
-        Key::BackgroundKind,
-        &titles,
-        selected,
-        move |kind, config| {
-            edit(config, id, |appearance| {
-                appearance.background = background(appearance.background, kind);
-            });
-        },
-    );
+    let label = form.text_of(Key::BackgroundKind);
+    let popup = form.inline_popup(label, &titles, selected, move |kind, config| {
+        edit(config, id, |appearance| {
+            appearance.background = background(appearance.background, kind);
+        });
+    });
+    form.row(label, &[&popup]);
     let free = match shown.background {
         Background::Color { color } => color,
         Background::Gradient { .. } => DEFAULT_COLOR,
@@ -105,7 +118,11 @@ pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
             appearance.background = Background::Color { color };
         });
     });
-    swatches::rows(form, id, shown.background, &well);
+    let squares = swatches::rows(form, id, shown.background, &well);
+    form.background = Some(BackgroundMarks {
+        kind: popup,
+        squares,
+    });
 }
 
 pub fn opacity(form: &mut Form<'_>, entry: &BreakConfig) {

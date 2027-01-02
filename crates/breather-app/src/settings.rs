@@ -50,6 +50,7 @@ use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
 use crate::window as app_window;
 use activity::ActivityViews;
+use appearance::BackgroundMarks;
 use break_edits::Direction;
 use filling::{LaterPart, Parts};
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
@@ -75,6 +76,7 @@ struct Views {
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
     /// The small preview of the page, which waits for its picture.
     preview: RefCell<Option<PreviewBox>>,
+    background: RefCell<Option<BackgroundMarks>>,
     parts: RefCell<Parts>,
     filling: RefCell<Option<Retained<NSTimer>>>,
     /// What of the Activity page shows the log, while it is shown.
@@ -341,19 +343,24 @@ impl Controller {
             if binding.is_text() {
                 self.show_dragged(binding, &config);
             }
-            self.repaint_preview(&config);
+            self.show_appearance(&config);
         }
     }
 
-    /// Brings the preview up to date on a page that is not built again.
-    fn repaint_preview(&self, config: &Config) {
+    /// Brings what shows the appearance up to date on a page that is not built
+    /// again.
+    fn show_appearance(&self, config: &Config) {
         let Selection::Break(id) = self.ivars().selection.get() else {
             return;
         };
-        if let Some(preview) = self.ivars().views.preview.borrow_mut().as_mut()
-            && let Some(entry) = config.break_by_id(id)
-        {
+        let Some(entry) = config.break_by_id(id) else {
+            return;
+        };
+        if let Some(preview) = self.ivars().views.preview.borrow_mut().as_mut() {
             preview.paint(entry.appearance, self.mtm());
+        }
+        if let Some(marks) = self.ivars().views.background.borrow().as_ref() {
+            marks.show(entry.appearance.background);
         }
     }
 
@@ -512,6 +519,7 @@ impl Controller {
             failures,
             calendar,
             preview,
+            background,
             parts,
         } = form.finish();
         self.ivars().calendar.replace(calendar);
@@ -521,6 +529,7 @@ impl Controller {
         views.enabled.replace(enabled);
         views.failures.replace(failures);
         views.preview.replace(preview);
+        views.background.replace(background);
         if let Some(host) = views.page.borrow().as_ref() {
             host.install(shown, &view, self.mtm(), |scroll, top| {
                 self.fill_in_view(scroll, top);

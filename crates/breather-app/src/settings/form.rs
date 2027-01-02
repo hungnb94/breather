@@ -18,6 +18,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
+use super::appearance::BackgroundMarks;
 use super::filling::LaterPart;
 use super::group;
 use super::lazy_menu::LazyMenu;
@@ -201,6 +202,7 @@ pub struct Page {
     pub calendar: Option<calendar::Status>,
     /// The small preview, on the page of a break that has one.
     pub preview: Option<PreviewBox>,
+    pub background: Option<BackgroundMarks>,
     /// What is still to build.
     pub parts: Vec<LaterPart>,
 }
@@ -222,6 +224,7 @@ pub struct Form<'a> {
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
     pub preview: Option<PreviewBox>,
+    pub background: Option<BackgroundMarks>,
     parts: Vec<LaterPart>,
     /// The tag of the first control, after those the page has already.
     first_tag: usize,
@@ -258,6 +261,7 @@ impl<'a> Form<'a> {
             failures: Vec::new(),
             calendar: None,
             preview: None,
+            background: None,
             parts: Vec::new(),
             first_tag,
         }
@@ -270,6 +274,7 @@ impl<'a> Form<'a> {
             failures: self.failures,
             calendar: self.calendar,
             preview: self.preview,
+            background: self.background,
             parts: self.parts,
         }
     }
