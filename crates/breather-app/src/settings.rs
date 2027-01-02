@@ -12,6 +12,7 @@ pub mod general;
 mod group;
 mod hours;
 mod natural_break;
+mod page_host;
 mod recorder;
 mod rules;
 mod schedule;
@@ -31,8 +32,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate,
     NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags,
-    NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSSwitch,
-    NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSSwitch, NSTableCellView,
+    NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
     NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
@@ -47,32 +48,15 @@ use crate::window;
 use activity::ActivityViews;
 use break_edits::Direction;
 use form::{After, Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
+use page_host::PageHost;
 use recorder::Recorder;
 use sidebar::{Row, Selection};
 
 const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
-const PAGE_SIDE_MARGIN: f64 = 8.0;
-const PAGE_END_MARGIN: f64 = 12.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
-
-define_class!(
-    // SAFETY: `NSView` may be subclassed and `FlippedView` does not implement
-    // `Drop`.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    struct FlippedView;
-
-    impl FlippedView {
-        // Keeps a short page at the top of its scroll view.
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-    }
-);
 
 type EnabledSwitch = Retained<NSSwitch>;
 
@@ -80,7 +64,7 @@ type EnabledSwitch = Retained<NSSwitch>;
 struct Views {
     window: OnceCell<Retained<NSWindow>>,
     table: RefCell<Option<Retained<NSTableView>>>,
-    detail: RefCell<Option<Retained<NSScrollView>>>,
+    page: RefCell<Option<PageHost>>,
     /// The buttons that need a selected break.
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The Enabled switch of the page, which the engine can switch off.
@@ -88,11 +72,8 @@ struct Views {
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
     /// What of the Activity page shows the log, while it is shown.
     log: RefCell<Option<ActivityViews>>,
-    /// Whose page is shown.
-    shown: Cell<Option<Selection>>,
-    /// Kept while the control whose action replaced it still runs.
-    previous_page: RefCell<Option<Retained<NSView>>>,
-    /// The same for the whole content, replaced when the language changes.
+    /// The whole content, replaced when the language changes, kept while the
+    /// control whose action replaced it still runs.
     previous_content: RefCell<Option<Retained<NSView>>>,
 }
 
@@ -562,8 +543,9 @@ impl Controller {
         let views = &self.ivars().views;
         views.enabled.replace(enabled);
         views.failures.replace(failures);
-        let same = views.shown.replace(Some(selection)) == Some(selection);
-        self.install_page(&view, same);
+        if let Some(host) = views.page.borrow().as_ref() {
+            host.install(selection, &view, self.mtm());
+        }
         views.log.replace(log);
         self.read_shown_log();
     }
@@ -584,57 +566,6 @@ impl Controller {
             && runtime.calendar_status() != shown
         {
             self.show_page();
-        }
-    }
-
-    /// With `keep_position` the new page is scrolled like the old one, as it
-    /// shows the same thing.
-    fn install_page(&self, page: &NSStackView, keep_position: bool) {
-        let views = &self.ivars().views;
-        let Some(scroll) = views.detail.borrow().clone() else {
-            return;
-        };
-        // SAFETY: `initWithFrame:` is the initialiser of `NSView`.
-        let document: Retained<FlippedView> = unsafe {
-            msg_send![
-                FlippedView::alloc(self.mtm()),
-                initWithFrame: NSRect::ZERO,
-            ]
-        };
-        document.addSubview(page);
-        document.setTranslatesAutoresizingMaskIntoConstraints(false);
-        page.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let position = scroll.contentView().bounds().origin;
-        views.previous_page.replace(scroll.documentView());
-        scroll.setDocumentView(Some(&document));
-        let clip = scroll.contentView();
-        let pins: [Retained<NSLayoutConstraint>; 7] = [
-            document
-                .leadingAnchor()
-                .constraintEqualToAnchor(&clip.leadingAnchor()),
-            document
-                .topAnchor()
-                .constraintEqualToAnchor(&clip.topAnchor()),
-            document
-                .widthAnchor()
-                .constraintEqualToAnchor(&clip.widthAnchor()),
-            page.leadingAnchor()
-                .constraintEqualToAnchor_constant(&document.leadingAnchor(), PAGE_SIDE_MARGIN),
-            page.topAnchor()
-                .constraintEqualToAnchor_constant(&document.topAnchor(), PAGE_END_MARGIN),
-            document
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&page.trailingAnchor(), PAGE_SIDE_MARGIN),
-            document
-                .bottomAnchor()
-                .constraintEqualToAnchor_constant(&page.bottomAnchor(), PAGE_END_MARGIN),
-        ];
-        for pin in pins {
-            pin.setActive(true);
-        }
-        if keep_position {
-            scroll.layoutSubtreeIfNeeded();
-            document.scrollPoint(position);
         }
     }
 
@@ -667,9 +598,8 @@ impl Controller {
         detail.setDrawsBackground(false);
         content.addSubview(&detail);
         let views = &self.ivars().views;
-        views.detail.replace(Some(detail));
+        views.page.replace(Some(PageHost::new(detail)));
         views.previous_content.replace(window.contentView());
-        views.shown.set(None);
         window.setContentView(Some(&content));
     }
 
