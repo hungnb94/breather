@@ -1,0 +1,93 @@
+name: Release
+
+# Publishes the version of Cargo.toml after every merge. A failed run can be run
+# again: it publishes only what is not published yet.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version and look for its release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sh scripts/package-version.sh < Cargo.toml)"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft | not) | .tag_name')
+          published=false
+          if grep -Fqx "$tag" <<< "$tags"; then
+            published=true
+            released=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+            # Two pull requests with the same new version merge without a conflict.
+            if [ "$released" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag is already the release of $released, so this commit is not released. Open a pull request with the next version."
+              exit 1
+            fi
+            echo "::notice::$tag is already released"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.published == 'false'
+    # Intel for the same reason as in ci.yml. The app is built for every Mac.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo xtask dmg
+      - run: sh scripts/check-dmg.sh target/universal/Breather.dmg
+      - run: cp target/universal/Breather.dmg .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg
+          path: |
+            Breather.dmg
+            install.sh
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmg
+      - name: Publish the release
+        run: |
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft | not) | .tag_name')
+          newest=$(printf '%s\n' "$tags" "$TAG" | sort -V | tail -n 1)
+          latest=false
+          [ "$newest" != "$TAG" ] || latest=true
+          cat > notes.md <<NOTES
+          Install or update with one line in Terminal:
+
+          \`\`\`sh
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          Or download Breather.dmg and [allow it to open](https://github.com/$GITHUB_REPOSITORY#without-terminal). Breather needs macOS 26 or later.
+          NOTES
+          gh release create "$TAG" Breather.dmg install.sh --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Breather ${TAG#v}" \
+            --notes-file notes.md --generate-notes --latest="$latest"

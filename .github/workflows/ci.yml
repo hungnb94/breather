@@ -30,8 +30,28 @@ jobs:
         run: cargo clippy --package breather-app --all-targets --features shortcuts --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Bundle with Shortcuts
+      - name: Build the disk image as a release does
         run: |
-          cargo xtask bundle
-          test -f target/release/Breather.app/Contents/Resources/Metadata.appintents/extract.actionsdata
-          codesign --verify --strict target/release/Breather.app
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo xtask dmg
+          sh scripts/check-dmg.sh target/universal/Breather.dmg
+      - name: Install and update from the disk image
+        # With settings there, the app opens without its setup assistant. On a
+        # runner that one waits forever for its icon.
+        run: |
+          data="$HOME/Library/Application Support/Breather"
+          mkdir -p "$data"
+          cat > "$data/config.json" <<'JSON'
+          {
+            "version": 1,
+            "breaks": [],
+            "general": { "launch_at_login": false, "hide_dock_icon": false, "language": null }
+          }
+          JSON
+          sh scripts/check-install.sh target/universal/Breather.dmg
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install.sh scripts/*.sh

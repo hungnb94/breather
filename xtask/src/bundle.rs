@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::install::copy_tree;
+use crate::shortcuts::Shortcuts;
 use crate::{icon, shortcuts};
 
 pub const BUNDLE_NAME: &str = "Breather.app";
@@ -13,15 +14,89 @@ const BUNDLE_ID: &str = "io.github.hungnb94.breather";
 const URL_SCHEME: &str = "breather";
 pub const MINIMUM_MACOS: &str = "26.0";
 
-/// Builds the release binary and wraps it into `Breather.app` next to it.
+/// A processor the app can be built for.
+#[derive(Clone, Copy)]
+pub enum Arch {
+    AppleSilicon,
+    Intel,
+}
+
+impl Arch {
+    const ALL: [Self; 2] = [Self::AppleSilicon, Self::Intel];
+    const HOST: Self = if cfg!(target_arch = "aarch64") {
+        Self::AppleSilicon
+    } else {
+        Self::Intel
+    };
+
+    fn rust_target(self) -> &'static str {
+        match self {
+            Self::AppleSilicon => "aarch64-apple-darwin",
+            Self::Intel => "x86_64-apple-darwin",
+        }
+    }
+
+    /// As Swift and `lipo` call it.
+    pub fn apple_name(self) -> &'static str {
+        match self {
+            Self::AppleSilicon => "arm64",
+            Self::Intel => "x86_64",
+        }
+    }
+}
+
+/// Builds the release binary for this Mac and wraps it into `Breather.app` next
+/// to it.
 pub fn release() -> Result<PathBuf, Box<dyn Error>> {
+    let (root, target) = folders()?;
+    let shortcuts = shortcuts::build(
+        &root.join("shortcuts"),
+        &target.join("shortcuts"),
+        &[Arch::HOST],
+    )?;
+    if shortcuts.is_none() {
+        println!("No Shortcuts actions and no Focus filter in this build: they need Xcode.");
+    }
+    run(&mut cargo_build(&root, &target, shortcuts.as_ref()))?;
+    let release = target.join("release");
+    let metadata = shortcuts.as_ref().map(|built| built.metadata.as_path());
+    bundle(&release.join("breather"), metadata, &release)
+}
+
+/// Builds `Breather.app` for every Mac, in a folder of its own. It is the one
+/// that users download, so it is an error when a part of it cannot be built.
+pub fn universal() -> Result<PathBuf, Box<dyn Error>> {
+    let (root, target) = folders()?;
+    let output = target.join("universal");
+    fs::create_dir_all(&output)?;
+    let shortcuts = shortcuts::build(
+        &root.join("shortcuts"),
+        &output.join("shortcuts"),
+        &Arch::ALL,
+    )?
+    .ok_or("the app for every Mac needs Xcode, for its Shortcuts actions")?;
+    let mut build = cargo_build(&root, &target, Some(&shortcuts));
+    for arch in Arch::ALL {
+        build.args(["--target", arch.rust_target()]);
+    }
+    run(&mut build)?;
+    let binaries = Arch::ALL.map(|arch| target.join(arch.rust_target()).join("release/breather"));
+    let binary = output.join("breather");
+    join_archs(&binaries, &binary)?;
+    bundle(&binary, Some(&shortcuts.metadata), &output)
+}
+
+/// The root of the repository and the folder that Cargo builds into.
+fn folders() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("xtask has no parent directory")?;
     let target =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let target = std::path::absolute(target)?;
-    let shortcuts = shortcuts::build(&root.join("shortcuts"), &target.join("shortcuts"))?;
+    Ok((root.to_owned(), std::path::absolute(target)?))
+}
+
+fn cargo_build(root: &Path, target: &Path, shortcuts: Option<&Shortcuts>) -> Command {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);
     build
@@ -34,20 +109,23 @@ pub fn release() -> Result<PathBuf, Box<dyn Error>> {
             "breather-app",
             "--target-dir",
         ])
-        .arg(&target);
-    let metadata = if let Some(shortcuts) = shortcuts {
+        .arg(target);
+    if let Some(shortcuts) = shortcuts {
         build
             .args(["--features", "shortcuts"])
-            .env("BREATHER_SHORTCUTS_LIBRARY", shortcuts.library)
-            .env("BREATHER_SWIFT_FOLDERS", shortcuts.swift_folders);
-        Some(shortcuts.metadata)
-    } else {
-        println!("No Shortcuts actions and no Focus filter in this build: they need Xcode.");
-        None
-    };
-    run(&mut build)?;
-    let release = target.join("release");
-    bundle(&release.join("breather"), metadata.as_deref(), &release)
+            .env("BREATHER_SHORTCUTS_LIBRARY", &shortcuts.library)
+            .env("BREATHER_SWIFT_FOLDERS", &shortcuts.swift_folders);
+    }
+    build
+}
+
+/// Makes one file for several processors out of a file for each.
+pub fn join_archs(files: &[PathBuf], output: &Path) -> Result<(), Box<dyn Error>> {
+    run(Command::new("lipo")
+        .arg("-create")
+        .args(files)
+        .arg("-output")
+        .arg(output))
 }
 
 /// `metadata` tells macOS which actions the binary has.

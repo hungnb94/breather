@@ -25,38 +25,33 @@ It needs macOS 26 or later.
 
 ## Install
 
-1. Install the Xcode command line tools:
-
-   ```sh
-   xcode-select --install
-   ```
-
-2. Install Rust with [rustup](https://rustup.rs):
-
-   ```sh
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   ```
-
-3. In the folder of this repository, build and install the app:
-
-   ```sh
-   cargo xtask install
-   ```
-
-This builds a release with its icon, signs it ad hoc and puts `Breather.app`
-in `/Applications`. Open it from there. To update, run the same command again,
-then quit Breather and open it again. Your settings are kept.
-
-The command line tools are enough for everything except the actions for
-Shortcuts and the Focus filter. For those, install Xcode from the App Store,
-open it once, select it, and then build:
+Open Terminal (press Command+Space, type `Terminal`, press Return), paste this
+line and press Return:
 
 ```sh
-sudo xcode-select --switch /Applications/Xcode.app
+curl -fsSL https://github.com/hungnb94/breather/releases/latest/download/install.sh | sh
 ```
 
-Without Xcode the build says that they are missing, and the rest of the app
-works.
+It downloads the latest [release](https://github.com/hungnb94/breather/releases),
+puts `Breather.app` in `/Applications` and opens it. Nothing else has to be
+installed first. It works on Macs with Apple silicon and with Intel.
+
+To update, run the same line again. It quits Breather, replaces it and opens the
+new version. Your settings are kept. macOS may ask again for permissions you
+gave, such as the one for your calendars.
+
+### Without Terminal
+
+Breather is not registered with Apple, so macOS blocks a copy that you download
+with a browser until you allow it. You do this again for every update.
+
+1. Download [Breather.dmg](https://github.com/hungnb94/breather/releases/latest/download/Breather.dmg),
+   open it and drag Breather to Applications. To update, quit Breather first and
+   replace the old app.
+2. Open Breather from Applications. macOS says that it cannot check the app.
+   Click Done.
+3. Open System Settings, Privacy & Security, scroll down to Security, and click
+   Open Anyway next to Breather. Confirm with your password.
 
 ### The first time
 
@@ -151,8 +146,8 @@ has these limits:
 To let a rule follow a Focus, open System Settings, Focus, pick one, and under
 Focus Filters add Breather and switch on "Apply the rules for a Focus", which is
 off at first. The condition "A Focus with Breather is on" then holds while that
-Focus is on. No permission is needed. The filter needs a build made with Xcode,
-as described under Install.
+Focus is on. No permission is needed. The filter is in every release. If you build
+Breather yourself, it needs Xcode, as described under Development.
 
 ## Calendar
 
@@ -298,8 +293,8 @@ is needed. While a break is shown, Postpone and Skip act like its buttons.
 
 ## Actions for the Shortcuts app
 
-In a build made with Xcode, the Shortcuts app lists these actions under
-Breather:
+The Shortcuts app lists these actions under Breather. If you build Breather
+yourself, they need Xcode, as described under Development.
 
 | Action | What it does |
 |---|---|
@@ -366,17 +361,61 @@ file.
 
 ## Development
 
+To build Breather, install the Xcode command line tools with
+`xcode-select --install` and Rust with [rustup](https://rustup.rs). Then run this
+in the folder of this repository:
+
+```sh
+cargo xtask install
+```
+
+It builds a release, signs it ad hoc and puts `Breather.app` in `/Applications`.
+An app you built yourself opens without the steps in System Settings. If Breather
+is running, quit it and open it again.
+
+The command line tools are enough for everything except the actions for
+Shortcuts and the Focus filter. For those, install Xcode from the App Store,
+open it once, select it, and then build:
+
+```sh
+sudo xcode-select --switch /Applications/Xcode.app
+```
+
+Without Xcode the build says that they are missing, and the rest of the app
+works.
+
+The other commands:
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo xtask bundle   # target/release/Breather.app, without installing
+cargo xtask dmg      # target/universal/Breather.dmg, for every Mac; needs Xcode
 ```
+
+`cargo xtask dmg` also needs both Rust targets:
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 `crates/breather-core` holds the break rules, the configuration file and the
 texts, and does not depend on macOS. `crates/breather-app` is the AppKit app.
 `shortcuts` is the Swift code for Shortcuts and the Focus filter. Only
-`cargo xtask bundle` compiles it, so the other commands need no Swift.
+`cargo xtask` compiles it, so the other commands need no Swift.
+
+### Releases
+
+Every merge into `main` publishes a release, so every pull request sets the next
+version in `Cargo.toml`. Run `cargo check` afterwards and commit `Cargo.lock` too.
+The title of the pull request decides which version is next:
+
+| Title | Next version after 0.2.0 |
+|---|---|
+| `feat: …` | 0.3.0 |
+| `feat!: …`, or `!` after any other type: a breaking change | 0.3.0 or 1.0.0. From 1.0.0 on, the next major version. |
+| `fix: …`, `docs: …`, `ci: …` and the other types | 0.2.1 |
+
+If another pull request is merged first, update your branch and set the version
+again.
 
 ## License
 
