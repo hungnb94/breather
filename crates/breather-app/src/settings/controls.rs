@@ -66,66 +66,78 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Controls)) {
     edit_break(config, id, |entry| change(&mut entry.controls));
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
-    let id = entry.id;
-    let shown = entry.controls;
-    form.heading(Key::ControlsHeading);
-
-    let label = form.text_of(Key::ShowPostpone);
-    form.switch(
-        label,
-        shown.show_postpone,
-        After::Stay,
-        move |on, config| {
-            edit(config, id, |controls| controls.show_postpone = on);
-        },
-    );
-    let label = form.text_of(Key::ShowSkip);
-    form.switch(label, shown.show_skip, After::Stay, move |on, config| {
-        edit(config, id, |controls| controls.show_skip = on);
+/// A switch for one of the choices about a break's screen.
+fn switch(form: &mut Form<'_>, id: BreakId, label: Key, on: bool, set: fn(&mut BreakConfig, bool)) {
+    let label = form.text_of(label);
+    form.switch(label, on, After::Stay, move |on, config| {
+        edit_break(config, id, |entry| set(entry, on));
     });
-    let label = form.text_of(Key::AllowEndEarly);
-    form.switch(
-        label,
-        shown.allow_end_early,
-        After::Stay,
-        move |on, config| {
-            edit(config, id, |controls| controls.allow_end_early = on);
-        },
-    );
-    let label = form.text_of(Key::StayUntilEnded);
-    form.switch(
-        label,
-        entry.stay_until_ended,
-        After::Stay,
-        move |on, config| {
-            edit_break(config, id, |entry| entry.stay_until_ended = on);
-        },
-    );
-    let label = form.text_of(Key::ShowCounts);
-    form.switch(label, entry.show_counts, After::Stay, move |on, config| {
-        edit_break(config, id, |entry| entry.show_counts = on);
-    });
+}
 
+pub fn show_postpone(form: &mut Form<'_>, entry: &BreakConfig) {
+    let on = entry.controls.show_postpone;
+    switch(form, entry.id, Key::ShowPostpone, on, |entry, on| {
+        entry.controls.show_postpone = on;
+    });
+}
+
+pub fn show_skip(form: &mut Form<'_>, entry: &BreakConfig) {
+    let on = entry.controls.show_skip;
+    switch(form, entry.id, Key::ShowSkip, on, |entry, on| {
+        entry.controls.show_skip = on;
+    });
+}
+
+pub fn allow_end_early(form: &mut Form<'_>, entry: &BreakConfig) {
+    let on = entry.controls.allow_end_early;
+    switch(form, entry.id, Key::AllowEndEarly, on, |entry, on| {
+        entry.controls.allow_end_early = on;
+    });
+}
+
+pub fn stay_until_ended(form: &mut Form<'_>, entry: &BreakConfig) {
+    let on = entry.stay_until_ended;
+    switch(form, entry.id, Key::StayUntilEnded, on, |entry, on| {
+        entry.stay_until_ended = on;
+    });
+}
+
+pub fn show_counts(form: &mut Form<'_>, entry: &BreakConfig) {
+    let on = entry.show_counts;
+    switch(form, entry.id, Key::ShowCounts, on, |entry, on| {
+        entry.show_counts = on;
+    });
+}
+
+pub fn postpone_minutes(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     number_field(
         form,
         config,
-        id,
+        entry.id,
         Key::PostponeFor,
         |controls| controls.postpone_minutes,
         |controls, value| controls.postpone_minutes = value,
     );
+}
+
+pub fn lock_seconds(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     number_field(
         form,
         config,
-        id,
+        entry.id,
         Key::LockFor,
         |controls| controls.lock_seconds,
         |controls, value| controls.lock_seconds = value,
     );
+}
 
-    limit_row(form, config, id, Key::PostponeLimit, Action::Postpone);
-    limit_row(form, config, id, Key::SkipLimit, Action::Skip);
+pub fn postpone_limit(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    limit_row(form, config, entry.id, Key::PostponeLimit, Action::Postpone);
+}
+
+/// The last of the limits, followed by what an empty field means.
+pub fn skip_limit(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    limit_row(form, config, entry.id, Key::SkipLimit, Action::Skip);
     form.note(Key::LimitHint);
 }
 

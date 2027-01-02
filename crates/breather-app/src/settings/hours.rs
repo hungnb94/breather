@@ -39,11 +39,9 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut ActiveHours))
     edit_break(config, id, |entry| change(&mut entry.active_hours));
 }
 
-pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
+pub fn rows(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
     let hours = entry.active_hours;
-    form.heading(Key::ActiveHoursHeading);
-
     let days: Vec<_> = DAYS
         .iter()
         .zip(hours.days)

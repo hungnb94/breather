@@ -62,9 +62,8 @@ fn switched(current: &ThemeChoice, offered: &[ThemeId], theme: &ThemeId, on: boo
     }
 }
 
-pub fn section(form: &mut Form<'_>, entry: &BreakConfig, runtime: &Weak<Runtime>) {
+pub fn rows(form: &mut Form<'_>, entry: &BreakConfig, runtime: &Weak<Runtime>) {
     let id = entry.id;
-    form.heading(Key::Themes);
     let offered = match runtime.upgrade() {
         Some(runtime) => offered(form.language, runtime.library().themes()),
         None => offered(form.language, &[]),

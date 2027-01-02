@@ -88,22 +88,25 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Appearance)) 
     edit_break(config, id, |entry| change(&mut entry.appearance));
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+/// The screens that a break covers.
+pub fn cover(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
-    let shown = entry.appearance;
-    form.heading(Key::AppearanceHeading);
-
     let titles = [
         form.text_of(Key::AllScreens),
         form.text_of(Key::ActiveScreen),
     ];
-    let selected = usize::from(shown.screens == ScreenScope::Active);
+    let selected = usize::from(entry.appearance.screens == ScreenScope::Active);
     form.popup(Key::Cover, &titles, selected, move |index, config| {
         if let Some(scope) = SCOPES.get(index) {
             edit(config, id, |appearance| appearance.screens = *scope);
         }
     });
+}
 
+/// The kind of background and what that kind can be set to.
+pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
+    let id = entry.id;
+    let shown = entry.appearance;
     let titles = [
         form.text_of(Key::BackgroundColor),
         form.text_of(Key::BackgroundBlur),
@@ -131,12 +134,22 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     if let Background::Gradient { gradient } = shown.background {
         gradient_popup(form, id, gradient);
     }
+}
 
-    form.percent(Key::Opacity, shown.opacity, move |opacity, config| {
+pub fn opacity(form: &mut Form<'_>, entry: &BreakConfig) {
+    let id = entry.id;
+    let shown = entry.appearance.opacity;
+    form.percent(Key::Opacity, shown, move |opacity, config| {
         edit(config, id, |appearance| appearance.opacity = opacity);
     });
-    fade_field(form, config, id, Key::FadeIn, Fade::In);
-    fade_field(form, config, id, Key::FadeOut, Fade::Out);
+}
+
+pub fn fade_in(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    fade_field(form, config, entry.id, Key::FadeIn, Fade::In);
+}
+
+pub fn fade_out(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    fade_field(form, config, entry.id, Key::FadeOut, Fade::Out);
 }
 
 fn fade_field(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, fade: Fade) {

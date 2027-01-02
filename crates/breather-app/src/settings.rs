@@ -3,6 +3,7 @@ mod activity;
 mod activity_list;
 mod appearance;
 mod break_edits;
+mod break_page;
 mod calendar_filter;
 mod chart;
 mod controls;
@@ -27,7 +28,7 @@ mod window;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-use breather_core::config::{BreakConfig, BreakId, Config};
+use breather_core::config::{BreakId, Config};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -44,7 +45,7 @@ use crate::system::calendar;
 use crate::window as app_window;
 use activity::ActivityViews;
 use break_edits::Direction;
-use form::{After, Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
+use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use page_host::PageHost;
 use recorder::Recorder;
 use sidebar::Selection;
@@ -428,7 +429,7 @@ impl Controller {
         let enabled = match selection {
             Selection::Break(id) => config
                 .break_by_id(id)
-                .map(|entry| break_page(&mut form, &config, entry, &self.ivars().runtime)),
+                .map(|entry| break_page::build(&mut form, &config, entry, &self.ivars().runtime)),
             Selection::Themes => {
                 themes::section(&mut form, &self.ivars().runtime);
                 None
@@ -511,43 +512,6 @@ impl Controller {
         views.previous_content.replace(window.contentView());
         window.setContentView(Some(&content));
     }
-}
-
-fn break_page(
-    form: &mut Form<'_>,
-    config: &Config,
-    entry: &BreakConfig,
-    runtime: &Weak<Runtime>,
-) -> EnabledSwitch {
-    let id = entry.id;
-    let name = form.text_of(Key::Name);
-    let field = form.field(
-        name,
-        240.0,
-        move |config| config.break_by_id(id).map(|entry| entry.name.clone()),
-        config,
-        move |text, config| {
-            config.rename_break(id, text);
-        },
-    );
-    form.row(name, &[&field]);
-    let enabled = form.switch(
-        form.text_of(Key::Enabled),
-        entry.enabled,
-        After::Stay,
-        move |on, config| {
-            config.set_break_enabled(id, on);
-        },
-    );
-    schedule::section(form, config, entry, runtime);
-    hours::section(form, entry);
-    start_mode::section(form, config, entry);
-    appearance::section(form, config, entry);
-    theme_choice::section(form, entry, runtime);
-    controls::section(form, config, entry);
-    natural_break::section(form, config, entry);
-    actions::section(form, config, entry, runtime);
-    enabled
 }
 
 pub struct Settings {
