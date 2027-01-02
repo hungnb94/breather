@@ -36,7 +36,13 @@ jobs:
           cargo xtask dmg
           sh scripts/check-dmg.sh target/universal/Breather.dmg
       - name: Install and update from the disk image
-        run: sh scripts/check-install.sh target/universal/Breather.dmg
+        # With settings of an earlier version the app opens without its setup
+        # assistant. On a runner that one waits forever for its icon.
+        run: |
+          data="$HOME/Library/Application Support/Breather"
+          mkdir -p "$data"
+          cp crates/breather-core/tests/fixtures/config-v5.json "$data/config.json"
+          sh scripts/check-install.sh target/universal/Breather.dmg
 
   shellcheck:
     runs-on: ubuntu-latest

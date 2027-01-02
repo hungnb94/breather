@@ -32,26 +32,34 @@ choose_folder() {
     fi
 }
 
-# Asks the running app to quit, as its menu does, so that it saves its data.
-# Prints how many copies were running.
-ask_to_quit() {
-    osascript -l JavaScript - "$bundle_id" <<'JS'
+# Sends `terminate` or `forceTerminate` to the running app, and prints how many
+# copies were running. The first asks it to quit, as its menu does, so that it
+# saves its data.
+send_to_app() {
+    osascript -l JavaScript - "$bundle_id" "$1" <<'JS'
 ObjC.import("AppKit");
-function run([id]) {
+function run([id, message]) {
     const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id);
-    for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate;
+    for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i)[message];
     return String(apps.count);
 }
 JS
 }
 
-quit_app() {
+# Whether the app is gone within about 10 seconds.
+quits_after() {
     tries=0
-    while [ "$(ask_to_quit)" != 0 ]; do
+    while [ "$(send_to_app "$1")" != 0 ]; do
         tries=$((tries + 1))
-        [ "$tries" -le 20 ] || fail "Breather is still running. Quit it and try again"
+        [ "$tries" -le 20 ] || return 1
         sleep 0.5
     done
+}
+
+quit_app() {
+    quits_after terminate && return
+    echo "Breather does not answer, so it is stopped."
+    quits_after forceTerminate || fail "Breather is still running. Quit it and try again"
 }
 
 clean_up() {

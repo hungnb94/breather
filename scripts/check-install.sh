@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks that install.sh installs and opens the app, and that running it again
-# updates it. It starts Breather and quits a running one, so it is for CI.
+# updates it, also when the app hangs. It starts Breather and quits a running one, so it is for CI.
 #   check-install.sh IMAGE
 set -eu
 
@@ -25,15 +25,28 @@ running() {
     done
 }
 
-sh < install.sh
-first=$(running)
-touch "$installed/left-over"
-sh < install.sh
-second=$(running)
+# Installs again and checks that a new app runs in place of the old one.
+update() {
+    old=$(running)
+    touch "$installed/left-over"
+    sh < install.sh | tee "$root/output"
+    new=$(running)
+    [ "$old" != "$new" ] || fail "the old app still runs"
+    [ ! -e "$installed/left-over" ] || fail "the old app was not replaced"
+    [ "$(ls -A "$BREATHER_DIR")" = Breather.app ] || fail "files were left behind"
+}
 
-[ "$first" != "$second" ] || fail "the old app still runs"
-[ ! -e "$installed/left-over" ] || fail "the old app was not replaced"
-[ "$(ls -A "$BREATHER_DIR")" = Breather.app ] || fail "files were left behind"
+sh < install.sh
+running
+# A moment to finish its launch, so that it can quit by itself.
+sleep 5
+update
+! grep -q "does not answer" "$root/output" || fail "the app did not quit by itself"
+
+kill -STOP "$(running)"
+update
+grep -q "does not answer" "$root/output" || fail "the hung app was not noticed"
+
 pkill -f "$installed/Contents/MacOS/Breather"
 rm -rf "$root"
 echo "installing and updating work"
