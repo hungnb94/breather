@@ -1,6 +1,8 @@
 use breather_core::config::{BreakConfig, BreakId, Config, Controls, Limit};
 use breather_core::i18n::Key;
-use objc2_app_kit::{NSStackView, NSTextField, NSView};
+use objc2_app_kit::{
+    NSLayoutConstraintOrientation, NSLayoutPriorityDefaultHigh, NSStackView, NSTextField, NSView,
+};
 use objc2_foundation::NSString;
 
 use super::form::{After, Form, edit_break};
@@ -194,6 +196,11 @@ fn limit_row(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, acti
         let pair = NSStackView::new(form.mtm);
         pair.addArrangedSubview(&field);
         pair.addArrangedSubview(&unit);
+        // Room that is left stands before the pairs, not between two.
+        pair.setHuggingPriority_forOrientation(
+            NSLayoutPriorityDefaultHigh,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
         pairs.push(pair);
     }
     let views: Vec<&NSView> = pairs.iter().map(|pair| -> &NSView { pair }).collect();

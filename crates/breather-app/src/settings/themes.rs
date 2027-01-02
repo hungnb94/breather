@@ -16,6 +16,9 @@ use super::theme_choice::{BUILT_IN, name_of};
 use crate::notice::Notice;
 use crate::runtime::Runtime;
 
+/// Leaves a sentence on one line with its number and its Remove button.
+const SENTENCE_WIDTH: f64 = 280.0;
+
 /// Runs `act` when the button is pressed.
 fn action(
     form: &mut Form<'_>,
@@ -230,7 +233,7 @@ fn sentence_rows(
         let (id, changed) = (theme.id.clone(), theme.id.clone());
         let field = form.field(
             &format!("{name}: {label}"),
-            320.0,
+            SENTENCE_WIDTH,
             move |_| {
                 let library = shown.upgrade()?;
                 let library = library.library();

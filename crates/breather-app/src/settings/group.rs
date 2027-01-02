@@ -131,6 +131,10 @@ pub fn row(
     let row = NSStackView::new(mtm);
     row.setSpacing(SPACING);
     let wrapped = wrapped(label, views, mtm);
+    // The label stands on the first line of views that take several.
+    if wrapped.is_some() {
+        row.setAlignment(NSLayoutAttribute::FirstBaseline);
+    }
     let wrapped = wrapped.as_ref().map(|column| -> [&NSView; 1] { [column] });
     let views = wrapped.as_ref().map_or(views, |column| column.as_slice());
     let gravity = match label {
@@ -166,9 +170,8 @@ fn wrapped(
         return None;
     }
     let column = column(mtm);
-    if label.is_some() {
-        column.setAlignment(NSLayoutAttribute::Trailing);
-    }
+    // Each line ends where the row does.
+    column.setAlignment(NSLayoutAttribute::Trailing);
     for line in lines {
         let stack = NSStackView::new(mtm);
         stack.setSpacing(SPACING);
