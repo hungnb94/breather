@@ -5,7 +5,7 @@ use std::time::Duration;
 use block2::RcBlock;
 use breather_core::config::{Appearance, Background};
 use breather_core::displays::Overlay;
-use breather_core::engine::{BreakView, Button};
+use breather_core::engine::BreakView;
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
@@ -26,6 +26,7 @@ use super::button::{button, main_button};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
 use super::progress::{Progress, Shape};
+use super::refresh::{set_button, set_text};
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -438,30 +439,27 @@ impl Panel {
 
     pub fn update(&self, view: &BreakView, language: Language) {
         let text = PanelText::new(view, language);
-        let set = |field: &NSTextField, value: &str| {
-            field.setStringValue(&NSString::from_str(value));
-        };
-        set(&self.name, &view.name);
-        set(&self.countdown, &text.countdown);
+        set_text(&self.name, &view.name);
+        set_text(&self.countdown, &text.countdown);
         let duration = Duration::from_secs(u64::from(view.duration.as_secs()));
         self.progress.set_name(language.text(Key::BreakProgress));
         self.progress.set(duration, view.remaining);
-        set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        set_text(&self.lock, text.lock.as_deref().unwrap_or_default());
         // Its line stays once shown, so that the buttons do not move under the
         // pointer when they unlock.
-        if text.lock.is_some() {
+        if text.lock.is_some() && self.lock.isHidden() {
             self.lock.setHidden(false);
         }
-        set(&self.counts, text.counts.as_deref().unwrap_or_default());
-        self.counts.setHidden(text.counts.is_none());
+        set_text(&self.counts, text.counts.as_deref().unwrap_or_default());
+        if self.counts.isHidden() != text.counts.is_none() {
+            self.counts.setHidden(text.counts.is_none());
+        }
         for (button, key, state) in [
             (&self.postpone, Key::Postpone, view.postpone),
             (&self.skip, Key::Skip, view.skip),
             (&self.end_early, Key::EndBreak, view.end_early),
         ] {
-            button.setTitle(&NSString::from_str(language.text(key)));
-            button.setHidden(state == Button::Hidden);
-            button.setEnabled(state == Button::Enabled);
+            set_button(button, language.text(key), state);
         }
     }
 

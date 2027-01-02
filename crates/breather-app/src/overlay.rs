@@ -8,6 +8,7 @@ mod picture;
 mod preview;
 mod progress;
 mod prompt;
+mod refresh;
 mod stage;
 mod web_page;
 
