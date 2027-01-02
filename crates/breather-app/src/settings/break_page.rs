@@ -4,7 +4,6 @@ use std::rc::Weak;
 
 use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, SettingsMode, Tab};
 use breather_core::i18n::{Key, Language};
-use objc2_app_kit::NSView;
 
 use super::form::{After, Form};
 use super::page_host::Unfolded;
