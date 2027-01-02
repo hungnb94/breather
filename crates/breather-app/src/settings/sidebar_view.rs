@@ -10,10 +10,10 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
-    NSDragOperation, NSDraggingInfo, NSFont, NSImage,
-    NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSPasteboardItem,
-    NSPasteboardWriting, NSPopUpButton, NSScrollView, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
-    NSTableViewDropOperation, NSTextField, NSView,
+    NSDragOperation, NSDraggingInfo, NSFont, NSImage, NSImageView, NSLineBreakMode, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSPasteboardItem, NSPasteboardWriting, NSPopUpButton, NSScrollView,
+    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSView,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
