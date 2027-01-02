@@ -18,6 +18,8 @@ const SIZE: f64 = 24.0;
 const CORNER_RADIUS: f64 = 5.0;
 /// The ring around the chosen square, inside it.
 const RING_WIDTH: f64 = 3.0;
+/// A line around each square, without which a dark one is lost in a dark page.
+const OUTLINE_WIDTH: f64 = 1.0;
 
 const GRADIENT_NAMES: [Key; 6] = [
     Key::GradientOcean,
@@ -133,28 +135,29 @@ fn square(ends: [Rgb; 2], chosen: bool) -> Retained<NSImage> {
             gradient.drawInBezierPath_angle(&path, -45.0);
         }
         if chosen {
-            let inside = NSRect::new(
-                NSPoint::new(
-                    bounds.origin.x + RING_WIDTH / 2.0,
-                    bounds.origin.y + RING_WIDTH / 2.0,
-                ),
-                NSSize::new(
-                    bounds.size.width - RING_WIDTH,
-                    bounds.size.height - RING_WIDTH,
-                ),
-            );
-            let ring = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                inside,
-                CORNER_RADIUS,
-                CORNER_RADIUS,
-            );
-            ring.setLineWidth(RING_WIDTH);
-            NSColor::controlAccentColor().setStroke();
-            ring.stroke();
+            frame(bounds, RING_WIDTH, &NSColor::controlAccentColor());
+        } else {
+            frame(bounds, OUTLINE_WIDTH, &NSColor::tertiaryLabelColor());
         }
         Bool::YES
     });
     NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(SIZE, SIZE), false, &draw)
+}
+
+/// A line of `width` along the inside of the square at `bounds`.
+fn frame(bounds: NSRect, width: f64, color: &NSColor) {
+    let inside = NSRect::new(
+        NSPoint::new(bounds.origin.x + width / 2.0, bounds.origin.y + width / 2.0),
+        NSSize::new(bounds.size.width - width, bounds.size.height - width),
+    );
+    let line = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+        inside,
+        CORNER_RADIUS,
+        CORNER_RADIUS,
+    );
+    line.setLineWidth(width);
+    color.setStroke();
+    line.stroke();
 }
 
 #[cfg(test)]
