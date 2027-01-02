@@ -1,6 +1,6 @@
-//! A theme seen on the whole screen, until a click or Escape.
+//! A theme or a break seen on the whole screen, until a click or Escape.
 
-use breather_core::config::{BreakConfig, BreakId};
+use breather_core::config::Appearance;
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::{SIMPLE, Scene, ThemeId};
 use objc2::rc::Retained;
@@ -73,6 +73,14 @@ impl DismissView {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Content<'a> {
+    pub scene: &'a Scene,
+    pub appearance: Appearance,
+    /// Why it is not what was asked for.
+    pub note: Option<&'a str>,
+}
+
 pub struct Preview {
     window: Retained<BreakPanel>,
     stage: Option<Stage>,
@@ -87,14 +95,17 @@ impl Preview {
     /// the window's own event handling.
     pub fn open(
         screen: NSRect,
-        scene: &Scene,
-        note: Option<&str>,
+        content: Content<'_>,
         language: Language,
         dismiss: Box<dyn Fn()>,
         loads: &Loads,
         mtm: MainThreadMarker,
     ) -> Self {
-        let appearance = BreakConfig::normal(BreakId(0)).appearance;
+        let Content {
+            scene,
+            appearance,
+            note,
+        } = content;
         let window = break_window(screen, mtm);
         window.setAppearance(text_appearance(appearance.background).as_deref());
         let bounds = NSRect::new(NSPoint::ZERO, screen.size);

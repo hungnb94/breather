@@ -16,6 +16,9 @@ use super::theme_choice::{BUILT_IN, name_of};
 use crate::notice::Notice;
 use crate::runtime::Runtime;
 
+/// Leaves a sentence on one line with its number and its Remove button.
+const SENTENCE_WIDTH: f64 = 280.0;
+
 /// Runs `act` when the button is pressed.
 fn action(
     form: &mut Form<'_>,
@@ -44,36 +47,80 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
 
     form.heading(Key::YourThemes);
     let library = running.library();
-    for theme in library.themes() {
-        own(form, theme, runtime);
+    let themes = library.themes().iter().map(|theme| theme.id.clone());
+    let unreadable = library.unreadable().iter().cloned();
+    let listed: Vec<ThemeId> = themes.chain(unreadable).collect();
+    if listed.is_empty() {
+        form.wrapping_note(Key::NoThemes);
+        new_theme_menu(form, runtime);
+        return;
     }
-    for id in library.unreadable() {
-        unreadable(form, id, runtime);
+    let last = listed.len() - 1;
+    for (index, id) in listed.into_iter().enumerate() {
+        let runtime = runtime.clone();
+        form.later(format!("theme {id:?}"), move |form, _| {
+            listed_theme(form, &id, &runtime);
+            // These stand in the box of the last theme.
+            if index == last {
+                new_theme_menu(form, &runtime);
+                form.wrapping_note(Key::NetworkNote);
+            }
+        });
     }
-    let title = form.text_of(Key::NewTextTheme);
+}
+
+fn listed_theme(form: &mut Form<'_>, id: &ThemeId, runtime: &Weak<Runtime>) {
+    let Some(running) = runtime.upgrade() else {
+        return;
+    };
+    let library = running.library();
+    match library.get(id) {
+        Some(theme) => own(form, theme, runtime),
+        None => unreadable(form, id, runtime),
+    }
+}
+
+/// The kinds of theme that can be made, in the order of the menu.
+const NEW_THEMES: [Key; 4] = [
+    Key::NewTextTheme,
+    Key::NewPictureTheme,
+    Key::NewPageTheme,
+    Key::NewWebTheme,
+];
+
+fn new_kind(position: usize) -> Option<ThemeKind> {
+    Some(match position {
+        0 => ThemeKind::Text {
+            sentences: vec![String::new()],
+        },
+        1 => ThemeKind::Pictures {
+            files: Vec::new(),
+            fit: PictureFit::Whole,
+        },
+        2 => ThemeKind::Html {
+            folder: String::new(),
+            file: String::new(),
+        },
+        3 => ThemeKind::Web { url: String::new() },
+        _ => return None,
+    })
+}
+
+/// One menu, whose first entry is its title.
+fn new_theme_menu(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
+    let label = form.text_of(Key::NewTheme);
+    let mut titles = vec![label];
+    titles.extend(NEW_THEMES.map(|key| form.text_of(key)));
     let name = form.text_of(Key::NewThemeName);
-    let add_text = action(form, title, title, runtime, move |runtime| {
-        let sentences = vec![String::new()];
-        runtime.create_theme(name, ThemeKind::Text { sentences });
+    let runtime = runtime.clone();
+    let popup = form.inline_popup(label, &titles, 0, move |chosen, _| {
+        if let Some(kind) = chosen.checked_sub(1).and_then(new_kind)
+            && let Some(runtime) = runtime.upgrade()
+        {
+            runtime.create_theme(name, kind);
+        }
     });
-    let title = form.text_of(Key::NewPictureTheme);
-    let add_pictures = action(form, title, title, runtime, move |runtime| {
-        let (files, fit) = (Vec::new(), PictureFit::Whole);
-        runtime.create_theme(name, ThemeKind::Pictures { files, fit });
-    });
-    let title = form.text_of(Key::NewPageTheme);
-    let add_page = action(form, title, title, runtime, move |runtime| {
-        let (folder, file) = (String::new(), String::new());
-        runtime.create_theme(name, ThemeKind::Html { folder, file });
-    });
-    let title = form.text_of(Key::NewWebTheme);
-    let add_site = action(form, title, title, runtime, move |runtime| {
-        let url = String::new();
-        runtime.create_theme(name, ThemeKind::Web { url });
-    });
-    form.row("", &[&add_text, &add_pictures]);
-    form.row("", &[&add_page, &add_site]);
-    form.wrapping_note(Key::NetworkNote);
+    form.row("", &[&popup]);
 }
 
 fn preview_button(
@@ -186,7 +233,7 @@ fn sentence_rows(
         let (id, changed) = (theme.id.clone(), theme.id.clone());
         let field = form.field(
             &format!("{name}: {label}"),
-            320.0,
+            SENTENCE_WIDTH,
             move |_| {
                 let library = shown.upgrade()?;
                 let library = library.library();
@@ -421,6 +468,22 @@ mod tests {
                 sentences: sentences.iter().map(|&s| s.to_owned()).collect(),
             },
         }
+    }
+
+    #[test]
+    fn every_entry_of_the_menu_makes_a_theme_of_its_own_kind() {
+        let kinds: Vec<_> = (0..NEW_THEMES.len()).filter_map(new_kind).collect();
+
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                ThemeKind::Text { .. },
+                ThemeKind::Pictures { .. },
+                ThemeKind::Html { .. },
+                ThemeKind::Web { .. },
+            ]
+        ));
+        assert_eq!(new_kind(NEW_THEMES.len()), None);
     }
 
     #[test]

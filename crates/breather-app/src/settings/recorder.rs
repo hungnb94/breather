@@ -8,7 +8,9 @@ use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSWindow};
+use objc2_app_kit::{
+    NSAccessibility, NSButton, NSEvent, NSEventModifierFlags, NSStackViewGravity, NSWindow,
+};
 use objc2_foundation::NSString;
 
 use super::form::{FailureLine, Form};
@@ -368,7 +370,7 @@ pub fn section(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
             form.mtm,
         );
         recorder.setAccessibilityLabel(Some(&NSString::from_str(label)));
-        row.addArrangedSubview(&recorder);
+        row.addView_inGravity(&recorder, NSStackViewGravity::Trailing);
     }
     form.note(Key::ShortcutHint);
 }

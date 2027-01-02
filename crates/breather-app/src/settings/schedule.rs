@@ -9,7 +9,7 @@ use objc2_app_kit::NSDatePickerElementFlags;
 
 use super::calendar_filter::{self, Owner};
 use super::controls::parse_optional_count;
-use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
+use super::form::{After, Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::runtime::Runtime;
 use crate::system::clock;
 
@@ -101,9 +101,8 @@ fn set_schedule(config: &mut Config, entry: &BreakConfig, schedule: Schedule) {
     edit_break(config, entry.id, |entry| entry.schedule = schedule);
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
+pub fn duration(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let id = entry.id;
-    form.heading(Key::Schedule);
     form.span(
         Key::Duration,
         config,
@@ -112,7 +111,10 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
             edit_break(config, id, |entry| entry.duration = span);
         },
     );
+}
 
+pub fn repeats(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
+    let id = entry.id;
     let zone = clock::now().time_zone().clone();
     let titles = KINDS.map(|key| form.text_of(key));
     form.popup(
@@ -129,14 +131,12 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
     );
 
     match &entry.schedule {
-        Schedule::Every { from, .. } => {
+        Schedule::Every { .. } => {
             interval_field(form, config, entry, Key::Interval, Bound::Interval);
-            anchor_popup(form, entry, *from);
         }
-        Schedule::Random { from, .. } => {
+        Schedule::Random { .. } => {
             interval_field(form, config, entry, Key::AtLeast, Bound::Min);
             interval_field(form, config, entry, Key::AtMost, Bound::Max);
-            anchor_popup(form, entry, *from);
         }
         Schedule::Once { at } => {
             let entry = entry.clone();
@@ -178,14 +178,15 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtim
             calendar_filter::rows(form, config, Owner::Break(id), name, runtime);
         }
     }
-    // The first break has none above it.
-    if config.breaks.first().is_some_and(|first| first.id != id) {
-        upper_rows(form, config, entry);
+}
+
+pub fn count_from(form: &mut Form<'_>, entry: &BreakConfig) {
+    if let Schedule::Every { from, .. } | Schedule::Random { from, .. } = entry.schedule {
+        anchor_popup(form, entry, from);
     }
 }
 
-/// How the break goes by the breaks above it.
-fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+pub fn skip_before_upper(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let id = entry.id;
     let label = form.text_of(Key::SkipBeforeUpper);
     let field = form.number(
@@ -204,15 +205,19 @@ fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     );
     form.row(label, &[&field]);
     form.wrapping_note(Key::SkipBeforeUpperNote);
-    if matches!(
-        entry.schedule,
-        Schedule::Every { .. } | Schedule::Random { .. }
-    ) {
-        let label = form.text_of(Key::RestartAfterUpper);
-        form.checkbox(label, entry.restart_after_upper, move |on, config| {
+}
+
+pub fn restart_after_upper(form: &mut Form<'_>, entry: &BreakConfig) {
+    let id = entry.id;
+    let label = form.text_of(Key::RestartAfterUpper);
+    form.switch(
+        label,
+        entry.restart_after_upper,
+        After::Stay,
+        move |on, config| {
             edit_break(config, id, |entry| entry.restart_after_upper = on);
-        });
-    }
+        },
+    );
 }
 
 #[derive(Debug, Clone, Copy)]

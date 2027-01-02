@@ -1,10 +1,12 @@
 mod actions;
 mod assistant;
+mod main_menu;
 mod menu_bar;
 mod notice;
 mod overlay;
 mod rule_text;
 mod runtime;
+mod sample_card;
 mod settings;
 mod shortcuts;
 mod system;
@@ -18,11 +20,9 @@ use breather_core::engine::Engine;
 use breather_core::i18n::{Key, Language};
 use breather_core::store::{ConfigStore, Loaded};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSApplicationLaunchIsDefaultLaunchKey, NSMenu, NSMenuItem,
-};
+use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSApplicationLaunchIsDefaultLaunchKey};
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSDictionary, NSNotification, NSNumber, NSProcessInfo, NSString,
     NSURL,
@@ -87,6 +87,11 @@ define_class!(
     }
 
     impl AppDelegate {
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&AnyObject>) {
+            self.ivars().runtime.show_settings();
+        }
+
         #[unsafe(method(showRequested:))]
         fn show_requested(&self, _notification: &NSNotification) {
             self.open_again();
@@ -126,53 +131,6 @@ fn opened_by_user(info: Option<&NSDictionary>) -> bool {
     info.and_then(|info| info.objectForKey(key))
         .and_then(|value| value.downcast::<NSNumber>().ok())
         .is_none_or(|is_default| is_default.as_bool())
-}
-
-/// The menu of the app while one of its windows is in front. It carries the
-/// shortcuts for quitting, closing and editing text.
-fn install_main_menu(app: &NSApplication, language: Language, mtm: MainThreadMarker) {
-    let item = |title: Key, action: Sel, key: &str| {
-        // SAFETY: every action is a standard one, which goes to whoever in the
-        // responder chain answers it.
-        unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(language.text(title)),
-                Some(action),
-                &NSString::from_str(key),
-            )
-        }
-    };
-    let main_menu = NSMenu::new(mtm);
-    let add_submenu = |title: &str, items: &[Retained<NSMenuItem>]| {
-        let menu = NSMenu::new(mtm);
-        menu.setTitle(&NSString::from_str(title));
-        for item in items {
-            menu.addItem(item);
-        }
-        let holder = NSMenuItem::new(mtm);
-        holder.setSubmenu(Some(&menu));
-        main_menu.addItem(&holder);
-    };
-    add_submenu(
-        "Breather",
-        &[
-            item(Key::CloseWindow, sel!(performClose:), "w"),
-            item(Key::QuitApp, sel!(terminate:), "q"),
-        ],
-    );
-    add_submenu(
-        language.text(Key::Edit),
-        &[
-            item(Key::Undo, sel!(undo:), "z"),
-            item(Key::Redo, sel!(redo:), "Z"),
-            item(Key::Cut, sel!(cut:), "x"),
-            item(Key::Copy, sel!(copy:), "c"),
-            item(Key::Paste, sel!(paste:), "v"),
-            item(Key::SelectAll, sel!(selectAll:), "a"),
-        ],
-    );
-    app.setMainMenu(Some(&main_menu));
 }
 
 /// Loads the configuration, asking again for as long as it cannot be read.
@@ -219,7 +177,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let general = &loaded.config.general;
     let language = Language::resolve(general.language, &system::preferred_languages());
     system::show_dock_icon(!general.hide_dock_icon, mtm);
-    install_main_menu(&app, language, mtm);
+    main_menu::install(&app, language, mtm);
 
     let notice = loaded
         .notice
@@ -282,7 +240,13 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::runtime::AnyObject;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_delegate_of_the_app_opens_settings_for_the_main_menu() {
+        // Registering the class checks every method against its protocol.
+        assert!(AppDelegate::class().responds_to(sel!(showSettings:)));
+    }
 
     #[test]
     fn a_launch_that_is_not_the_default_one_is_not_the_users() {

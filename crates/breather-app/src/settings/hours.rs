@@ -5,7 +5,7 @@ use jiff::civil;
 use jiff::tz::TimeZone;
 use objc2_app_kit::{NSDatePickerElementFlags, NSView};
 
-use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
+use super::form::{After, Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::system::clock;
 
 const DAYS: [Key; 7] = [
@@ -39,11 +39,9 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut ActiveHours))
     edit_break(config, id, |entry| change(&mut entry.active_hours));
 }
 
-pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
+pub fn rows(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
     let hours = entry.active_hours;
-    form.heading(Key::ActiveHoursHeading);
-
     let days: Vec<_> = DAYS
         .iter()
         .zip(hours.days)
@@ -63,9 +61,14 @@ pub fn section(form: &mut Form<'_>, entry: &BreakConfig) {
     form.row(form.text_of(Key::Days), &views);
 
     let label = form.text_of(Key::LimitHours);
-    form.switch(label, hours.range.is_some(), move |on, config| {
-        edit(config, id, |hours| hours.range = limited(hours.range, on));
-    });
+    form.switch(
+        label,
+        hours.range.is_some(),
+        After::Rebuild,
+        move |on, config| {
+            edit(config, id, |hours| hours.range = limited(hours.range, on));
+        },
+    );
     if let Some(range) = hours.range {
         let zone = clock::now().time_zone().clone();
         time_picker(form, id, Key::From, range.start, End::Start, &zone);

@@ -1,0 +1,126 @@
+{
+  "version": 5,
+  "highest_id": 9,
+  "setup_pending": true,
+  "breaks": [
+    {
+      "id": 7,
+      "name": "Đi bộ",
+      "enabled": false,
+      "duration": 420,
+      "schedule": { "type": "random", "min": 1200, "max": 2400, "from": "break_start" },
+      "active_hours": {
+        "days": [true, false, true, false, true, false, false],
+        "range": { "start": "22:00:00", "end": "06:30:00" }
+      },
+      "appearance": {
+        "screens": "active",
+        "background": { "type": "color", "color": { "red": 1, "green": 2, "blue": 3 } },
+        "opacity": 55,
+        "fade_in_ms": 250,
+        "fade_out_ms": 0
+      },
+      "controls": {
+        "show_postpone": false,
+        "show_skip": false,
+        "allow_end_early": true,
+        "postpone_minutes": 9,
+        "postpone_limit": { "per_break": 1, "per_hour": 2, "per_day": 3 },
+        "skip_limit": { "per_break": 4, "per_hour": null, "per_day": 6 },
+        "lock_seconds": 12
+      },
+      "natural_break": { "type": "count_back" },
+      "actions": [
+        {
+          "id": 4,
+          "timing": { "type": "before_start", "secs": 30 },
+          "kind": {
+            "type": "sound",
+            "source": { "type": "file", "path": "/tmp/gõ.aiff" },
+            "volume": 40,
+            "repeat": true
+          }
+        },
+        {
+          "id": 2,
+          "timing": { "type": "skipped" },
+          "kind": { "type": "script", "path": "/tmp/after.sh" }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "眼睛休息",
+      "enabled": true,
+      "duration": 30,
+      "schedule": { "type": "hourly", "minutes": [5, 35] },
+      "active_hours": { "days": [true, true, true, true, true, true, true], "range": null },
+      "appearance": {
+        "screens": "all",
+        "background": { "type": "random_color" },
+        "opacity": 81,
+        "fade_in_ms": 100,
+        "fade_out_ms": 200
+      },
+      "controls": {
+        "show_postpone": true,
+        "show_skip": false,
+        "allow_end_early": false,
+        "postpone_minutes": 2,
+        "postpone_limit": { "per_break": null, "per_hour": 8, "per_day": null },
+        "skip_limit": { "per_break": null, "per_hour": null, "per_day": null },
+        "lock_seconds": 3
+      },
+      "natural_break": { "type": "pause" },
+      "start": { "type": "ask", "secs": 20 },
+      "stay_until_ended": true,
+      "show_counts": true,
+      "skip_before_upper": 4,
+      "restart_after_upper": true,
+      "themes": { "themes": ["clock", "u1"], "order": "random" }
+    }
+  ],
+  "general": {
+    "launch_at_login": true,
+    "hide_dock_icon": false,
+    "language": "vi",
+    "hotkeys": {
+      "start_next": null,
+      "postpone": null,
+      "skip": {
+        "key_code": 11,
+        "modifiers": { "command": true, "option": false, "control": true, "shift": false },
+        "key": "B"
+      },
+      "pause": null
+    },
+    "activity": { "log": false, "apps": true },
+    "menu_bar": { "shown": true, "icon": false, "value": "name_and_time", "long_breaks_only": true }
+  },
+  "rules": [
+    {
+      "id": 5,
+      "enabled": true,
+      "condition": { "type": "app_in_front", "app": { "bundle_id": "us.zoom.xos", "name": "Zoom" } },
+      "outcome": { "type": "postpone", "minutes": 7 },
+      "breaks": { "type": "only", "breaks": [3] }
+    },
+    {
+      "id": 2,
+      "enabled": false,
+      "condition": {
+        "type": "calendar_event",
+        "filter": { "calendars": ["work"], "keywords": "họp, 会议" }
+      },
+      "outcome": { "type": "rest" },
+      "breaks": { "type": "all" }
+    },
+    {
+      "id": 6,
+      "enabled": true,
+      "condition": { "type": "focus" },
+      "outcome": { "type": "rest" },
+      "breaks": { "type": "all" }
+    }
+  ]
+}

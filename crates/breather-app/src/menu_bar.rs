@@ -39,6 +39,7 @@ pub enum Entry {
     },
     Submenu {
         title: String,
+        symbol: &'static str,
         entries: Vec<Entry>,
     },
     Separator,
@@ -80,6 +81,7 @@ pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Mo
         ));
         entries.push(Entry::Submenu {
             title: text(Key::StartBreak).to_owned(),
+            symbol: "list.bullet",
             entries: view
                 .startable
                 .iter()
@@ -118,6 +120,35 @@ pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Mo
     }
 }
 
+fn symbol_of(entry: &Entry) -> Option<&'static str> {
+    let action = match entry {
+        Entry::Item { action, .. } => *action,
+        Entry::Submenu { symbol, .. } => return Some(symbol),
+        Entry::Info(_) | Entry::Separator => return None,
+    };
+    match action {
+        Action::Engine(command) => match command {
+            Command::StartNext => Some("play.circle"),
+            Command::PostponeNext => Some("clock.arrow.circlepath"),
+            Command::SkipNext => Some("forward.end"),
+            Command::Resume | Command::ResumeBreak(_) => Some("play"),
+            Command::Reset => Some("arrow.counterclockwise"),
+            _ => None,
+        },
+        Action::NewBreak => Some("plus"),
+        Action::Settings => Some("gearshape"),
+        Action::Quit => Some("power"),
+    }
+}
+
+fn key_of(action: Action) -> &'static str {
+    match action {
+        Action::Settings => ",",
+        Action::Quit => "q",
+        Action::Engine(_) | Action::NewBreak => "",
+    }
+}
+
 fn start_item(id: BreakId, name: &str) -> Entry {
     item(name, Action::Engine(Command::Start(id)), true)
 }
@@ -130,6 +161,7 @@ fn pause_or_resume(status: &Status, language: Language) -> Entry {
     let idle = !matches!(status, Status::OnBreak { .. });
     Entry::Submenu {
         title: language.text(Key::Pause).to_owned(),
+        symbol: "pause",
         entries: pause_entries(language, idle),
     }
 }
@@ -378,19 +410,11 @@ impl MenuBar {
                     action,
                     enabled,
                 } => {
-                    let added = self.titled(title);
-                    added.setTag(actions.len().cast_signed());
-                    actions.push(*action);
-                    // SAFETY: `chosen:` takes the sending item, and the target
-                    // lives as long as the menu.
-                    unsafe {
-                        added.setTarget(Some(&self.target));
-                        added.setAction(Some(sel!(chosen:)));
-                    }
+                    let added = self.command_item(title, *action, actions);
                     added.setEnabled(*enabled);
                     added
                 }
-                Entry::Submenu { title, entries } => {
+                Entry::Submenu { title, entries, .. } => {
                     let added = self.titled(title);
                     let submenu = NSMenu::new(self.mtm);
                     submenu.setAutoenablesItems(false);
@@ -400,14 +424,53 @@ impl MenuBar {
                     added
                 }
             };
+            if let Some(symbol) = symbol_of(entry) {
+                added.setImage(symbol_image(symbol).as_deref());
+                keep_image_visible(&added);
+            }
             menu.addItem(&added);
         }
+    }
+
+    /// An item that runs `action`, which it keeps at the end of `actions`.
+    fn command_item(
+        &self,
+        title: &str,
+        action: Action,
+        actions: &mut Vec<Action>,
+    ) -> Retained<NSMenuItem> {
+        let added = self.titled(title);
+        added.setKeyEquivalent(&NSString::from_str(key_of(action)));
+        added.setTag(actions.len().cast_signed());
+        actions.push(action);
+        // SAFETY: `chosen:` takes the sending item, and the target lives as
+        // long as the menu.
+        unsafe {
+            added.setTarget(Some(&self.target));
+            added.setAction(Some(sel!(chosen:)));
+        }
+        added
     }
 
     fn titled(&self, title: &str) -> Retained<NSMenuItem> {
         let added = NSMenuItem::new(self.mtm);
         added.setTitle(&NSString::from_str(title));
         added
+    }
+}
+
+fn symbol_image(symbol: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None)
+}
+
+/// From macOS 27 AppKit hides the images of menu items unless asked not to.
+fn keep_image_visible(item: &NSMenuItem) {
+    // `NSMenuItemImageVisibilityVisible`.
+    const VISIBLE: isize = 1;
+    let setter = sel!(setPreferredImageVisibility:);
+    if item.respondsToSelector(setter) {
+        // SAFETY: the item has the method, which takes an `NSInteger` enum.
+        let _: () = unsafe { msg_send![item, setPreferredImageVisibility: VISIBLE] };
     }
 }
 
@@ -436,7 +499,7 @@ fn update(menu: &NSMenu, entries: &[Entry]) {
                 shown.setTitle(&NSString::from_str(title));
                 shown.setEnabled(*enabled);
             }
-            Entry::Submenu { title, entries } => {
+            Entry::Submenu { title, entries, .. } => {
                 shown.setTitle(&NSString::from_str(title));
                 if let Some(submenu) = shown.submenu() {
                     update(&submenu, entries);
@@ -568,6 +631,39 @@ mod tests {
                 "{title}"
             );
         }
+    }
+
+    #[test]
+    fn every_entry_of_the_menu_itself_has_a_symbol_that_exists() {
+        let mut empty = view(Status::NoBreaks);
+        empty.startable.clear();
+        let mut held = view(Status::Paused { remaining: None });
+        held.paused = vec![PausedBreak {
+            id: BreakId(2),
+            name: "Walk".to_owned(),
+            remaining: None,
+        }];
+
+        for view in [view(next(30)), empty, held] {
+            let shown = model(&view, MenuBarOptions::default(), Language::English);
+            let commands = shown
+                .entries
+                .iter()
+                .filter(|entry| !matches!(entry, Entry::Info(_) | Entry::Separator));
+            for entry in commands {
+                let symbol = symbol_of(entry);
+
+                assert!(symbol.and_then(symbol_image).is_some(), "{entry:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_settings_and_quit_have_keys() {
+        assert_eq!(key_of(Action::Settings), ",");
+        assert_eq!(key_of(Action::Quit), "q");
+        assert_eq!(key_of(Action::NewBreak), "");
+        assert_eq!(key_of(Action::Engine(Command::Reset)), "");
     }
 
     #[test]

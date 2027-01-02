@@ -1,6 +1,7 @@
 //! The Rules page.
 
-use std::rc::Weak;
+use std::cell::LazyCell;
+use std::rc::{Rc, Weak};
 
 use breather_core::config::{
     AppRef, AppliesTo, BreakId, CalendarFilter, Condition, Config, Rule, RuleId, RuleOutcome,
@@ -11,7 +12,7 @@ use objc2_foundation::NSString;
 
 use super::calendar_filter::{self, Owner};
 use super::file_picker::{pick_app, pick_file};
-use super::form::{FailureSource, Form};
+use super::form::{After, FailureSource, Form};
 use crate::rule_text;
 use crate::runtime::Runtime;
 use crate::system::apps;
@@ -28,6 +29,8 @@ const KINDS: [Key; 7] = [
 ];
 const OUTCOMES: [Key; 3] = [Key::OutcomeSkip, Key::OutcomePostpone, Key::OutcomeRest];
 const DEFAULT_POSTPONE_MINUTES: u32 = 5;
+
+type Running = LazyCell<Vec<AppRef>>;
 
 /// A condition of the kind at `position` in `KINDS`.
 fn new_condition(position: usize) -> Option<Condition> {
@@ -101,11 +104,35 @@ fn edit(config: &mut Config, id: RuleId, change: impl FnOnce(&mut Rule)) {
 
 pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     form.heading(Key::Rules);
-    form.wrapping_note(Key::RulesIntro);
-    for (index, rule) in config.rules.iter().enumerate() {
-        one(form, config, index, rule, runtime);
+    if config.rules.is_empty() {
+        form.wrapping_note(Key::NoRules);
+    } else {
+        form.wrapping_note(Key::RulesIntro);
     }
-    add_popup(form);
+    let running: Rc<Running> = Rc::new(LazyCell::new(apps::choosable));
+    for rule in &config.rules {
+        let (id, running, runtime) = (rule.id, Rc::clone(&running), runtime.clone());
+        form.later(format!("rule {}", id.0), move |form, config| {
+            let Some(index) = config.rules.iter().position(|rule| rule.id == id) else {
+                return;
+            };
+            one(
+                form,
+                config,
+                index,
+                &config.rules[index],
+                &running,
+                &runtime,
+            );
+            // Adding stands in the box of the last rule.
+            if index + 1 == config.rules.len() {
+                add_popup(form);
+            }
+        });
+    }
+    if config.rules.is_empty() {
+        add_popup(form);
+    }
 }
 
 fn add_popup(form: &mut Form<'_>) {
@@ -120,7 +147,14 @@ fn add_popup(form: &mut Form<'_>) {
     form.row("", &[&popup]);
 }
 
-fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime: &Weak<Runtime>) {
+fn one(
+    form: &mut Form<'_>,
+    config: &Config,
+    index: usize,
+    rule: &Rule,
+    running: &Running,
+    runtime: &Weak<Runtime>,
+) {
     let id = rule.id;
     let condition = rule_text::condition(&rule.condition, form.language);
     // Sets the controls of one rule apart for VoiceOver.
@@ -128,15 +162,14 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     form.subheading(&name);
 
     let title = form.text_of(Key::Enabled);
-    let enabled = form.inline_checkbox(title, rule.enabled, move |on, config| {
+    let enabled = form.switch(title, rule.enabled, After::Stay, move |on, config| {
         edit(config, id, |rule| rule.enabled = on);
     });
     enabled.setAccessibilityLabel(Some(&NSString::from_str(&format!("{name}: {title}"))));
-    form.row("", &[&enabled]);
 
     match &rule.condition {
         Condition::AppInFront { app } | Condition::AppRunning { app } => {
-            app_rows(form, id, app, &name, runtime);
+            app_rows(form, id, app, &name, running, runtime);
         }
         Condition::Script { .. } => script_rows(form, config, id, &name, runtime),
         Condition::CalendarEvent { .. } => {
@@ -148,6 +181,10 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     outcome_rows(form, config, rule, &name);
     break_rows(form, config, rule, &name);
 
+    order_buttons(form, config, index, id, &name);
+}
+
+fn order_buttons(form: &mut Form<'_>, config: &Config, index: usize, id: RuleId, name: &str) {
     let button = |form: &mut Form<'_>, title: Key, enabled: bool, apply| {
         let title = form.text_of(title);
         form.button(title, &format!("{name}: {title}"), enabled, apply)
@@ -187,20 +224,20 @@ fn app_rows(
     id: RuleId,
     current: &AppRef,
     name: &str,
+    running: &[AppRef],
     runtime: &Weak<Runtime>,
 ) {
     let label = form.text_of(Key::RuleApp);
-    let running = apps::choosable();
     let selected = running
         .iter()
         .position(|app| app.bundle_id == current.bundle_id)
         .map_or(0, |at| at + 1);
-    let mut titles = vec![form.text_of(Key::ChooseRunningApp)];
-    titles.extend(running.iter().map(|app| app.name.as_str()));
-    let listed = running.clone();
-    let popup = form.inline_popup(
+    let mut titles = vec![form.text_of(Key::ChooseRunningApp).to_owned()];
+    titles.extend(running.iter().map(|app| app.name.clone()));
+    let listed = running.to_vec();
+    let popup = form.long_popup(
         &format!("{name}: {label}"),
-        &titles,
+        titles,
         selected,
         move |position, config| {
             if let Some(app) = position.checked_sub(1).and_then(|at| listed.get(at)) {

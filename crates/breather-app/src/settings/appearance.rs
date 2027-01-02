@@ -1,9 +1,13 @@
 use breather_core::config::{
-    Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, ScreenScope,
+    Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, GradientPreset,
+    ScreenScope,
 };
 use breather_core::i18n::Key;
+use objc2::rc::Retained;
+use objc2_app_kit::NSPopUpButton;
 
 use super::form::{Form, edit_break};
+use super::swatches::{self, Squares};
 
 const SCOPES: [ScreenScope; 2] = [ScreenScope::All, ScreenScope::Active];
 
@@ -17,11 +21,15 @@ enum Fade {
 fn background(current: Background, kind: usize) -> Background {
     match (kind, current) {
         (0, Background::Color { color }) => Background::Color { color },
-        (0, Background::Blur | Background::RandomColor) => Background::Color {
+        (0, _) => Background::Color {
             color: DEFAULT_COLOR,
         },
         (1, _) => Background::Blur,
-        _ => Background::RandomColor,
+        (2, _) => Background::RandomColor,
+        (_, Background::Gradient { gradient }) => Background::Gradient { gradient },
+        _ => Background::Gradient {
+            gradient: GradientPreset::ALL[0],
+        },
     }
 }
 
@@ -31,6 +39,7 @@ fn kind_of(background: Background) -> usize {
         Background::Color { .. } => 0,
         Background::Blur => 1,
         Background::RandomColor => 2,
+        Background::Gradient { .. } => 3,
     }
 }
 
@@ -51,51 +60,84 @@ fn edit(config: &mut Config, id: BreakId, change: impl FnOnce(&mut Appearance)) 
     edit_break(config, id, |entry| change(&mut entry.appearance));
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+pub fn cover(form: &mut Form<'_>, entry: &BreakConfig) {
     let id = entry.id;
-    let shown = entry.appearance;
-    form.heading(Key::AppearanceHeading);
-
     let titles = [
         form.text_of(Key::AllScreens),
         form.text_of(Key::ActiveScreen),
     ];
-    let selected = usize::from(shown.screens == ScreenScope::Active);
+    let selected = usize::from(entry.appearance.screens == ScreenScope::Active);
     form.popup(Key::Cover, &titles, selected, move |index, config| {
         if let Some(scope) = SCOPES.get(index) {
             edit(config, id, |appearance| appearance.screens = *scope);
         }
     });
+}
 
+/// What shows the chosen background and has to follow the color well, which
+/// does not build the page again.
+pub struct BackgroundMarks {
+    kind: Retained<NSPopUpButton>,
+    squares: Squares,
+}
+
+impl BackgroundMarks {
+    pub fn show(&self, background: Background) {
+        self.kind
+            .selectItemAtIndex(kind_of(background).cast_signed());
+        self.squares.show(background);
+    }
+}
+
+pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
+    let id = entry.id;
+    let shown = entry.appearance;
     let titles = [
         form.text_of(Key::BackgroundColor),
         form.text_of(Key::BackgroundBlur),
         form.text_of(Key::BackgroundRandom),
+        form.text_of(Key::BackgroundGradient),
     ];
     let selected = kind_of(shown.background);
-    form.popup(
-        Key::BackgroundKind,
-        &titles,
-        selected,
-        move |kind, config| {
-            edit(config, id, |appearance| {
-                appearance.background = background(appearance.background, kind);
-            });
-        },
-    );
-    if let Background::Color { color } = shown.background {
-        form.color(Key::Color, color, move |color, config| {
-            edit(config, id, |appearance| {
-                appearance.background = Background::Color { color };
-            });
+    let label = form.text_of(Key::BackgroundKind);
+    let popup = form.inline_popup(label, &titles, selected, move |kind, config| {
+        edit(config, id, |appearance| {
+            appearance.background = background(appearance.background, kind);
         });
-    }
+    });
+    form.row(label, &[&popup]);
+    let free = match shown.background {
+        Background::Color { color } => color,
+        Background::Gradient { .. } => DEFAULT_COLOR,
+        Background::Blur | Background::RandomColor => return,
+    };
+    let label = form.text_of(Key::Color);
+    let well = form.inline_color(label, free, move |color, config| {
+        edit(config, id, |appearance| {
+            appearance.background = Background::Color { color };
+        });
+    });
+    let squares = swatches::rows(form, id, shown.background, &well);
+    form.background = Some(BackgroundMarks {
+        kind: popup,
+        squares,
+    });
+}
 
-    form.percent(Key::Opacity, shown.opacity, move |opacity, config| {
+pub fn opacity(form: &mut Form<'_>, entry: &BreakConfig) {
+    let id = entry.id;
+    let shown = entry.appearance.opacity;
+    form.percent(Key::Opacity, shown, move |opacity, config| {
         edit(config, id, |appearance| appearance.opacity = opacity);
     });
-    fade_field(form, config, id, Key::FadeIn, Fade::In);
-    fade_field(form, config, id, Key::FadeOut, Fade::Out);
+}
+
+pub fn fade_in(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    fade_field(form, config, entry.id, Key::FadeIn, Fade::In);
+}
+
+pub fn fade_out(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+    fade_field(form, config, entry.id, Key::FadeOut, Fade::Out);
 }
 
 fn fade_field(form: &mut Form<'_>, config: &Config, id: BreakId, label: Key, fade: Fade) {
@@ -141,6 +183,21 @@ mod tests {
     }
 
     #[test]
+    fn choosing_gradient_again_keeps_the_chosen_gradient() {
+        let chosen = Background::Gradient {
+            gradient: GradientPreset::Plum,
+        };
+
+        assert_eq!(background(chosen, 3), chosen);
+        assert_eq!(
+            background(chosen, 0),
+            Background::Color {
+                color: DEFAULT_COLOR
+            }
+        );
+    }
+
+    #[test]
     fn choosing_color_again_keeps_the_chosen_color() {
         let color = Rgb {
             red: 1,
@@ -151,7 +208,7 @@ mod tests {
 
         assert_eq!(background(chosen, 0), chosen);
         assert_eq!(background(chosen, 1), Background::Blur);
-        for kind in 0..3 {
+        for kind in 0..4 {
             assert_eq!(kind_of(background(chosen, kind)), kind);
         }
         assert_eq!(

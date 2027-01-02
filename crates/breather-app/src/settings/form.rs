@@ -10,18 +10,24 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
+    NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl, NSControlStateValue,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
-    NSTextAlignment, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
+    NSDatePickerStyle, NSFont, NSImage, NSLayoutAttribute, NSPopUpButton, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSSlider, NSStackView, NSStackViewGravity, NSSwitch, NSTextField,
+    NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
+use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
+use super::appearance::BackgroundMarks;
+use super::filling::LaterPart;
+use super::group;
+use super::lazy_menu::LazyMenu;
+use super::preview_box::PreviewBox;
 use crate::actions::ActionKey;
+use crate::overlay::ns_color;
 use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
 
-const LABEL_WIDTH: f64 = 150.0;
 const FAILURE_WIDTH: f64 = 380.0;
 /// A number takes effect once nothing was typed for this long. With the delay
 /// of the writer it is on disk within a second of the last key.
@@ -33,6 +39,13 @@ enum Takes {
     AsTyped,
     /// A number passes through other numbers while it is typed.
     AfterPause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    Stay,
+    /// Other controls of the page depend on this one.
+    Rebuild,
 }
 
 /// The value typed last and not applied yet.
@@ -116,7 +129,9 @@ pub struct Binding {
     apply: Apply,
     show: Option<Show>,
     takes: Takes,
-    rebuild: bool,
+    after: After,
+    /// A menu holds its delegate weakly.
+    _menu: Option<Retained<LazyMenu>>,
 }
 
 impl Binding {
@@ -149,7 +164,7 @@ impl Binding {
 
     /// Whether the page has other controls after this one changed.
     pub fn rebuilds(&self) -> bool {
-        self.rebuild
+        self.after == After::Rebuild
     }
 }
 
@@ -185,6 +200,9 @@ pub struct Page {
     pub failures: Vec<(FailureSource, FailureLine)>,
     /// What the page shows of the calendars, if it does.
     pub calendar: Option<calendar::Status>,
+    pub preview: Option<PreviewBox>,
+    pub background: Option<BackgroundMarks>,
+    pub parts: Vec<LaterPart>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -196,9 +214,17 @@ pub struct Form<'a> {
     target: &'a AnyObject,
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
+    group: Option<Retained<NSStackView>>,
+    /// What stands above the next group, which names it.
+    title_above: Option<String>,
     bindings: Vec<Binding>,
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
+    pub preview: Option<PreviewBox>,
+    pub background: Option<BackgroundMarks>,
+    parts: Vec<LaterPart>,
+    /// The tag of the first control, after those the page has already.
+    first_tag: usize,
 }
 
 impl<'a> Form<'a> {
@@ -208,16 +234,32 @@ impl<'a> Form<'a> {
         language: Language,
         mtm: MainThreadMarker,
     ) -> Self {
-        let page = column(mtm);
+        Self::filling(target, delegate, language, mtm, column(mtm), 0)
+    }
+
+    pub fn filling(
+        target: &'a AnyObject,
+        delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
+        language: Language,
+        mtm: MainThreadMarker,
+        page: Retained<NSStackView>,
+        first_tag: usize,
+    ) -> Self {
         Self {
             mtm,
             language,
             target,
             delegate,
             page,
+            group: None,
+            title_above: None,
             bindings: Vec::new(),
             failures: Vec::new(),
             calendar: None,
+            preview: None,
+            background: None,
+            parts: Vec::new(),
+            first_tag,
         }
     }
 
@@ -227,6 +269,9 @@ impl<'a> Form<'a> {
             bindings: self.bindings.into_iter().map(Rc::new).collect(),
             failures: self.failures,
             calendar: self.calendar,
+            preview: self.preview,
+            background: self.background,
+            parts: self.parts,
         }
     }
 
@@ -234,22 +279,101 @@ impl<'a> Form<'a> {
         self.language.text(key)
     }
 
+    /// The title of a group of rows. The next row opens its box.
     pub fn heading(&mut self, key: Key) {
-        let heading =
-            NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
-        heading.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-        self.page.addArrangedSubview(&heading);
+        let title = self.title(self.text_of(key));
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
     }
 
-    /// A view of its own under the rows.
+    /// A segmented control that picks a part of the page. It sends `tabChosen:`.
+    pub fn tabs(&mut self, label: &str, titles: &[&str], selected: usize) {
+        let titles: Vec<_> = titles
+            .iter()
+            .map(|title| NSString::from_str(title))
+            .collect();
+        let titles = NSArray::from_retained_slice(&titles);
+        // SAFETY: the action takes the sender, and the target outlives the
+        // page.
+        let control = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &titles,
+                NSSegmentSwitchTracking::SelectOne,
+                Some(self.target),
+                Some(sel!(tabChosen:)),
+                self.mtm,
+            )
+        };
+        control.setSelectedSegment(selected.cast_signed());
+        control.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        self.add(&control);
+    }
+
+    /// The button of a folded part of the page. It sends `advancedToggled:`.
+    pub fn disclosure(&mut self, key: Key, open: bool) {
+        let button = group::disclosure(
+            self.text_of(key),
+            open,
+            self.target,
+            sel!(advancedToggled:),
+            self.mtm,
+        );
+        self.add(&button);
+        self.title_above = Some(self.text_of(key).to_owned());
+    }
+
     pub fn add(&mut self, view: &NSView) {
+        self.group = None;
+        self.title_above = None;
         self.page.addArrangedSubview(view);
     }
 
-    /// The name of a group of rows, as long as it needs to be.
+    /// `view` at the end of a line of its own, outside any box.
+    pub fn footer(&mut self, view: &NSView) {
+        let line = NSStackView::new(self.mtm);
+        line.addView_inGravity(view, NSStackViewGravity::Trailing);
+        self.add(&line);
+        line.widthAnchor()
+            .constraintEqualToAnchor(&self.page.widthAnchor())
+            .setActive(true);
+    }
+
+    /// A box of its own for `views` and for the rows added next. Returns it,
+    /// for the caller to hide.
+    pub fn boxed(&mut self, views: &[&NSView]) -> Retained<NSView> {
+        let (container, rows) = group::open(&self.page, None, self.mtm);
+        for view in views {
+            rows.addArrangedSubview(view);
+        }
+        self.group = Some(rows);
+        self.title_above = None;
+        container
+    }
+
+    /// A part of the page that `build` fills once the page is shown, at once
+    /// if it is in view. `key` names the part from one page to the next.
+    pub fn later(&mut self, key: String, build: impl FnOnce(&mut Form<'_>, &Config) + 'static) {
+        let slot = column(self.mtm);
+        self.add(&slot);
+        slot.widthAnchor()
+            .constraintEqualToAnchor(&self.page.widthAnchor())
+            .setActive(true);
+        self.parts.push(LaterPart {
+            key,
+            slot,
+            build: Box::new(build),
+            placeholder: None,
+        });
+    }
+
     pub fn subheading(&mut self, text: &str) {
+        self.title(text);
+    }
+
+    fn title(&mut self, text: &str) -> Retained<NSTextField> {
         let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
-        self.page.addArrangedSubview(&title);
+        self.add(&title);
+        self.title_above = Some(text.to_owned());
+        title
     }
 
     pub fn failure(&mut self, source: FailureSource, message: Option<String>) {
@@ -286,23 +410,42 @@ impl<'a> Form<'a> {
         };
         button.setEnabled(enabled);
         let pressed = move |_: &NSControl, config: &mut Config| apply(config);
-        self.bind(&button, label, Box::new(pressed), None, true);
+        self.bind(&button, label, Box::new(pressed), None, After::Rebuild);
         button
     }
 
-    /// `label` on the left of `views`.
     pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
-        let row = NSStackView::new(self.mtm);
-        row.setSpacing(8.0);
-        let title = NSTextField::labelWithString(&NSString::from_str(label), self.mtm);
-        title.setAlignment(NSTextAlignment::Right);
-        fix_width(&title, LABEL_WIDTH);
-        row.addArrangedSubview(&title);
-        for view in views {
-            row.addArrangedSubview(view);
-        }
-        self.page.addArrangedSubview(&row);
-        row
+        let title = (!label.is_empty())
+            .then(|| NSTextField::labelWithString(&NSString::from_str(label), self.mtm));
+        let rows = self.group.get_or_insert_with(|| {
+            group::open(&self.page, self.title_above.as_deref(), self.mtm).1
+        });
+        group::row(
+            rows,
+            title.as_ref().map(|t| -> &NSView { t }),
+            views,
+            self.mtm,
+        )
+    }
+
+    /// An independent setting: `label` with a switch at the end of its row.
+    pub fn switch(
+        &mut self,
+        label: &str,
+        on: bool,
+        after: After,
+        apply: impl Fn(bool, &mut Config) + 'static,
+    ) -> Retained<NSSwitch> {
+        let switch = NSSwitch::new(self.mtm);
+        set_switch(&switch, on);
+        let read = move |control: &NSControl, config: &mut Config| {
+            if let Some(switch) = control.downcast_ref::<NSSwitch>() {
+                apply(switch.state() == NSControlStateValueOn, config);
+            }
+        };
+        self.bind(&switch, label, Box::new(read), None, after);
+        self.row(label, &[&switch]);
+        switch
     }
 
     /// A checkbox on its own row. It shows its own label.
@@ -318,13 +461,13 @@ impl<'a> Form<'a> {
     }
 
     /// A checkbox that adds or removes the controls below it.
-    pub fn switch(
+    pub fn rebuilding_checkbox(
         &mut self,
         label: &str,
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
     ) -> Retained<NSButton> {
-        let checkbox = self.make_checkbox(label, on, apply, true);
+        let checkbox = self.make_checkbox(label, on, apply, After::Rebuild);
         self.row("", &[&checkbox]);
         checkbox
     }
@@ -336,7 +479,7 @@ impl<'a> Form<'a> {
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
     ) -> Retained<NSButton> {
-        self.make_checkbox(label, on, apply, false)
+        self.make_checkbox(label, on, apply, After::Stay)
     }
 
     fn make_checkbox(
@@ -344,7 +487,7 @@ impl<'a> Form<'a> {
         label: &str,
         on: bool,
         apply: impl Fn(bool, &mut Config) + 'static,
-        rebuild: bool,
+        after: After,
     ) -> Retained<NSButton> {
         // SAFETY: the target and the action are set by `bind`.
         let checkbox = unsafe {
@@ -361,7 +504,7 @@ impl<'a> Form<'a> {
                 apply(checkbox.state() == NSControlStateValueOn, config);
             }
         };
-        self.bind(&checkbox, label, Box::new(read), None, rebuild);
+        self.bind(&checkbox, label, Box::new(read), None, after);
         checkbox
     }
 
@@ -408,7 +551,7 @@ impl<'a> Form<'a> {
             apply(&control.stringValue().to_string(), config);
         };
         let show: Show = Box::new(show);
-        let binding = self.bind(&field, label, Box::new(read), Some(show), false);
+        let binding = self.bind(&field, label, Box::new(read), Some(show), After::Stay);
         binding.takes = takes;
         // Only typing saves, so that an unchanged field never writes.
         // SAFETY: removing the action has no requirements.
@@ -490,7 +633,24 @@ impl<'a> Form<'a> {
                 apply(chosen, config);
             }
         };
-        self.bind(&popup, label, Box::new(read), None, true);
+        self.bind(&popup, label, Box::new(read), None, After::Rebuild);
+        popup
+    }
+
+    /// Like `inline_popup`, for a long list, which the pop-up takes only when
+    /// it opens.
+    pub fn long_popup(
+        &mut self,
+        label: &str,
+        titles: Vec<String>,
+        selected: usize,
+        apply: impl Fn(usize, &mut Config) + 'static,
+    ) -> Retained<NSPopUpButton> {
+        let popup = self.inline_popup(label, &[], 0, apply);
+        let menu = LazyMenu::install(&popup, titles, selected, self.mtm);
+        if let Some(binding) = self.bindings.last_mut() {
+            binding._menu = Some(menu);
+        }
         popup
     }
 
@@ -512,20 +672,35 @@ impl<'a> Form<'a> {
                 apply(picker.dateValue().timeIntervalSince1970() as i64, config);
             }
         };
-        self.bind(&picker, label, Box::new(read), None, false);
+        self.bind(&picker, label, Box::new(read), None, After::Stay);
         self.row(label, &[&picker]);
     }
 
-    pub fn color(&mut self, label: Key, shown: Rgb, apply: impl Fn(Rgb, &mut Config) + 'static) {
-        let label = self.text_of(label);
+    pub fn picture_button(
+        &mut self,
+        picture: &NSImage,
+        label: &str,
+        chosen: bool,
+        apply: impl Fn(&mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        // SAFETY: the target and the action are set by `bind`.
+        let button =
+            unsafe { NSButton::buttonWithImage_target_action(picture, None, None, self.mtm) };
+        button.setBordered(false);
+        button.setAccessibilitySelected(chosen);
+        let pressed = move |_: &NSControl, config: &mut Config| apply(config);
+        self.bind(&button, label, Box::new(pressed), None, After::Rebuild);
+        button
+    }
+
+    pub fn inline_color(
+        &mut self,
+        label: &str,
+        shown: Rgb,
+        apply: impl Fn(Rgb, &mut Config) + 'static,
+    ) -> Retained<NSColorWell> {
         let well = NSColorWell::initWithFrame(NSColorWell::alloc(self.mtm), NSRect::ZERO);
-        let part = |value: u8| f64::from(value) / 255.0;
-        well.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            part(shown.red),
-            part(shown.green),
-            part(shown.blue),
-            1.0,
-        ));
+        well.setColor(&ns_color(shown, 1.0));
         fix_width(&well, 60.0);
         let read = move |control: &NSControl, config: &mut Config| {
             let chosen = control
@@ -535,8 +710,8 @@ impl<'a> Form<'a> {
                 apply(chosen, config);
             }
         };
-        self.bind(&well, label, Box::new(read), None, false);
-        self.row(label, &[&well]);
+        self.bind(&well, label, Box::new(read), None, After::Stay);
+        well
     }
 
     /// A slider from 10 to 100 with its value next to it.
@@ -562,12 +737,13 @@ impl<'a> Form<'a> {
             shown_value.setStringValue(&percent(chosen));
             apply(chosen, config);
         };
-        self.bind(&slider, label, Box::new(read), None, false);
+        self.bind(&slider, label, Box::new(read), None, After::Stay);
         self.row(label, &[&slider, &value]);
     }
 
     pub fn note(&mut self, key: Key) {
         let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
+        style_as_note(&note);
         self.row("", &[&note]);
     }
 
@@ -577,6 +753,7 @@ impl<'a> Form<'a> {
         let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
         note.setPreferredMaxLayoutWidth(FAILURE_WIDTH);
         fix_width(&note, FAILURE_WIDTH);
+        style_as_note(&note);
         self.row("", &[&note]);
     }
 
@@ -586,9 +763,9 @@ impl<'a> Form<'a> {
         label: &str,
         apply: Apply,
         show: Option<Show>,
-        rebuild: bool,
+        after: After,
     ) -> &mut Binding {
-        control.setTag(self.bindings.len().cast_signed());
+        control.setTag((self.first_tag + self.bindings.len()).cast_signed());
         // SAFETY: `changed:` takes the sending control, and the target outlives
         // the page.
         unsafe {
@@ -601,7 +778,8 @@ impl<'a> Form<'a> {
             apply,
             show,
             takes: Takes::AsTyped,
-            rebuild,
+            after,
+            _menu: None,
         });
         let last = self.bindings.len() - 1;
         &mut self.bindings[last]
@@ -632,6 +810,13 @@ impl Part {
         };
         Some(Span::from_secs(secs))
     }
+}
+
+pub fn style_as_note(note: &NSTextField) {
+    note.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
 }
 
 /// The sRGB parts of a color. `None` for a pattern, which has none.
@@ -676,12 +861,20 @@ pub fn fix_width(view: &NSView, width: f64) {
         .setActive(true);
 }
 
-pub fn set_checked(checkbox: &NSButton, on: bool) {
-    checkbox.setState(if on {
+pub fn set_switch(switch: &NSSwitch, on: bool) {
+    switch.setState(state_of(on));
+}
+
+fn set_checked(checkbox: &NSButton, on: bool) {
+    checkbox.setState(state_of(on));
+}
+
+fn state_of(on: bool) -> NSControlStateValue {
+    if on {
         NSControlStateValueOn
     } else {
         NSControlStateValueOff
-    });
+    }
 }
 
 #[cfg(test)]

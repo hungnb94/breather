@@ -33,7 +33,7 @@ fn switched(current: StartMode, kind: usize) -> StartMode {
     }
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+pub fn rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let id = entry.id;
     let titles = KINDS.map(|key| form.text_of(key));
     form.popup(

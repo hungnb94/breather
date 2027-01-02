@@ -7,13 +7,15 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
+use breather_core::config::{Appearance, BreakConfig, BreakId, Config};
 use breather_core::theme::library::{ImportError, Library, Theme, ThemeKind, ThemeStore};
-use breather_core::theme::{Look, ThemeId};
+use breather_core::theme::{Look, SIMPLE, Scene, ThemeId};
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
 use super::Runtime;
 use crate::notice::Notice;
+use crate::overlay::Loads;
 use crate::system;
 use crate::system::timer::{self, Repeat};
 
@@ -77,23 +79,37 @@ fn move_to_trash(folder: &Path) -> Result<(), String> {
         .map_err(|error| error.localizedDescription().to_string())
 }
 
+fn look_of(config: &Config, id: BreakId) -> Option<(ThemeId, Appearance)> {
+    let entry = config.break_by_id(id)?;
+    let theme = entry.themes.themes.first().cloned();
+    Some((
+        theme.unwrap_or_else(|| ThemeId::new(SIMPLE)),
+        entry.appearance,
+    ))
+}
+
 impl Runtime {
     pub fn library(&self) -> Ref<'_, Library> {
         self.themes.library.borrow()
     }
 
-    /// Shows a theme on the whole screen, until it is dismissed, a break
-    /// comes or the user goes away.
+    /// Shows a theme on the whole screen over the background of a new break,
+    /// until it is dismissed, a break comes or the user goes away.
     pub fn preview_theme(self: &Rc<Self>, id: &ThemeId) {
+        self.show_preview(id, BreakConfig::normal(BreakId(0)).appearance);
+    }
+
+    pub fn preview_break(self: &Rc<Self>, id: BreakId) {
+        if let Some((theme, appearance)) = look_of(&self.config(), id) {
+            self.show_preview(&theme, appearance);
+        }
+    }
+
+    fn show_preview(self: &Rc<Self>, id: &ThemeId, appearance: Appearance) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let look = Look {
-            theme: id.clone(),
-            round: 0,
-            color: None,
-        };
-        let scene = self.library().scene(&look, self.language.get());
+        let scene = self.scene_of(id);
         let runtime = Rc::downgrade(self);
         let dismiss = move || {
             let runtime = runtime.clone();
@@ -105,8 +121,29 @@ impl Runtime {
             });
         };
         if let Some(overlays) = self.overlays.borrow().as_ref() {
-            overlays.preview(id, &scene, Box::new(dismiss));
+            overlays.preview(id, &scene, appearance, Box::new(dismiss));
         }
+    }
+
+    /// The loads of a small preview, which keeps its results apart from those
+    /// the break screens wait for.
+    pub fn preview_loads(&self) -> Loads {
+        Loads::new(self.web_rules.clone())
+    }
+
+    pub fn look_of_break(&self, id: BreakId) -> Option<(ThemeId, Appearance, Scene)> {
+        let (theme, appearance) = look_of(&self.config(), id)?;
+        let scene = self.scene_of(&theme);
+        Some((theme, appearance, scene))
+    }
+
+    fn scene_of(&self, id: &ThemeId) -> Scene {
+        let look = Look {
+            theme: id.clone(),
+            round: 0,
+            color: None,
+        };
+        self.library().scene(&look, self.language.get())
     }
 
     pub(super) fn end_preview(&self) {
@@ -260,5 +297,27 @@ impl Runtime {
 
     fn show_not_saved(&self, error: &str) {
         self.show_notice(&Notice::not_saved(error, self.language.get()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_break_is_previewed_with_its_background_and_first_theme() {
+        let mut config = Config::default();
+        config.breaks[1].themes.themes = vec![ThemeId::new("clock"), ThemeId::new("u1")];
+
+        let (theme, appearance) = look_of(&config, BreakId(2)).unwrap();
+
+        assert_eq!(theme, ThemeId::new("clock"));
+        assert_eq!(appearance, config.breaks[1].appearance);
+        config.breaks[1].themes.themes.clear();
+        assert_eq!(
+            look_of(&config, BreakId(2)).unwrap().0,
+            ThemeId::new(SIMPLE)
+        );
+        assert!(look_of(&config, BreakId(99)).is_none());
     }
 }

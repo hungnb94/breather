@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::install::copy_tree;
-use crate::shortcuts;
+use crate::{icon, shortcuts};
 
 pub const BUNDLE_NAME: &str = "Breather.app";
 const EXECUTABLE: &str = "Breather";
@@ -66,6 +66,16 @@ pub fn bundle(
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
     let resources = contents.join("Resources");
+    write_resources(&resources, metadata)?;
+    icon::write(&resources, directory)?;
+    run(Command::new("codesign")
+        .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
+        .arg(&app))?;
+    Ok(app)
+}
+
+/// The texts in every language, and what macOS reads of the actions.
+fn write_resources(resources: &Path, metadata: Option<&Path>) -> Result<(), Box<dyn Error>> {
     for reasons in &REASONS {
         let folder = resources.join(format!("{}.lproj", reasons.language));
         fs::create_dir_all(&folder)?;
@@ -78,10 +88,7 @@ pub fn bundle(
             fs::write(folder.join("Localizable.strings"), strings)?;
         }
     }
-    run(Command::new("codesign")
-        .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
-        .arg(&app))?;
-    Ok(app)
+    Ok(())
 }
 
 /// Why each permission is asked for, as macOS shows it to the user.
@@ -120,6 +127,7 @@ fn info_strings(reasons: &Reasons) -> String {
 
 fn info_plist() -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let icon = icon::NAME;
     let Reasons {
         calendar: calendar_reason,
         apple_events: apple_events_reason,
@@ -134,6 +142,8 @@ fn info_plist() -> String {
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>{EXECUTABLE}</string>
+    <key>CFBundleIconFile</key>
+    <string>{icon}</string>
     <key>CFBundleIdentifier</key>
     <string>{BUNDLE_ID}</string>
     <key>CFBundleLocalizations</key>
@@ -257,6 +267,9 @@ mod tests {
         bundle(&binary, Some(&metadata), dir.path()).unwrap();
 
         assert!(app.join("Contents/MacOS/Breather").is_file());
+        assert!(app.join("Contents/Resources/AppIcon.icns").is_file());
+        assert!(info_plist().contains("<key>CFBundleIconFile</key>\n    <string>AppIcon</string>"));
+        assert!(!dir.path().join("AppIcon.iconset").exists());
         assert!(
             app.join("Contents/Resources/Metadata.appintents/extract.actionsdata")
                 .is_file()

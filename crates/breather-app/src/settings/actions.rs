@@ -114,8 +114,7 @@ fn edit(config: &mut Config, id: BreakId, action: ActionId, change: impl FnOnce(
     });
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
-    form.heading(Key::ActionsHeading);
+pub fn rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig, runtime: &Weak<Runtime>) {
     for (index, action) in entry.actions.iter().enumerate() {
         one(form, config, entry, index, action, runtime);
     }

@@ -1,4 +1,4 @@
-use super::{BreakConfig, Config, MICRO, NORMAL};
+use super::{Background, BreakConfig, Config, DEFAULT_COLOR, MICRO, NORMAL};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Samples {
@@ -21,8 +21,14 @@ impl Config {
     /// Removes the breaks of a first run that were not chosen. One that was
     /// changed since is the user's own and stays.
     pub fn keep_samples(&mut self, chosen: Samples) {
+        // A setup left unfinished by an earlier version has the dark Normal.
+        let mut dark_normal = BreakConfig::normal(NORMAL);
+        dark_normal.appearance.background = Background::Color {
+            color: DEFAULT_COLOR,
+        };
         for (kept, sample) in [
             (chosen.normal, BreakConfig::normal(NORMAL)),
+            (chosen.normal, dark_normal),
             (chosen.micro, BreakConfig::micro(MICRO)),
         ] {
             if !kept && self.break_by_id(sample.id) == Some(&sample) {
@@ -75,6 +81,29 @@ mod tests {
             config.keep_samples(chosen);
             assert_eq!(names(&config), expected);
         }
+    }
+
+    #[test]
+    fn the_dark_normal_of_an_earlier_setup_is_still_a_sample() {
+        let mut config = Config::default();
+        config.breaks[0].appearance.background = Background::Color {
+            color: DEFAULT_COLOR,
+        };
+
+        config.keep_samples(ONLY_MICRO);
+
+        assert_eq!(names(&config), ["Micro"]);
+    }
+
+    #[test]
+    fn new_breaks_have_a_gradient_and_micro_stays_blurred() {
+        let mut config = Config::default();
+        let added = config.add_break("Stretch");
+        let background = |id| config.break_by_id(id).unwrap().appearance.background;
+
+        assert!(matches!(background(added), Background::Gradient { .. }));
+        assert!(matches!(background(NORMAL), Background::Gradient { .. }));
+        assert_eq!(background(MICRO), Background::Blur);
     }
 
     #[test]

@@ -3,28 +3,62 @@
 use std::rc::Weak;
 
 use breather_core::config::Config;
+use breather_core::engine::Command;
 use breather_core::i18n::{Key, Language};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2_app_kit::{NSTextField, NSView};
+use objc2_foundation::NSString;
 
 use super::activity_list::LogList;
 use super::chart::Chart;
 use super::file_picker::pick_destination;
-use super::form::Form;
+use super::form::{After, Form, style_as_note};
+use crate::menu_bar::Action;
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
+
+const EMPTY_TEXT_WIDTH: f64 = 380.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Visible {
+    empty: bool,
+    chart: bool,
+    list: bool,
+    buttons: bool,
+}
+
+fn visible(records_empty: bool, apps_empty: bool) -> Visible {
+    let anything = !(records_empty && apps_empty);
+    Visible {
+        empty: records_empty,
+        chart: anything,
+        list: !records_empty,
+        buttons: anything,
+    }
+}
 
 /// The parts of the page that are filled once the log has been read.
 #[derive(Clone)]
 pub struct ActivityViews {
     chart: Retained<Chart>,
     list: Retained<LogList>,
+    /// The boxes around the parts, which are hidden as a whole.
+    empty: Retained<NSView>,
+    chart_box: Retained<NSView>,
+    list_box: Retained<NSView>,
+    buttons: Retained<NSView>,
 }
 
 impl ActivityViews {
     pub fn show(&self, log: ReadLog) {
         if let Ok(logged) = &log {
             self.chart.show(&logged.records, &logged.apps);
+            let visible = visible(logged.records.is_empty(), logged.apps.is_empty());
+            self.empty.setHidden(!visible.empty);
+            self.chart_box.setHidden(!visible.chart);
+            self.list_box.setHidden(!visible.list);
+            self.buttons.setHidden(!visible.buttons);
         }
         self.list.show(log.map(|logged| logged.records));
     }
@@ -33,24 +67,69 @@ impl ActivityViews {
 pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> ActivityViews {
     form.heading(Key::Activity);
     let label = form.text_of(Key::LogBreaks);
-    form.checkbox(label, config.general.activity.log, |on, config| {
-        config.general.activity.log = on;
-    });
+    form.switch(
+        label,
+        config.general.activity.log,
+        After::Rebuild,
+        |on, config| {
+            config.general.activity.log = on;
+        },
+    );
     form.wrapping_note(Key::LogNote);
     let label = form.text_of(Key::CountAppTime);
-    form.checkbox(label, config.general.activity.apps, |on, config| {
-        config.general.activity.apps = on;
-    });
+    form.switch(
+        label,
+        config.general.activity.apps,
+        After::Stay,
+        |on, config| {
+            config.general.activity.apps = on;
+        },
+    );
     form.wrapping_note(Key::AppTimeNote);
+    let empty = empty_log(form, config, runtime);
     let chart = Chart::new(form.language, form.mtm);
-    form.add(chart.view());
+    let chart_box = form.boxed(&[chart.view()]);
     let list = LogList::new(form.language, form.mtm);
-    form.add(list.view());
-    log_buttons(form, runtime);
-    ActivityViews { chart, list }
+    let list_box = form.boxed(&[list.view()]);
+    let buttons = log_buttons(form, runtime);
+    ActivityViews {
+        chart,
+        list,
+        empty,
+        chart_box,
+        list_box,
+        buttons,
+    }
 }
 
-fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
+/// Hidden until the log turns out to have nothing.
+fn empty_log(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> Retained<NSView> {
+    let text = NSString::from_str(form.text_of(Key::NoActivity));
+    let note = NSTextField::wrappingLabelWithString(&text, form.mtm);
+    note.setPreferredMaxLayoutWidth(EMPTY_TEXT_WIDTH);
+    style_as_note(&note);
+    let runtime = runtime.clone();
+    let button = if config.general.activity.log {
+        let title = form.text_of(Key::StartNextBreak);
+        let startable = config.breaks.iter().any(|entry| entry.enabled);
+        form.button(title, title, startable, move |_| {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.run_action(Action::Engine(Command::StartNext));
+            }
+        })
+    } else {
+        let title = form.text_of(Key::TurnOnLog);
+        form.button(title, title, true, |config| {
+            config.general.activity.log = true;
+        })
+    };
+    let view = form.boxed(&[&note]);
+    form.row("", &[&button]);
+    view.setHidden(true);
+    view
+}
+
+fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) -> Retained<NSView> {
     let (language, mtm) = (form.language, form.mtm);
     let title = form.text_of(Key::ExportActivity);
     let exported = runtime.clone();
@@ -70,7 +149,9 @@ fn log_buttons(form: &mut Form<'_>, runtime: &Weak<Runtime>) {
             runtime.clear_log();
         }
     });
+    let view = form.boxed(&[]);
     form.row("", &[&export, &delete]);
+    view
 }
 
 fn confirm_delete_all(language: Language, mtm: MainThreadMarker) -> bool {
@@ -80,4 +161,24 @@ fn confirm_delete_all(language: Language, mtm: MainThreadMarker) -> bool {
     };
     let buttons = [language.text(Key::Delete), language.text(Key::Cancel)];
     question.ask(&buttons, mtm) == Some(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_log_explains_itself_and_keeps_the_app_time() {
+        let nothing = visible(true, true);
+        assert!(nothing.empty);
+        assert!(!nothing.chart && !nothing.list && !nothing.buttons);
+
+        let app_time_only = visible(true, false);
+        assert!(app_time_only.empty && app_time_only.chart && app_time_only.buttons);
+        assert!(!app_time_only.list);
+
+        let logged = visible(false, true);
+        assert!(!logged.empty);
+        assert!(logged.chart && logged.list && logged.buttons);
+    }
 }

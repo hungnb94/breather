@@ -20,13 +20,13 @@ use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use super::form::{civil_from_seconds, column};
 
-const LIST: NSSize = NSSize::new(580.0, 280.0);
+const LIST: NSSize = NSSize::new(480.0, 280.0);
 /// The columns of the table and their widths.
 const COLUMNS: [(Key, f64); 4] = [
-    (Key::ColumnStarted, 140.0),
-    (Key::ColumnBreak, 170.0),
-    (Key::ColumnLength, 70.0),
-    (Key::ColumnResult, 160.0),
+    (Key::ColumnStarted, 130.0),
+    (Key::ColumnBreak, 130.0),
+    (Key::ColumnLength, 60.0),
+    (Key::ColumnResult, 110.0),
 ];
 
 /// The text of the cell of `record` in the column `index`.
@@ -294,13 +294,41 @@ impl LogList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::group::NARROWEST_ROW;
     use breather_core::activity::Outcome;
     use objc2::ClassType;
+    use objc2_app_kit::{NSFont, NSFontAttributeName, NSStringDrawing};
+    use objc2_foundation::NSDictionary;
 
     #[test]
     fn the_class_matches_what_the_table_declares() {
         // Registering a class checks every method against its protocol.
         let _ = LogList::class();
+    }
+
+    #[test]
+    fn the_columns_fit_the_narrowest_window() {
+        // The table adds room around each column.
+        let columns: f64 = COLUMNS.iter().map(|(_, width)| width + 10.0).sum();
+
+        assert!(columns <= LIST.width, "{columns}");
+        const { assert!(LIST.width <= NARROWEST_ROW) };
+    }
+
+    #[test]
+    fn a_date_is_whole_in_its_column() {
+        // Every digit of the system font is at most as wide as a zero.
+        let widest = NSString::from_str("0000-00-00 00:00");
+        let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
+        // SAFETY: a constant string of AppKit, used for the type it names.
+        let (key, font): (_, &AnyObject) = (unsafe { NSFontAttributeName }, &font);
+        let attributes = NSDictionary::from_slices(&[key], &[font]);
+
+        // SAFETY: the attributes hold a font under the key of a font.
+        let size = unsafe { widest.sizeWithAttributes(Some(&attributes)) };
+
+        // A label keeps two points free at each side.
+        assert!(size.width + 4.0 <= COLUMNS[0].1, "{}", size.width);
     }
 
     #[test]

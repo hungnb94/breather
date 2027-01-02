@@ -1,7 +1,9 @@
 mod action;
+mod background;
 mod break_config;
 mod break_list;
 mod hotkey;
+mod options;
 mod rule;
 mod setup;
 
@@ -12,15 +14,20 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Language;
 
 pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
+pub use background::{
+    Background, DEFAULT_COLOR, GradientPreset, PRESET_COLORS, Rgb, dimmed, label_contrast,
+    luminance,
+};
 pub use break_config::{
-    Anchor, Appearance, Background, BreakConfig, BreakId, Controls, DEFAULT_COLOR, EventEdge,
-    Limit, Minute, NaturalBreak, Rgb, Schedule, ScreenScope, Span, StartMode,
+    Anchor, Appearance, BreakConfig, BreakId, Controls, EventEdge, Limit, Minute, NaturalBreak,
+    Schedule, ScreenScope, Span, StartMode,
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
+pub use options::{BreakOption, Level, Tab};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 pub use setup::Samples;
 
-pub const CONFIG_VERSION: u32 = 5;
+pub const CONFIG_VERSION: u32 = 6;
 
 /// The ids of the two breaks of a first run.
 const NORMAL: BreakId = BreakId(1);
@@ -60,6 +67,23 @@ pub struct General {
     pub activity: ActivityOptions,
     #[serde(default, skip_serializing_if = "MenuBarOptions::is_default")]
     pub menu_bar: MenuBarOptions,
+    #[serde(default, skip_serializing_if = "SettingsMode::is_simple")]
+    pub settings_mode: SettingsMode,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsMode {
+    #[default]
+    Simple,
+    Expert,
+}
+
+impl SettingsMode {
+    // `skip_serializing_if` passes a reference.
+    fn is_simple(&self) -> bool {
+        *self == Self::Simple
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +194,7 @@ impl Default for General {
             hotkeys: Hotkeys::default(),
             activity: ActivityOptions::default(),
             menu_bar: MenuBarOptions::default(),
+            settings_mode: SettingsMode::default(),
         }
     }
 }

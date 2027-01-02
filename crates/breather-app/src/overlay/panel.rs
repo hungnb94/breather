@@ -3,13 +3,13 @@ use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
-use breather_core::config::Appearance;
+use breather_core::config::{Appearance, Background};
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
+use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
@@ -21,9 +21,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
-use super::backdrop::{backdrop, text_appearance};
+use super::backdrop::{backdrop, has_light_text, text_appearance};
+use super::button::{button, main_button};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
+use super::progress::{Progress, Shape};
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -88,9 +90,27 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
+/// Large enough to hit on a screen that is covered whole.
+const BUTTON_FONT: f64 = 24.0;
+
+/// Only End Break stands out. It gets no key, as Return would end a break by
+/// accident.
+fn stands_out(button: Key) -> bool {
+    button == Key::EndBreak
+}
+
+fn ink(background: Background) -> Retained<NSColor> {
+    if has_light_text(background) {
+        NSColor::whiteColor()
+    } else {
+        NSColor::blackColor()
+    }
+}
+
 /// Between the controls and the edge of the dark plate behind them.
 const PLATE_PADDING: f64 = 24.0;
 const PLATE_FROM_BOTTOM: f64 = 48.0;
+const PLATE_COLOR: [f64; 4] = [0.0, 0.0, 0.0, 0.72];
 
 /// The dark box that keeps the controls readable over any theme.
 fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
@@ -99,8 +119,9 @@ fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
     plate.setTitlePosition(NSTitlePosition::NoTitle);
     plate.setBorderWidth(0.0);
     plate.setCornerRadius(16.0);
+    let [red, green, blue, alpha] = PLATE_COLOR;
     plate.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-        0.0, 0.0, 0.0, 0.72,
+        red, green, blue, alpha,
     ));
     plate.setTranslatesAutoresizingMaskIntoConstraints(false);
     plate
@@ -203,6 +224,7 @@ pub struct Panel {
     framed: Option<Framed>,
     name: Retained<NSTextField>,
     countdown: Retained<NSTextField>,
+    progress: Progress,
     lock: Retained<NSTextField>,
     counts: Retained<NSTextField>,
     postpone: Retained<NSButton>,
@@ -221,21 +243,16 @@ impl Panel {
         mtm: MainThreadMarker,
     ) -> Self {
         let window = break_window(rect(overlay.frame), mtm);
-
-        let button = |action: Sel| {
-            let target: &AnyObject = target;
-            // SAFETY: the actions of `OverlayTarget` take the sender, and the
-            // target outlives every panel.
-            unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::new(),
-                    Some(target),
-                    Some(action),
-                    mtm,
-                )
+        let made = |key: Key, action: Sel| {
+            if stands_out(key) {
+                main_button(target, action, mtm)
+            } else {
+                button(target, action, mtm)
             }
         };
         let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
+        let countdown = label(96.0, mtm);
+        let progress = Progress::new(&countdown, mtm);
         let mut panel = Self {
             overlay,
             appearance,
@@ -252,12 +269,13 @@ impl Panel {
             centered: None,
             framed: None,
             name: label(34.0, mtm),
-            countdown: label(96.0, mtm),
+            countdown,
+            progress,
             lock: label(15.0, mtm),
             counts: label(13.0, mtm),
-            postpone: button(sel!(postpone:)),
-            skip: button(sel!(skip:)),
-            end_early: button(sel!(endEarly:)),
+            postpone: made(Key::Postpone, sel!(postpone:)),
+            skip: made(Key::Skip, sel!(skip:)),
+            end_early: made(Key::EndBreak, sel!(endEarly:)),
             window,
         };
         panel.lay_out(mtm);
@@ -266,18 +284,14 @@ impl Panel {
     }
 
     fn lay_out(&mut self, mtm: MainThreadMarker) {
-        let buttons = NSStackView::new(mtm);
-        buttons.setSpacing(16.0);
-        for button in [&self.postpone, &self.skip, &self.end_early] {
-            buttons.addArrangedSubview(button);
-        }
+        let buttons = self.button_row(mtm);
         let column = self.column.clone();
         column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         column.setAlignment(NSLayoutAttribute::CenterX);
         column.setSpacing(24.0);
         let rows: [&NSView; 5] = [
             &self.name,
-            &self.countdown,
+            self.progress.view(),
             &buttons,
             &self.lock,
             &self.counts,
@@ -285,6 +299,9 @@ impl Panel {
         for row in rows {
             column.addArrangedSubview(row);
         }
+        // Takes no room unless the buttons of this break are locked at some
+        // time.
+        self.lock.setHidden(true);
         let Some(content) = self.window.contentView() else {
             return;
         };
@@ -302,9 +319,24 @@ impl Panel {
             .constraintEqualToAnchor(&content.centerYAnchor());
         centered.setActive(true);
         self.centered = Some(centered);
+        self.progress.set_shape(if self.stage.is_some() {
+            Shape::Bar
+        } else {
+            Shape::Ring
+        });
         if self.stage.as_ref().is_some_and(Stage::ready) {
             self.frame(mtm);
         }
+    }
+
+    fn button_row(&self, mtm: MainThreadMarker) -> Retained<NSStackView> {
+        let buttons = NSStackView::new(mtm);
+        buttons.setSpacing(16.0);
+        for button in [&self.postpone, &self.skip, &self.end_early] {
+            button.setFont(Some(&NSFont::systemFontOfSize(BUTTON_FONT)));
+            buttons.addArrangedSubview(button);
+        }
+        buttons
     }
 
     fn frame(&mut self, mtm: MainThreadMarker) {
@@ -314,6 +346,7 @@ impl Panel {
         {
             centered.setActive(false);
             self.framed = Some(frame_controls(&content, &self.column, mtm));
+            self.ink_progress();
         }
     }
 
@@ -324,7 +357,18 @@ impl Panel {
         {
             framed.remove(&self.column);
             centered.setActive(true);
+            self.ink_progress();
         }
+    }
+
+    /// The plate is dark, whatever the background is.
+    fn ink_progress(&self) {
+        let ink = if self.framed.is_some() {
+            NSColor::whiteColor()
+        } else {
+            ink(self.appearance.background)
+        };
+        self.progress.set_ink(&ink);
     }
 
     /// Brings in what the theme waits for, or makes the screen Simple when
@@ -339,6 +383,7 @@ impl Panel {
             Arrival::Failed => {
                 stage.view().removeFromSuperview();
                 self.stage = None;
+                self.progress.set_shape(Shape::Ring);
                 self.unframe();
             }
         }
@@ -351,6 +396,7 @@ impl Panel {
         if let Some(previous) = self.backdrop.take() {
             previous.removeFromSuperview();
         }
+        self.ink_progress();
         let Some(content) = self.window.contentView() else {
             return;
         };
@@ -397,7 +443,15 @@ impl Panel {
         };
         set(&self.name, &view.name);
         set(&self.countdown, &text.countdown);
+        let duration = Duration::from_secs(u64::from(view.duration.as_secs()));
+        self.progress.set_name(language.text(Key::BreakProgress));
+        self.progress.set(duration, view.remaining);
         set(&self.lock, text.lock.as_deref().unwrap_or_default());
+        // Its line stays once shown, so that the buttons do not move under the
+        // pointer when they unlock.
+        if text.lock.is_some() {
+            self.lock.setHidden(false);
+        }
         set(&self.counts, text.counts.as_deref().unwrap_or_default());
         self.counts.setHidden(text.counts.is_none());
         for (button, key, state) in [
@@ -439,6 +493,34 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use breather_core::config::label_contrast;
+
+    #[test]
+    fn only_end_break_stands_out() {
+        assert!(stands_out(Key::EndBreak));
+        assert!(!stands_out(Key::Postpone));
+        assert!(!stands_out(Key::Skip));
+    }
+
+    /// The contrast of the label color on the plate over a `pixel`.
+    fn contrast_over(pixel: [f64; 3]) -> f64 {
+        let [red, green, blue, alpha] = PLATE_COLOR;
+        let shown = [0, 1, 2].map(|i| [red, green, blue][i] * alpha + pixel[i] * (1.0 - alpha));
+        label_contrast(shown)
+    }
+
+    // A busy picture is any mix of pixels, and the corners of the color cube
+    // bound them all.
+    #[test]
+    fn the_plate_keeps_the_texts_readable_over_any_picture() {
+        for corner in 0..8_u8 {
+            let pixel = [1, 2, 4].map(|bit| f64::from(u8::from(corner & bit != 0)));
+
+            let contrast = contrast_over(pixel);
+
+            assert!(contrast >= 4.5, "over {pixel:?}: {contrast}");
+        }
+    }
 
     #[test]
     fn a_closing_overlay_fades_only_where_it_can_be_seen() {

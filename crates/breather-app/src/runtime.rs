@@ -171,6 +171,10 @@ impl Runtime {
             if let Some(overlays) = runtime.overlays.borrow().as_ref() {
                 overlays.show_loaded();
             }
+            let settings = runtime.settings.borrow().clone();
+            if let Some(settings) = settings {
+                settings.show_loaded();
+            }
         });
         self.when_posted(mtm, ns_string!(THEME_COPIED), |runtime| {
             runtime.take_copies();
@@ -501,7 +505,7 @@ impl Runtime {
         let language = Language::resolve(choice, &system::preferred_languages());
         self.language.set(language);
         let app = NSApplication::sharedApplication(mtm);
-        crate::install_main_menu(&app, language, mtm);
+        crate::main_menu::install(&app, language, mtm);
         if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
             menu_bar.set_language(language);
         }

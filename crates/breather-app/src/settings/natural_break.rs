@@ -58,13 +58,12 @@ fn set(config: &mut Config, id: BreakId, choice: impl FnOnce(NaturalBreak) -> Na
     });
 }
 
-pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
+pub fn rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     let id = entry.id;
     let offered = offered(&entry.schedule);
     if offered.is_empty() {
         return;
     }
-    form.heading(Key::NaturalHeading);
     let titles: Vec<_> = offered
         .iter()
         .map(|&kind| form.text_of(title_of(&entry.schedule, kind)))

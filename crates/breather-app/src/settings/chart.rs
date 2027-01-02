@@ -23,7 +23,7 @@ use crate::system::clock;
 
 /// The lengths of time to choose from, in days.
 const SPANS: [(u16, Key); 2] = [(7, Key::LastSevenDays), (30, Key::LastThirtyDays)];
-const CHART_WIDTH: f64 = 580.0;
+const CHART_WIDTH: f64 = 480.0;
 const BAR_HEIGHT: f64 = 120.0;
 const GAP: f64 = 2.0;
 /// The size of the dates under the chart.
@@ -35,7 +35,8 @@ const DAYS_PER_DATE: usize = 5;
 /// How many apps are listed.
 const TOP_APPS: usize = 5;
 const APP_NAME_WIDTH: f64 = 160.0;
-const APP_BAR_WIDTH: f64 = 300.0;
+const APP_BAR_WIDTH: f64 = 220.0;
+const APP_BAR_HEIGHT: f64 = 10.0;
 
 /// One of the bars stacked for a day.
 struct Part {
@@ -354,7 +355,7 @@ fn app_row(name: &str, secs: u64, longest: u64, mtm: MainThreadMarker) -> Retain
     let share = secs as f64 / longest.max(1) as f64;
     fix_width(&bar, (APP_BAR_WIDTH * share).max(2.0));
     bar.heightAnchor()
-        .constraintEqualToConstant(10.0)
+        .constraintEqualToConstant(APP_BAR_HEIGHT)
         .setActive(true);
     let row = NSStackView::new(mtm);
     row.addArrangedSubview(&label);
@@ -366,7 +367,15 @@ fn app_row(name: &str, secs: u64, longest: u64, mtm: MainThreadMarker) -> Retain
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::group::NARROWEST_ROW;
     use objc2::ClassType;
+
+    #[test]
+    fn the_chart_and_the_apps_fit_the_narrowest_window() {
+        const { assert!(CHART_WIDTH <= NARROWEST_ROW) };
+        // The rest of an app's row is for its time.
+        const { assert!(APP_NAME_WIDTH + APP_BAR_WIDTH + 80.0 <= NARROWEST_ROW) };
+    }
 
     #[test]
     fn the_class_registers() {

@@ -1,10 +1,12 @@
 mod backdrop;
 mod breathing;
+mod button;
 mod clock_face;
 mod loads;
 mod panel;
 mod picture;
 mod preview;
+mod progress;
 mod prompt;
 mod stage;
 mod web_page;
@@ -13,7 +15,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Weak;
 
-use breather_core::config::ScreenScope;
+use breather_core::config::{Appearance, ScreenScope};
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
 use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
@@ -24,11 +26,13 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 
 use crate::runtime::Runtime;
 use crate::system::screens;
-use loads::Loads;
-pub use loads::STAGE_LOADED;
+pub use backdrop::{backdrop, ns_color, text_appearance};
+pub use loads::{Loads, STAGE_LOADED};
 use panel::Panel;
-use preview::Preview;
+pub use picture::Arrival;
+use preview::{Content, Preview};
 use prompt::Prompt;
+pub use stage::Stage;
 
 /// The texts of a break screen that change while it is shown.
 struct PanelText {
@@ -167,9 +171,16 @@ impl Overlays {
         self.refresh();
     }
 
-    /// Shows `theme` on the screen in use. A break on screen or a question
-    /// comes first. `dismiss` is called when the user wants it gone.
-    pub fn preview(&self, theme: &ThemeId, scene: &Scene, dismiss: Box<dyn Fn()>) {
+    /// Shows `theme` over the background of `appearance` on the screen in
+    /// use. A break on screen or a question comes first. `dismiss` is called
+    /// when the user wants it gone.
+    pub fn preview(
+        &self,
+        theme: &ThemeId,
+        scene: &Scene,
+        appearance: Appearance,
+        dismiss: Box<dyn Fn()>,
+    ) {
         self.end_preview();
         if self.view.borrow().is_some() || self.asked.borrow().is_some() {
             return;
@@ -188,8 +199,11 @@ impl Overlays {
         let note = preview::failure_note(theme, scene, language);
         let preview = Preview::open(
             screen,
-            scene,
-            note.as_deref(),
+            Content {
+                scene,
+                appearance,
+                note: note.as_deref(),
+            },
             language,
             dismiss,
             &self.loads,

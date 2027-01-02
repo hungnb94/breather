@@ -1,9 +1,9 @@
 use std::rc::Weak;
 
-use breather_core::config::{Config, General, MenuBarOptions, MenuBarValue};
+use breather_core::config::{Config, General, MenuBarOptions, MenuBarValue, SettingsMode};
 use breather_core::i18n::{Key, Language};
 
-use super::form::Form;
+use super::form::{After, Form};
 use crate::assistant::Purpose;
 use crate::runtime::Runtime;
 
@@ -32,13 +32,23 @@ pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) {
     form.heading(Key::General);
     let label = form.text_of(Key::LaunchAtLogin);
     // Rebuilds, so that a refused change is not left checked.
-    form.switch(label, general.launch_at_login, |on, config| {
-        config.general.launch_at_login = on;
-    });
+    form.switch(
+        label,
+        general.launch_at_login,
+        After::Rebuild,
+        |on, config| {
+            config.general.launch_at_login = on;
+        },
+    );
     let label = form.text_of(Key::HideDockIcon);
-    form.switch(label, general.hide_dock_icon, |on, config| {
-        config.general.hide_dock_icon = on;
-    });
+    form.switch(
+        label,
+        general.hide_dock_icon,
+        After::Rebuild,
+        |on, config| {
+            config.general.hide_dock_icon = on;
+        },
+    );
     language_popup(form, general.language);
     let runtime = runtime.clone();
     let title = form.text_of(Key::OpenSetup);
@@ -57,7 +67,7 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
     let options = general.menu_bar;
     form.heading(Key::MenuBarHeading);
     let label = form.text_of(Key::ShowInMenuBar);
-    form.switch(label, options.shown, |on, config| {
+    form.switch(label, options.shown, After::Rebuild, |on, config| {
         config.general.menu_bar.shown = on;
     });
     if !options.shown {
@@ -67,7 +77,7 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
         return;
     }
     let label = form.text_of(Key::ShowMenuBarIcon);
-    let icon = form.switch(label, options.icon, |on, config| {
+    let icon = form.rebuilding_checkbox(label, options.icon, |on, config| {
         config.general.menu_bar.icon = on;
     });
     icon.setEnabled(!needs_icon(options));
@@ -87,6 +97,9 @@ fn menu_bar_section(form: &mut Form<'_>, general: &General) {
             }
         },
     );
+    if general.settings_mode == SettingsMode::Simple {
+        return;
+    }
     let label = form.text_of(Key::LongBreaksOnly);
     let long_only = form.checkbox(label, options.long_breaks_only, |on, config| {
         config.general.menu_bar.long_breaks_only = on;
