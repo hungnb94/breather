@@ -310,7 +310,7 @@ mod tests {
         let columns: f64 = COLUMNS.iter().map(|(_, width)| width + 10.0).sum();
 
         assert!(columns <= LIST.width, "{columns}");
-        assert!(LIST.width <= NARROWEST_ROW);
+        const { assert!(LIST.width <= NARROWEST_ROW) };
     }
 
     #[test]

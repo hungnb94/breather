@@ -159,7 +159,10 @@ mod tests {
     fn views_fill_a_line_and_the_rest_go_to_the_next() {
         let widths = [100.0, 100.0, 100.0];
 
-        assert_eq!(lines(&widths, 10.0, 320.0), [0..3]);
+        assert_eq!(
+            lines(&widths, 10.0, 320.0),
+            std::iter::once(0..3).collect::<Vec<_>>()
+        );
         assert_eq!(lines(&widths, 10.0, 319.0), [0..2, 2..3]);
         assert_eq!(lines(&widths, 10.0, 100.0), [0..1, 1..2, 2..3]);
     }
