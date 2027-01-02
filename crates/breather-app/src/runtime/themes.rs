@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use breather_core::config::{Appearance, BreakConfig, BreakId, Config};
 use breather_core::theme::library::{ImportError, Library, Theme, ThemeKind, ThemeStore};
-use breather_core::theme::{Look, SIMPLE, ThemeId};
+use breather_core::theme::{Look, SIMPLE, Scene, ThemeId};
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
@@ -111,12 +111,7 @@ impl Runtime {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let look = Look {
-            theme: id.clone(),
-            round: 0,
-            color: None,
-        };
-        let scene = self.library().scene(&look, self.language.get());
+        let scene = self.scene_of(id);
         let runtime = Rc::downgrade(self);
         let dismiss = move || {
             let runtime = runtime.clone();
@@ -130,6 +125,16 @@ impl Runtime {
         if let Some(overlays) = self.overlays.borrow().as_ref() {
             overlays.preview(id, &scene, appearance, Box::new(dismiss));
         }
+    }
+
+    /// What the theme shows first.
+    fn scene_of(&self, id: &ThemeId) -> Scene {
+        let look = Look {
+            theme: id.clone(),
+            round: 0,
+            color: None,
+        };
+        self.library().scene(&look, self.language.get())
     }
 
     pub(super) fn end_preview(&self) {
