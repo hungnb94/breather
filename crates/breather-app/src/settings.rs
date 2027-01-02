@@ -118,8 +118,12 @@ define_class!(
     unsafe impl NSMenuItemValidation for Controller {
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let from = MenuOrigin {
+                own: item.target().is_some(),
+                key_window: self.ivars().views.window.get().is_some_and(|w| w.isKeyWindow()),
+            };
             let on_break = matches!(self.ivars().selection.get(), Selection::Break(_));
-            on_break || !item.action().is_some_and(needs_a_break)
+            from.reaches_the_list() && (on_break || !item.action().is_some_and(needs_a_break))
         }
     }
 
@@ -244,6 +248,21 @@ fn needs_a_break(action: Sel) -> bool {
     sidebar_view::break_actions()
         .iter()
         .any(|(_, of_break)| *of_break == action)
+}
+
+/// Where a menu item that edits the breaks was picked.
+struct MenuOrigin {
+    /// An item of a menu of Settings itself, which has Settings as its target.
+    own: bool,
+    key_window: bool,
+}
+
+impl MenuOrigin {
+    /// A shortcut of the main menu also gets to Settings through the main
+    /// window, while the user looks at a break screen over it.
+    fn reaches_the_list(&self) -> bool {
+        self.own || self.key_window
+    }
 }
 
 fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
@@ -833,6 +852,15 @@ mod tests {
     fn a_new_break_needs_no_selected_break() {
         assert!(needs_a_break(sel!(duplicateBreak:)));
         assert!(!needs_a_break(sel!(addBreak:)));
+    }
+
+    #[test]
+    fn a_shortcut_leaves_the_breaks_alone_unless_settings_has_the_keyboard() {
+        let reaches = |own, key_window| MenuOrigin { own, key_window }.reaches_the_list();
+
+        assert!(!reaches(false, false));
+        assert!(reaches(false, true));
+        assert!(reaches(true, false));
     }
 
     #[test]
