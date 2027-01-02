@@ -3,7 +3,7 @@ use breather_core::i18n::Key;
 use objc2_app_kit::{NSTextField, NSView};
 use objc2_foundation::NSString;
 
-use super::form::{Form, edit_break};
+use super::form::{After, Form, edit_break};
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
@@ -72,23 +72,38 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
     form.heading(Key::ControlsHeading);
 
     let label = form.text_of(Key::ShowPostpone);
-    form.checkbox(label, shown.show_postpone, move |on, config| {
-        edit(config, id, |controls| controls.show_postpone = on);
-    });
+    form.switch(
+        label,
+        shown.show_postpone,
+        After::Stay,
+        move |on, config| {
+            edit(config, id, |controls| controls.show_postpone = on);
+        },
+    );
     let label = form.text_of(Key::ShowSkip);
-    form.checkbox(label, shown.show_skip, move |on, config| {
+    form.switch(label, shown.show_skip, After::Stay, move |on, config| {
         edit(config, id, |controls| controls.show_skip = on);
     });
     let label = form.text_of(Key::AllowEndEarly);
-    form.checkbox(label, shown.allow_end_early, move |on, config| {
-        edit(config, id, |controls| controls.allow_end_early = on);
-    });
+    form.switch(
+        label,
+        shown.allow_end_early,
+        After::Stay,
+        move |on, config| {
+            edit(config, id, |controls| controls.allow_end_early = on);
+        },
+    );
     let label = form.text_of(Key::StayUntilEnded);
-    form.checkbox(label, entry.stay_until_ended, move |on, config| {
-        edit_break(config, id, |entry| entry.stay_until_ended = on);
-    });
+    form.switch(
+        label,
+        entry.stay_until_ended,
+        After::Stay,
+        move |on, config| {
+            edit_break(config, id, |entry| entry.stay_until_ended = on);
+        },
+    );
     let label = form.text_of(Key::ShowCounts);
-    form.checkbox(label, entry.show_counts, move |on, config| {
+    form.switch(label, entry.show_counts, After::Stay, move |on, config| {
         edit_break(config, id, |entry| entry.show_counts = on);
     });
 

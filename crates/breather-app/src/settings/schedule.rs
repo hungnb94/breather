@@ -9,7 +9,7 @@ use objc2_app_kit::NSDatePickerElementFlags;
 
 use super::calendar_filter::{self, Owner};
 use super::controls::parse_optional_count;
-use super::form::{Form, civil_from_seconds, edit_break, seconds_from_civil};
+use super::form::{After, Form, civil_from_seconds, edit_break, seconds_from_civil};
 use crate::runtime::Runtime;
 use crate::system::clock;
 
@@ -209,9 +209,14 @@ fn upper_rows(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         Schedule::Every { .. } | Schedule::Random { .. }
     ) {
         let label = form.text_of(Key::RestartAfterUpper);
-        form.checkbox(label, entry.restart_after_upper, move |on, config| {
-            edit_break(config, id, |entry| entry.restart_after_upper = on);
-        });
+        form.switch(
+            label,
+            entry.restart_after_upper,
+            After::Stay,
+            move |on, config| {
+                edit_break(config, id, |entry| entry.restart_after_upper = on);
+            },
+        );
     }
 }
 

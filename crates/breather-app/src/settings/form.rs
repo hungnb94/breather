@@ -10,9 +10,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
+    NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl, NSControlStateValue,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
+    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView, NSSwitch,
     NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
@@ -37,7 +37,7 @@ enum Takes {
 
 /// What happens to the page once a control has changed the configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum After {
+pub enum After {
     Stay,
     /// Other controls of the page depend on this one.
     Rebuild,
@@ -319,6 +319,26 @@ impl<'a> Form<'a> {
             views,
             self.mtm,
         )
+    }
+
+    /// An independent setting: `label` with a switch at the end of its row.
+    pub fn switch(
+        &mut self,
+        label: &str,
+        on: bool,
+        after: After,
+        apply: impl Fn(bool, &mut Config) + 'static,
+    ) -> Retained<NSSwitch> {
+        let switch = NSSwitch::new(self.mtm);
+        set_switch(&switch, on);
+        let read = move |control: &NSControl, config: &mut Config| {
+            if let Some(switch) = control.downcast_ref::<NSSwitch>() {
+                apply(switch.state() == NSControlStateValueOn, config);
+            }
+        };
+        self.bind(&switch, label, Box::new(read), None, after);
+        self.row(label, &[&switch]);
+        switch
     }
 
     /// A checkbox on its own row. It shows its own label.
@@ -701,12 +721,20 @@ pub fn fix_width(view: &NSView, width: f64) {
         .setActive(true);
 }
 
-pub fn set_checked(checkbox: &NSButton, on: bool) {
-    checkbox.setState(if on {
+pub fn set_switch(switch: &NSSwitch, on: bool) {
+    switch.setState(state_of(on));
+}
+
+fn set_checked(checkbox: &NSButton, on: bool) {
+    checkbox.setState(state_of(on));
+}
+
+fn state_of(on: bool) -> NSControlStateValue {
+    if on {
         NSControlStateValueOn
     } else {
         NSControlStateValueOff
-    });
+    }
 }
 
 #[cfg(test)]

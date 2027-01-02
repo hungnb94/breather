@@ -13,7 +13,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSRect, NSSize, NSString, ns_string};
 
 use crate::runtime::Runtime;
-use crate::settings::form::{Binding, Form, Page};
+use crate::settings::form::{After, Binding, Form, Page};
 use crate::settings::general::language_popup;
 use crate::{system, window};
 
@@ -187,9 +187,14 @@ impl Controller {
         });
         form.heading(Key::General);
         let label = form.text_of(Key::LaunchAtLogin);
-        form.checkbox(label, draft.general.launch_at_login, |on, config| {
-            config.general.launch_at_login = on;
-        });
+        form.switch(
+            label,
+            draft.general.launch_at_login,
+            After::Stay,
+            |on, config| {
+                config.general.launch_at_login = on;
+            },
+        );
         form.wrapping_note(if draft.general.menu_bar.shown {
             Key::SettingsInMenuBar
         } else {

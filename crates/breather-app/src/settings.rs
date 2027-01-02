@@ -30,7 +30,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate,
     NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags,
-    NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView,
+    NSLayoutConstraint, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView, NSSwitch,
     NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSTextFieldDelegate, NSUpArrowFunctionKey, NSView,
     NSWindow, NSWindowDelegate, NSWindowStyleMask,
@@ -44,7 +44,7 @@ use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
 use crate::window;
 use activity::ActivityViews;
-use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_checked};
+use form::{After, Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use recorder::Recorder;
 use sidebar::{Row, Selection};
 
@@ -72,7 +72,7 @@ define_class!(
     }
 );
 
-type EnabledCheckbox = Retained<NSButton>;
+type EnabledSwitch = Retained<NSSwitch>;
 
 #[derive(Default)]
 struct Views {
@@ -81,8 +81,8 @@ struct Views {
     detail: RefCell<Option<Retained<NSScrollView>>>,
     /// The buttons that need a selected break.
     break_buttons: RefCell<Vec<Retained<NSButton>>>,
-    /// The Enabled checkbox of the page, which the engine can switch off.
-    enabled: RefCell<Option<EnabledCheckbox>>,
+    /// The Enabled switch of the page, which the engine can switch off.
+    enabled: RefCell<Option<EnabledSwitch>>,
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
     /// What of the Activity page shows the log, while it is shown.
     log: RefCell<Option<ActivityViews>>,
@@ -808,7 +808,7 @@ fn break_page(
     config: &Config,
     entry: &BreakConfig,
     runtime: &Weak<Runtime>,
-) -> EnabledCheckbox {
+) -> EnabledSwitch {
     let id = entry.id;
     let name = form.text_of(Key::Name);
     let field = form.field(
@@ -821,9 +821,10 @@ fn break_page(
         },
     );
     form.row(name, &[&field]);
-    let enabled = form.checkbox(
+    let enabled = form.switch(
         form.text_of(Key::Enabled),
         entry.enabled,
+        After::Stay,
         move |on, config| {
             config.set_break_enabled(id, on);
         },
@@ -936,7 +937,7 @@ impl Settings {
         self.controller.flush();
     }
 
-    /// Brings the sidebar and the Enabled checkbox up to date, without touching
+    /// Brings the sidebar and the Enabled switch up to date, without touching
     /// a field the user may be typing in.
     pub fn config_saved(&self) {
         let controller = &self.controller;
@@ -947,10 +948,10 @@ impl Settings {
         let enabled = controller
             .config()
             .and_then(|config| config.break_by_id(id).map(|entry| entry.enabled));
-        if let (Some(checkbox), Some(enabled)) =
+        if let (Some(switch), Some(enabled)) =
             (controller.ivars().views.enabled.borrow().as_ref(), enabled)
         {
-            set_checked(checkbox, enabled);
+            set_switch(switch, enabled);
         }
     }
 }

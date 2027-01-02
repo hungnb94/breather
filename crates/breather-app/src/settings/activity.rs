@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use super::activity_list::LogList;
 use super::chart::Chart;
 use super::file_picker::pick_destination;
-use super::form::Form;
+use super::form::{After, Form};
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
 
@@ -33,14 +33,24 @@ impl ActivityViews {
 pub fn section(form: &mut Form<'_>, config: &Config, runtime: &Weak<Runtime>) -> ActivityViews {
     form.heading(Key::Activity);
     let label = form.text_of(Key::LogBreaks);
-    form.checkbox(label, config.general.activity.log, |on, config| {
-        config.general.activity.log = on;
-    });
+    form.switch(
+        label,
+        config.general.activity.log,
+        After::Stay,
+        |on, config| {
+            config.general.activity.log = on;
+        },
+    );
     form.wrapping_note(Key::LogNote);
     let label = form.text_of(Key::CountAppTime);
-    form.checkbox(label, config.general.activity.apps, |on, config| {
-        config.general.activity.apps = on;
-    });
+    form.switch(
+        label,
+        config.general.activity.apps,
+        After::Stay,
+        |on, config| {
+            config.general.activity.apps = on;
+        },
+    );
     form.wrapping_note(Key::AppTimeNote);
     let chart = Chart::new(form.language, form.mtm);
     form.add(chart.view());

@@ -11,7 +11,7 @@ use objc2_foundation::NSString;
 
 use super::calendar_filter::{self, Owner};
 use super::file_picker::{pick_app, pick_file};
-use super::form::{FailureSource, Form};
+use super::form::{After, FailureSource, Form};
 use crate::rule_text;
 use crate::runtime::Runtime;
 use crate::system::apps;
@@ -128,11 +128,10 @@ fn one(form: &mut Form<'_>, config: &Config, index: usize, rule: &Rule, runtime:
     form.subheading(&name);
 
     let title = form.text_of(Key::Enabled);
-    let enabled = form.inline_checkbox(title, rule.enabled, move |on, config| {
+    let enabled = form.switch(title, rule.enabled, After::Stay, move |on, config| {
         edit(config, id, |rule| rule.enabled = on);
     });
     enabled.setAccessibilityLabel(Some(&NSString::from_str(&format!("{name}: {title}"))));
-    form.row("", &[&enabled]);
 
     match &rule.condition {
         Condition::AppInFront { app } | Condition::AppRunning { app } => {
