@@ -10,8 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSCellImagePosition, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSVariableStatusItemLength,
+    NSAccessibility, NSCellImagePosition, NSFont, NSFontWeightRegular, NSImage, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::NSString;
 
@@ -346,6 +346,7 @@ impl MenuBar {
         // The icon names the item only while it is shown.
         if let Some(button) = status_item.button(mtm) {
             button.setAccessibilityLabel(Some(&NSString::from_str(APP_NAME)));
+            button.setFont(Some(&title_font()));
         }
         Self {
             mtm,
@@ -491,6 +492,16 @@ impl MenuBar {
         added.setTitle(&NSString::from_str(title));
         added
     }
+}
+
+/// The font of the menu bar with digits of one width. The item would change its
+/// size with nearly every second otherwise, which macOS lays out anew.
+fn title_font() -> Retained<NSFont> {
+    let size = NSFont::menuBarFontOfSize(0.0).pointSize();
+    // SAFETY: the weight is a constant that AppKit initialises before any code
+    // of the process runs.
+    let weight = unsafe { NSFontWeightRegular };
+    NSFont::monospacedDigitSystemFontOfSize_weight(size, weight)
 }
 
 fn symbol_image(symbol: &str) -> Option<Retained<NSImage>> {
