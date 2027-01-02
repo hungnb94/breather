@@ -1,4 +1,4 @@
-//! How far a break has come, drawn around its countdown.
+//! How far a break has come, drawn at its countdown.
 
 use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSColor, NSTextField, NSView, NSWorkspace};
+use objc2_app_kit::{NSColor, NSLayoutConstraint, NSTextField, NSView, NSWorkspace};
 use objc2_core_graphics::CGMutablePath;
-use objc2_foundation::{NSPoint, NSSize};
+use objc2_foundation::NSSize;
 use objc2_quartz_core::{
     CAMediaTimingFunction, CAShapeLayer, CATransaction, kCALineCapRound,
     kCAMediaTimingFunctionLinear,
@@ -17,9 +17,12 @@ use objc2_quartz_core::{
 use super::stage::hosting_view;
 
 const DIAMETER: f64 = 340.0;
-/// Room for a countdown that has hours.
-const LONG_DIAMETER: f64 = 460.0;
-const LINE_WIDTH: f64 = 8.0;
+const BAR_LENGTH: f64 = 240.0;
+/// What a countdown that has hours needs on top.
+const HOURS_ROOM: f64 = 140.0;
+const RING_WIDTH: f64 = 8.0;
+const BAR_WIDTH: f64 = 4.0;
+const BAR_GAP: f64 = 8.0;
 const HOUR: Duration = Duration::from_secs(3600);
 /// The countdown changes once a second.
 const STEP: Duration = Duration::from_secs(1);
@@ -39,71 +42,108 @@ fn drawn(duration: Duration, remaining: Duration, reduce_motion: bool) -> f64 {
     (1.0 - left.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
 }
 
-fn diameter(duration: Duration) -> f64 {
-    if duration < HOUR {
-        DIAMETER
-    } else {
-        LONG_DIAMETER
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// Around the countdown, on a plain screen.
+    Ring,
+    /// A thin line under it, which leaves the middle to a theme.
+    Bar,
+}
+
+impl Shape {
+    /// The diameter of the ring, or the length of the bar.
+    fn width(self, duration: Duration) -> f64 {
+        let short = match self {
+            Self::Ring => DIAMETER,
+            Self::Bar => BAR_LENGTH,
+        };
+        if duration < HOUR {
+            short
+        } else {
+            short + HOURS_ROOM
+        }
+    }
+
+    fn line(self) -> f64 {
+        match self {
+            Self::Ring => RING_WIDTH,
+            Self::Bar => BAR_WIDTH,
+        }
     }
 }
 
-/// The countdown and the ring around it.
+/// The countdown with its ring or bar.
 pub struct Progress {
     view: Retained<NSView>,
-    ring: Retained<NSView>,
     track: Retained<CAShapeLayer>,
     fill: Retained<CAShapeLayer>,
-    width: Retained<objc2_app_kit::NSLayoutConstraint>,
-    height: Retained<objc2_app_kit::NSLayoutConstraint>,
+    width: Retained<NSLayoutConstraint>,
+    ring_pins: [Retained<NSLayoutConstraint>; 4],
+    bar_pins: [Retained<NSLayoutConstraint>; 4],
+    shape: Cell<Shape>,
     shown: Cell<Option<(Duration, f64)>>,
 }
 
 impl Progress {
     pub fn new(countdown: &NSTextField, mtm: MainThreadMarker) -> Self {
         let view = NSView::new(mtm);
-        let (ring, host) = hosting_view(NSSize::new(DIAMETER, DIAMETER), mtm);
+        let (art, host) = hosting_view(NSSize::new(DIAMETER, DIAMETER), mtm);
         let track = arc_layer();
         let fill = arc_layer();
         fill.setStrokeEnd(0.0);
         host.addSublayer(&track);
         host.addSublayer(&fill);
         let label: &NSView = countdown;
-        for child in [&*ring, label] {
+        for child in [&*art, label] {
             child.setTranslatesAutoresizingMaskIntoConstraints(false);
             view.addSubview(child);
             child
                 .centerXAnchor()
                 .constraintEqualToAnchor(&view.centerXAnchor())
                 .setActive(true);
-            child
-                .centerYAnchor()
-                .constraintEqualToAnchor(&view.centerYAnchor())
-                .setActive(true);
         }
         let width = view.widthAnchor().constraintEqualToConstant(DIAMETER);
-        let height = view.heightAnchor().constraintEqualToConstant(DIAMETER);
-        for pin in [
-            &width,
-            &height,
-            &ring
-                .widthAnchor()
+        width.setActive(true);
+        art.widthAnchor()
+            .constraintEqualToAnchor(&view.widthAnchor())
+            .setActive(true);
+        art.bottomAnchor()
+            .constraintEqualToAnchor(&view.bottomAnchor())
+            .setActive(true);
+        let ring_pins = [
+            view.heightAnchor()
                 .constraintEqualToAnchor(&view.widthAnchor()),
-            &ring
-                .heightAnchor()
-                .constraintEqualToAnchor(&view.heightAnchor()),
-        ] {
+            art.topAnchor().constraintEqualToAnchor(&view.topAnchor()),
+            label
+                .centerYAnchor()
+                .constraintEqualToAnchor(&view.centerYAnchor()),
+            label
+                .widthAnchor()
+                .constraintLessThanOrEqualToAnchor(&view.widthAnchor()),
+        ];
+        let bar_pins = [
+            label.topAnchor().constraintEqualToAnchor(&view.topAnchor()),
+            art.topAnchor()
+                .constraintEqualToAnchor_constant(&label.bottomAnchor(), BAR_GAP),
+            art.heightAnchor().constraintEqualToConstant(BAR_WIDTH),
+            label
+                .widthAnchor()
+                .constraintLessThanOrEqualToAnchor(&view.widthAnchor()),
+        ];
+        for pin in &ring_pins {
             pin.setActive(true);
         }
         let progress = Self {
             view,
-            ring,
             track,
             fill,
             width,
-            height,
+            ring_pins,
+            bar_pins,
+            shape: Cell::new(Shape::Ring),
             shown: Cell::new(None),
         };
-        progress.lay_arcs(DIAMETER);
+        progress.lay_paths(Duration::ZERO);
         progress
     }
 
@@ -111,7 +151,7 @@ impl Progress {
         &self.view
     }
 
-    /// The color of the ring, which has to be seen on the background.
+    /// The color of the ring or bar, which has to be seen on what is behind.
     pub fn set_ink(&self, ink: &NSColor) {
         self.track
             .setStrokeColor(Some(&ink.colorWithAlphaComponent(0.2).CGColor()));
@@ -119,9 +159,28 @@ impl Progress {
             .setStrokeColor(Some(&ink.colorWithAlphaComponent(0.9).CGColor()));
     }
 
-    /// A theme covers the middle of the screen, so the ring goes.
-    pub fn show_ring(&self, shown: bool) {
-        self.ring.setHidden(!shown);
+    pub fn set_shape(&self, shape: Shape) {
+        if self.shape.replace(shape) == shape {
+            return;
+        }
+        let (old, new) = match shape {
+            Shape::Ring => (&self.bar_pins, &self.ring_pins),
+            Shape::Bar => (&self.ring_pins, &self.bar_pins),
+        };
+        for pin in old {
+            pin.setActive(false);
+        }
+        for pin in new {
+            pin.setActive(true);
+        }
+        let duration = self
+            .shown
+            .get()
+            .map_or(Duration::ZERO, |(duration, _)| duration);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.lay_paths(duration);
+        CATransaction::commit();
     }
 
     pub fn set(&self, duration: Duration, remaining: Duration) {
@@ -132,11 +191,8 @@ impl Progress {
         }
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        let diameter = diameter(duration);
-        if self.width.constant() != diameter {
-            self.width.setConstant(diameter);
-            self.height.setConstant(diameter);
-            self.lay_arcs(diameter);
+        if self.width.constant() != self.shape.get().width(duration) {
+            self.lay_paths(duration);
         }
         if !reduce_motion {
             CATransaction::setDisableActions(false);
@@ -151,32 +207,47 @@ impl Progress {
         CATransaction::commit();
     }
 
-    /// A circle from twelve o'clock, clockwise.
-    fn lay_arcs(&self, diameter: f64) {
+    /// A circle from twelve o'clock, clockwise, or a line from the left.
+    fn lay_paths(&self, duration: Duration) {
+        let shape = self.shape.get();
+        let (width, line) = (shape.width(duration), shape.line());
+        self.width.setConstant(width);
         let path = CGMutablePath::new();
-        let center = NSPoint::new(diameter / 2.0, diameter / 2.0);
         // SAFETY: a null transform means none.
         unsafe {
-            CGMutablePath::add_arc(
-                Some(&path),
-                std::ptr::null(),
-                center.x,
-                center.y,
-                (diameter - LINE_WIDTH) / 2.0,
-                FRAC_PI_2,
-                FRAC_PI_2 - TAU,
-                true,
-            );
+            match shape {
+                Shape::Ring => CGMutablePath::add_arc(
+                    Some(&path),
+                    std::ptr::null(),
+                    width / 2.0,
+                    width / 2.0,
+                    (width - line) / 2.0,
+                    FRAC_PI_2,
+                    FRAC_PI_2 - TAU,
+                    true,
+                ),
+                Shape::Bar => {
+                    let (start, middle) = (line / 2.0, line / 2.0);
+                    CGMutablePath::move_to_point(Some(&path), std::ptr::null(), start, middle);
+                    CGMutablePath::add_line_to_point(
+                        Some(&path),
+                        std::ptr::null(),
+                        width - start,
+                        middle,
+                    );
+                }
+            }
         }
-        self.track.setPath(Some(&path));
-        self.fill.setPath(Some(&path));
+        for layer in [&self.track, &self.fill] {
+            layer.setLineWidth(line);
+            layer.setPath(Some(&path));
+        }
     }
 }
 
 fn arc_layer() -> Retained<CAShapeLayer> {
     let layer = CAShapeLayer::new();
     layer.setFillColor(None);
-    layer.setLineWidth(LINE_WIDTH);
     // SAFETY: the name is a constant that Core Animation initialises before
     // any code of the process runs.
     layer.setLineCap(unsafe { kCALineCapRound });
@@ -206,8 +277,15 @@ mod tests {
     }
 
     #[test]
-    fn a_break_without_length_is_over_and_hours_get_a_wider_ring() {
+    fn a_break_without_length_is_over() {
         assert_eq!(drawn(Duration::ZERO, Duration::ZERO, false), 1.0);
-        assert!(diameter(HOUR) > diameter(HOUR - STEP));
+    }
+
+    #[test]
+    fn a_countdown_with_hours_gets_more_room() {
+        for shape in [Shape::Ring, Shape::Bar] {
+            assert!(shape.width(HOUR) > shape.width(HOUR - STEP), "{shape:?}");
+        }
+        assert!(Shape::Bar.line() < Shape::Ring.line());
     }
 }

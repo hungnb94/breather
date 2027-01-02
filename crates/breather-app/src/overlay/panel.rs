@@ -24,7 +24,7 @@ use objc2_foundation::{NSPoint, NSRect, NSString};
 use super::backdrop::{backdrop, has_light_text, text_appearance};
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
-use super::progress::Progress;
+use super::progress::{Progress, Shape};
 use super::stage::Stage;
 use super::{OverlayTarget, PanelText};
 use crate::system::screens::rect;
@@ -316,7 +316,11 @@ impl Panel {
             .constraintEqualToAnchor(&content.centerYAnchor());
         centered.setActive(true);
         self.centered = Some(centered);
-        self.progress.show_ring(self.stage.is_none());
+        self.progress.set_shape(if self.stage.is_some() {
+            Shape::Bar
+        } else {
+            Shape::Ring
+        });
         if self.stage.as_ref().is_some_and(Stage::ready) {
             self.frame(mtm);
         }
@@ -329,6 +333,7 @@ impl Panel {
         {
             centered.setActive(false);
             self.framed = Some(frame_controls(&content, &self.column, mtm));
+            self.ink_progress();
         }
     }
 
@@ -339,7 +344,18 @@ impl Panel {
         {
             framed.remove(&self.column);
             centered.setActive(true);
+            self.ink_progress();
         }
+    }
+
+    /// The plate is dark, whatever the background is.
+    fn ink_progress(&self) {
+        let ink = if self.framed.is_some() {
+            NSColor::whiteColor()
+        } else {
+            ink(self.appearance.background)
+        };
+        self.progress.set_ink(&ink);
     }
 
     /// Brings in what the theme waits for, or makes the screen Simple when
@@ -354,7 +370,7 @@ impl Panel {
             Arrival::Failed => {
                 stage.view().removeFromSuperview();
                 self.stage = None;
-                self.progress.show_ring(true);
+                self.progress.set_shape(Shape::Ring);
                 self.unframe();
             }
         }
@@ -367,7 +383,7 @@ impl Panel {
         if let Some(previous) = self.backdrop.take() {
             previous.removeFromSuperview();
         }
-        self.progress.set_ink(&ink(appearance.background));
+        self.ink_progress();
         let Some(content) = self.window.contentView() else {
             return;
         };
