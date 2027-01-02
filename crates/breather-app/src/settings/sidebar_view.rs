@@ -516,22 +516,7 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     });
     let leading = match symbol {
         Some(image) => {
-            let image = NSImageView::imageViewWithImage(&image, mtm);
-            // SAFETY: as for the label.
-            unsafe { cell.setImageView(Some(&image)) };
-            image.setTranslatesAutoresizingMaskIntoConstraints(false);
-            cell.addSubview(&image);
-            for pin in [
-                image
-                    .leadingAnchor()
-                    .constraintEqualToAnchor(&cell.leadingAnchor()),
-                image
-                    .centerYAnchor()
-                    .constraintEqualToAnchor(&cell.centerYAnchor()),
-                image.widthAnchor().constraintEqualToConstant(SYMBOL_WIDTH),
-            ] {
-                pin.setActive(true);
-            }
+            add_symbol(&cell, &image, mtm);
             SYMBOL_WIDTH + CELL_SPACING
         }
         None => 0.0,
@@ -573,6 +558,27 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
             .setActive(true),
     }
     Retained::into_super(cell)
+}
+
+/// The symbol at the start of `cell`.
+fn add_symbol(cell: &NSTableCellView, symbol: &NSImage, mtm: MainThreadMarker) {
+    let image = NSImageView::imageViewWithImage(symbol, mtm);
+    // SAFETY: the image view becomes a subview of the cell, which keeps it
+    // alive.
+    unsafe { cell.setImageView(Some(&image)) };
+    image.setTranslatesAutoresizingMaskIntoConstraints(false);
+    cell.addSubview(&image);
+    for pin in [
+        image
+            .leadingAnchor()
+            .constraintEqualToAnchor(&cell.leadingAnchor()),
+        image
+            .centerYAnchor()
+            .constraintEqualToAnchor(&cell.centerYAnchor()),
+        image.widthAnchor().constraintEqualToConstant(SYMBOL_WIDTH),
+    ] {
+        pin.setActive(true);
+    }
 }
 
 /// A label that is cut short, with the whole of it in its tooltip.
