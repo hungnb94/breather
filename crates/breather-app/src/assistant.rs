@@ -173,18 +173,7 @@ impl Controller {
 
         language_popup(&mut form, draft.general.language);
         form.heading(ivars.purpose.breaks_heading());
-        let samples = ivars.samples.get();
-        self.sample(
-            &mut form,
-            Key::SampleNormal,
-            samples.normal,
-            |chosen, on| {
-                chosen.normal = on;
-            },
-        );
-        self.sample(&mut form, Key::SampleMicro, samples.micro, |chosen, on| {
-            chosen.micro = on;
-        });
+        self.samples(&mut form);
         form.heading(Key::General);
         let label = form.text_of(Key::LaunchAtLogin);
         form.switch(
@@ -202,6 +191,17 @@ impl Controller {
         });
         form.row("", &[&self.done_button(language)]);
         form.finish()
+    }
+
+    /// The choice of each sample break.
+    fn samples(&self, form: &mut Form<'_>) {
+        let samples = self.ivars().samples.get();
+        self.sample(form, Key::SampleNormal, samples.normal, |chosen, on| {
+            chosen.normal = on;
+        });
+        self.sample(form, Key::SampleMicro, samples.micro, |chosen, on| {
+            chosen.micro = on;
+        });
     }
 
     fn sample(
