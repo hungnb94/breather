@@ -6,6 +6,7 @@ mod notice;
 mod overlay;
 mod rule_text;
 mod runtime;
+mod sample_card;
 mod settings;
 mod shortcuts;
 mod system;

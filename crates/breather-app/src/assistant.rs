@@ -1,23 +1,26 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-use breather_core::config::{Config, General, Samples};
+use breather_core::config::{BreakConfig, BreakId, Config, General, Samples};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSButton, NSControl, NSControlTextEditingDelegate, NSTextFieldDelegate, NSView, NSWindow,
+    NSApplication, NSBox, NSButton, NSControl, NSControlTextEditingDelegate, NSImageScaling,
+    NSImageView, NSStackView, NSTextField, NSTextFieldDelegate, NSView, NSWindow,
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSRect, NSSize, NSString, ns_string};
 
 use crate::runtime::Runtime;
-use crate::settings::form::{After, Binding, Form, Page};
+use crate::settings::form::{After, Binding, Form, Page, fix_width};
 use crate::settings::general::language_popup;
-use crate::{system, window};
+use crate::{sample_card, system, window};
 
 const MARGIN: f64 = 20.0;
+const ICON_SIZE: f64 = 64.0;
+const INTRO_WIDTH: f64 = 340.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -171,6 +174,9 @@ impl Controller {
         let mut form = Form::new(target, delegate, language, self.mtm());
         let draft = ivars.draft.borrow();
 
+        if ivars.purpose == Purpose::FirstRun {
+            form.add(&introduction(language, self.mtm()));
+        }
         language_popup(&mut form, draft.general.language);
         form.heading(ivars.purpose.breaks_heading());
         self.samples(&mut form);
@@ -193,31 +199,38 @@ impl Controller {
         form.finish()
     }
 
-    /// The choice of each sample break.
+    /// The cards of the sample breaks, each chosen on its own.
     fn samples(&self, form: &mut Form<'_>) {
         let samples = self.ivars().samples.get();
-        self.sample(form, Key::SampleNormal, samples.normal, |chosen, on| {
-            chosen.normal = on;
-        });
-        self.sample(form, Key::SampleMicro, samples.micro, |chosen, on| {
-            chosen.micro = on;
-        });
+        let normal = self.sample(
+            form,
+            &BreakConfig::normal(BreakId(0)),
+            samples.normal,
+            |chosen, on| chosen.normal = on,
+        );
+        let micro = self.sample(
+            form,
+            &BreakConfig::micro(BreakId(0)),
+            samples.micro,
+            |chosen, on| chosen.micro = on,
+        );
+        form.row("", &[&normal, &micro]);
     }
 
     fn sample(
         &self,
         form: &mut Form<'_>,
-        label: Key,
+        sample: &BreakConfig,
         on: bool,
         choose: impl Fn(&mut Samples, bool) + 'static,
-    ) {
+    ) -> Retained<NSBox> {
         let samples = Rc::clone(&self.ivars().samples);
-        let label = form.text_of(label);
-        form.checkbox(label, on, move |on, _| {
+        let checkbox = form.inline_checkbox(&sample.name, on, move |on, _| {
             let mut chosen = samples.get();
             choose(&mut chosen, on);
             samples.set(chosen);
         });
+        sample_card::view(&checkbox, sample, form.language, form.mtm)
     }
 
     fn done_button(&self, language: Language) -> Retained<NSButton> {
@@ -235,6 +248,29 @@ impl Controller {
         done.setKeyEquivalent(ns_string!("\r"));
         done
     }
+}
+
+/// The icon of the app next to what it is for.
+fn introduction(language: Language, mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let header = NSStackView::new(mtm);
+    header.setSpacing(12.0);
+    if let Some(icon) = NSApplication::sharedApplication(mtm).applicationIconImage() {
+        let icon = NSImageView::imageViewWithImage(&icon, mtm);
+        icon.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        for pin in [
+            icon.widthAnchor().constraintEqualToConstant(ICON_SIZE),
+            icon.heightAnchor().constraintEqualToConstant(ICON_SIZE),
+        ] {
+            pin.setActive(true);
+        }
+        header.addArrangedSubview(&icon);
+    }
+    let text = NSString::from_str(language.text(Key::SetupIntro));
+    let intro = NSTextField::wrappingLabelWithString(&text, mtm);
+    intro.setPreferredMaxLayoutWidth(INTRO_WIDTH);
+    fix_width(&intro, INTRO_WIDTH);
+    header.addArrangedSubview(&intro);
+    header
 }
 
 /// Closing it without Done changes nothing, which leaves a first run with the

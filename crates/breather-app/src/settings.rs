@@ -18,7 +18,7 @@ mod preview_box;
 mod recorder;
 mod rules;
 mod schedule;
-mod schedule_text;
+pub mod schedule_text;
 mod sidebar;
 mod sidebar_view;
 mod start_mode;

@@ -200,8 +200,7 @@ messages! {
     OpenSetup: "Setup Assistant…", "Trợ lý thiết lập…", "设置助理…";
     FirstBreaks: "Breaks to start with", "Giờ nghỉ ban đầu", "初始休息";
     BreaksToAdd: "Breaks to add", "Giờ nghỉ muốn thêm", "要添加的休息";
-    SampleNormal: "Normal: 10 minutes every 60 minutes", "Normal: 10 phút mỗi 60 phút", "Normal：每 60 分钟休息 10 分钟";
-    SampleMicro: "Micro: 15 seconds every 15 minutes", "Micro: 15 giây mỗi 15 phút", "Micro：每 15 分钟休息 15 秒";
+    SetupIntro: "Breather reminds you to take breaks, so that your eyes and your back get a rest.", "Breather nhắc bạn nghỉ giữa giờ, để mắt và lưng được thư giãn.", "Breather 会提醒你按时休息，让眼睛和后背放松一下。";
     SettingsInMenuBar: "You find Settings in the menu of Breather in the menu bar.", "Cài đặt nằm trong menu của Breather trên thanh menu.", "可在菜单栏的 Breather 菜单中找到设置。";
     Done: "Done", "Xong", "完成";
     LanguageChoice: "Language", "Ngôn ngữ", "语言";
