@@ -1,5 +1,5 @@
 //! Holds the page of Settings in its scroll view, where it is scrolled to and
-//! which of its tabs is open.
+//! which of its tabs and folded parts are open.
 
 use std::cell::{Cell, RefCell};
 
@@ -30,6 +30,22 @@ define_class!(
     }
 );
 
+/// What of the pages of the breaks is open, whichever break is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unfolded {
+    pub tab: Tab,
+    pub advanced: bool,
+}
+
+impl Default for Unfolded {
+    fn default() -> Self {
+        Self {
+            tab: Tab::Schedule,
+            advanced: false,
+        }
+    }
+}
+
 /// What a page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
@@ -47,21 +63,20 @@ pub struct PageHost {
     scroll: Retained<NSScrollView>,
     /// What the page shows.
     shown: Cell<Option<Shown>>,
-    /// The tab of the pages of the breaks, whichever break is shown.
-    tab: Cell<Tab>,
+    unfolded: Cell<Unfolded>,
     /// Kept while the control whose action replaced it still runs.
     previous: RefCell<Option<Retained<NSView>>>,
 }
 
 impl PageHost {
-    pub fn new(tab: Tab, mtm: MainThreadMarker) -> Self {
+    pub fn new(unfolded: Unfolded, mtm: MainThreadMarker) -> Self {
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
         Self {
             scroll,
             shown: Cell::new(None),
-            tab: Cell::new(tab),
+            unfolded: Cell::new(unfolded),
             previous: RefCell::default(),
         }
     }
@@ -70,12 +85,12 @@ impl PageHost {
         &self.scroll
     }
 
-    pub fn tab(&self) -> Tab {
-        self.tab.get()
+    pub fn unfolded(&self) -> Unfolded {
+        self.unfolded.get()
     }
 
-    pub fn set_tab(&self, tab: Tab) {
-        self.tab.set(tab);
+    pub fn unfold(&self, unfolded: Unfolded) {
+        self.unfolded.set(unfolded);
     }
 
     /// Replaces the shown page with `page`, which shows `next`.
@@ -132,6 +147,14 @@ mod tests {
     #[test]
     fn the_class_registers() {
         let _ = FlippedView::class();
+    }
+
+    #[test]
+    fn pages_start_on_the_schedule_with_advanced_closed() {
+        let unfolded = Unfolded::default();
+
+        assert_eq!(unfolded.tab, Tab::Schedule);
+        assert!(!unfolded.advanced);
     }
 
     #[test]

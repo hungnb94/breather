@@ -275,6 +275,18 @@ impl<'a> Form<'a> {
         self.add(&control);
     }
 
+    /// The button of a folded part of the page. It sends `advancedToggled:`.
+    pub fn disclosure(&mut self, key: Key, open: bool) {
+        let button = group::disclosure(
+            self.text_of(key),
+            open,
+            self.target,
+            sel!(advancedToggled:),
+            self.mtm,
+        );
+        self.add(&button);
+    }
+
     /// A view of its own under the groups.
     pub fn add(&mut self, view: &NSView) {
         self.group = None;

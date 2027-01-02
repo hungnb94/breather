@@ -6,6 +6,7 @@ use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, Se
 use breather_core::i18n::{Key, Language};
 
 use super::form::{After, Form};
+use super::page_host::Unfolded;
 use super::{
     EnabledSwitch, actions, appearance, controls, hours, natural_break, schedule, start_mode,
     theme_choice,
@@ -70,15 +71,16 @@ pub fn tab_at(segment: isize) -> Option<Tab> {
     Some(*tab)
 }
 
-/// Builds the page of `entry`, on `tab` in Expert, and returns its Enabled
-/// switch.
+/// Builds the page of `entry`, with what is `unfolded` in Expert, and returns
+/// its Enabled switch.
 pub fn build(
     form: &mut Form<'_>,
     config: &Config,
     entry: &BreakConfig,
-    tab: Tab,
+    unfolded: Unfolded,
     runtime: &Weak<Runtime>,
 ) -> EnabledSwitch {
+    let tab = unfolded.tab;
     let mode = config.general.settings_mode;
     let enabled = name_and_enabled(form, config, entry);
     if mode == SettingsMode::Expert {
@@ -90,6 +92,15 @@ pub fn build(
         form.heading(title);
         for option in options {
             rows(form, option, config, entry, runtime);
+        }
+    }
+    let advanced = advanced(config, entry.id, mode, tab);
+    if !advanced.is_empty() {
+        form.disclosure(Key::Advanced, unfolded.advanced);
+        if unfolded.advanced {
+            for option in advanced {
+                rows(form, option, config, entry, runtime);
+            }
         }
     }
     if let Some(note) = hidden_note(config, entry.id, mode, form.language) {
@@ -118,12 +129,28 @@ fn groups(
                 .copied()
                 .filter(|option| match mode {
                     SettingsMode::Simple => option.level() == Level::Basic,
-                    SettingsMode::Expert => option.tab() == tab,
+                    SettingsMode::Expert => {
+                        option.tab() == tab && option.level() != Level::Advanced
+                    }
                 })
                 .filter(|option| option.is_offered(config, id))
                 .collect();
             (!shown.is_empty()).then_some((title, shown))
         })
+        .collect()
+}
+
+/// The options of `tab` that Expert keeps folded away.
+fn advanced(config: &Config, id: BreakId, mode: SettingsMode, tab: Tab) -> Vec<BreakOption> {
+    if mode != SettingsMode::Expert {
+        return Vec::new();
+    }
+    GROUPS
+        .iter()
+        .flat_map(|&(_, options)| options)
+        .copied()
+        .filter(|option| option.tab() == tab && option.level() == Level::Advanced)
+        .filter(|option| option.is_offered(config, id))
         .collect()
 }
 
@@ -244,10 +271,14 @@ mod tests {
     #[test]
     fn expert_leaves_out_what_a_break_cannot_use() {
         let config = Config::default();
+        let mode = SettingsMode::Expert;
         let count = |id| {
             TABS.iter()
-                .flat_map(|&(tab, _)| groups(&config, id, SettingsMode::Expert, tab))
-                .map(|(_, options)| options.len())
+                .map(|&(tab, _)| {
+                    let groups = groups(&config, id, mode, tab);
+                    let folded = advanced(&config, id, mode, tab).len();
+                    folded + groups.iter().map(|(_, o)| o.len()).sum::<usize>()
+                })
                 .sum::<usize>()
         };
 
@@ -269,6 +300,23 @@ mod tests {
             assert_eq!(tab_at(segment.cast_signed()), Some(tab));
         }
         assert_eq!(tab_at(-1), None);
+    }
+
+    #[test]
+    fn only_expert_folds_the_rare_options_away() {
+        let config = Config::default();
+        let folded = |mode, tab| advanced(&config, BreakId(1), mode, tab);
+
+        assert_eq!(
+            folded(SettingsMode::Expert, Tab::Look),
+            [
+                BreakOption::Opacity,
+                BreakOption::FadeIn,
+                BreakOption::FadeOut
+            ]
+        );
+        assert_eq!(folded(SettingsMode::Expert, Tab::Actions), []);
+        assert_eq!(folded(SettingsMode::Simple, Tab::Look), []);
     }
 
     #[test]

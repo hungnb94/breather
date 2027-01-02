@@ -1,13 +1,16 @@
-//! The rounded box around the rows of a group, and how a row is laid out.
+//! The rounded box around the rows of a group, how a row is laid out, and the
+//! button that opens a folded part of a page.
 
 use std::ops::Range;
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Sel};
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSStackView,
-    NSStackViewGravity, NSTitlePosition, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSImage, NSLayoutAttribute,
+    NSLayoutConstraint, NSStackView, NSStackViewGravity, NSTitlePosition, NSView,
 };
+use objc2_foundation::{NSString, ns_string};
 
 use super::form::column;
 
@@ -63,6 +66,41 @@ pub fn open(page: &NSStackView, mtm: MainThreadMarker) -> Retained<NSStackView> 
             .constraintEqualToAnchor(&page.widthAnchor()),
     ]);
     rows
+}
+
+/// A button without a border, whose arrow says whether the part under it is
+/// open. It sends `action` to `target`.
+pub fn disclosure(
+    title: &str,
+    open: bool,
+    target: &AnyObject,
+    action: Sel,
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
+    let arrow = if open {
+        ns_string!("chevron.down")
+    } else {
+        ns_string!("chevron.right")
+    };
+    let title = NSString::from_str(title);
+    // SAFETY: the action takes the sender, and the target outlives the page.
+    let button = unsafe {
+        match NSImage::imageWithSystemSymbolName_accessibilityDescription(arrow, None) {
+            Some(image) => NSButton::buttonWithTitle_image_target_action(
+                &title,
+                &image,
+                Some(target),
+                Some(action),
+                mtm,
+            ),
+            None => {
+                NSButton::buttonWithTitle_target_action(&title, Some(target), Some(action), mtm)
+            }
+        }
+    };
+    button.setBordered(false);
+    button.setAccessibilityExpanded(open);
+    button
 }
 
 /// A row at the end of `rows`: `label` at its start and `views` at its end.

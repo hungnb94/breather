@@ -28,7 +28,7 @@ mod window;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-use breather_core::config::{BreakId, Config, Tab};
+use breather_core::config::{BreakId, Config};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -46,7 +46,7 @@ use crate::window as app_window;
 use activity::ActivityViews;
 use break_edits::Direction;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
-use page_host::{PageHost, Shown};
+use page_host::{PageHost, Shown, Unfolded};
 use recorder::Recorder;
 use sidebar::Selection;
 use sidebar_view::{ListEvent, SidebarView};
@@ -156,10 +156,12 @@ define_class!(
             let Some(tab) = break_page::tab_at(sender.selectedSegment()) else {
                 return;
             };
-            if let Some(host) = self.ivars().views.page.borrow().as_ref() {
-                host.set_tab(tab);
-            }
-            self.show_page();
+            self.unfold(|unfolded| unfolded.tab = tab);
+        }
+
+        #[unsafe(method(advancedToggled:))]
+        fn advanced_toggled(&self, _sender: Option<&AnyObject>) {
+            self.unfold(|unfolded| unfolded.advanced = !unfolded.advanced);
         }
 
         #[unsafe(method(controlTextDidChange:))]
@@ -436,11 +438,11 @@ impl Controller {
             self.mtm(),
         );
         let selection = self.ivars().selection.get();
-        let tab = self.tab();
+        let unfolded = self.unfolded();
         let mut log = None;
         let enabled = match selection {
             Selection::Break(id) => config.break_by_id(id).map(|entry| {
-                break_page::build(&mut form, &config, entry, tab, &self.ivars().runtime)
+                break_page::build(&mut form, &config, entry, unfolded, &self.ivars().runtime)
             }),
             Selection::Themes => {
                 themes::section(&mut form, &self.ivars().runtime);
@@ -475,7 +477,7 @@ impl Controller {
             let shown = Shown {
                 selection,
                 mode: config.general.settings_mode,
-                tab,
+                tab: unfolded.tab,
             };
             host.install(shown, &view, self.mtm());
         }
@@ -483,10 +485,21 @@ impl Controller {
         self.read_shown_log();
     }
 
-    /// The open tab of the pages of the breaks.
-    fn tab(&self) -> Tab {
+    /// What is open on the pages of the breaks.
+    fn unfolded(&self) -> Unfolded {
         let host = self.ivars().views.page.borrow();
-        host.as_ref().map_or(Tab::Schedule, PageHost::tab)
+        host.as_ref()
+            .map_or_else(Unfolded::default, PageHost::unfolded)
+    }
+
+    /// Opens something else of the page and builds it again.
+    fn unfold(&self, change: impl FnOnce(&mut Unfolded)) {
+        let mut unfolded = self.unfolded();
+        change(&mut unfolded);
+        if let Some(host) = self.ivars().views.page.borrow().as_ref() {
+            host.unfold(unfolded);
+        }
+        self.show_page();
     }
 
     /// Asks for the log anew if the page shows it.
@@ -524,7 +537,7 @@ impl Controller {
         let target: &AnyObject = self;
         let mode_switch = ModeSwitch::install(window, target, self.language(), mtm);
         let sidebar = self.build_sidebar();
-        let page = PageHost::new(self.tab(), mtm);
+        let page = PageHost::new(self.unfolded(), mtm);
         let content = window::content(sidebar.view(), page.view(), mtm);
         let views = &self.ivars().views;
         views
