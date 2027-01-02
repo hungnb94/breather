@@ -20,13 +20,13 @@ use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString, ns_string};
 
 use super::form::{civil_from_seconds, column};
 
-const LIST: NSSize = NSSize::new(580.0, 280.0);
+const LIST: NSSize = NSSize::new(480.0, 280.0);
 /// The columns of the table and their widths.
 const COLUMNS: [(Key, f64); 4] = [
-    (Key::ColumnStarted, 140.0),
-    (Key::ColumnBreak, 170.0),
-    (Key::ColumnLength, 70.0),
-    (Key::ColumnResult, 160.0),
+    (Key::ColumnStarted, 110.0),
+    (Key::ColumnBreak, 140.0),
+    (Key::ColumnLength, 60.0),
+    (Key::ColumnResult, 120.0),
 ];
 
 /// The text of the cell of `record` in the column `index`.
@@ -294,6 +294,7 @@ impl LogList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::group::NARROWEST_ROW;
     use breather_core::activity::Outcome;
     use objc2::ClassType;
 
@@ -301,6 +302,15 @@ mod tests {
     fn the_class_matches_what_the_table_declares() {
         // Registering a class checks every method against its protocol.
         let _ = LogList::class();
+    }
+
+    #[test]
+    fn the_columns_fit_the_narrowest_window() {
+        // The table adds room around each column.
+        let columns: f64 = COLUMNS.iter().map(|(_, width)| width + 10.0).sum();
+
+        assert!(columns <= LIST.width, "{columns}");
+        assert!(LIST.width <= NARROWEST_ROW);
     }
 
     #[test]
