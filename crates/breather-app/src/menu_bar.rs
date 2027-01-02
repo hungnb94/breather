@@ -39,6 +39,7 @@ pub enum Entry {
     },
     Submenu {
         title: String,
+        symbol: &'static str,
         entries: Vec<Entry>,
     },
     Separator,
@@ -80,6 +81,7 @@ pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Mo
         ));
         entries.push(Entry::Submenu {
             title: text(Key::StartBreak).to_owned(),
+            symbol: "list.bullet",
             entries: view
                 .startable
                 .iter()
@@ -118,6 +120,28 @@ pub fn model(view: &MenuView, options: MenuBarOptions, language: Language) -> Mo
     }
 }
 
+/// The symbol of an entry of the menu itself. Those of a submenu have none.
+fn symbol_of(entry: &Entry) -> Option<&'static str> {
+    let action = match entry {
+        Entry::Item { action, .. } => *action,
+        Entry::Submenu { symbol, .. } => return Some(symbol),
+        Entry::Info(_) | Entry::Separator => return None,
+    };
+    match action {
+        Action::Engine(command) => match command {
+            Command::StartNext => Some("play.circle"),
+            Command::PostponeNext => Some("clock.arrow.circlepath"),
+            Command::SkipNext => Some("forward.end"),
+            Command::Resume | Command::ResumeBreak(_) => Some("play"),
+            Command::Reset => Some("arrow.counterclockwise"),
+            _ => None,
+        },
+        Action::NewBreak => Some("plus"),
+        Action::Settings => Some("gearshape"),
+        Action::Quit => Some("power"),
+    }
+}
+
 fn start_item(id: BreakId, name: &str) -> Entry {
     item(name, Action::Engine(Command::Start(id)), true)
 }
@@ -130,6 +154,7 @@ fn pause_or_resume(status: &Status, language: Language) -> Entry {
     let idle = !matches!(status, Status::OnBreak { .. });
     Entry::Submenu {
         title: language.text(Key::Pause).to_owned(),
+        symbol: "pause",
         entries: pause_entries(language, idle),
     }
 }
@@ -382,7 +407,7 @@ impl MenuBar {
                     added.setEnabled(*enabled);
                     added
                 }
-                Entry::Submenu { title, entries } => {
+                Entry::Submenu { title, entries, .. } => {
                     let added = self.titled(title);
                     let submenu = NSMenu::new(self.mtm);
                     submenu.setAutoenablesItems(false);
@@ -392,6 +417,9 @@ impl MenuBar {
                     added
                 }
             };
+            if let Some(symbol) = symbol_of(entry) {
+                added.setImage(symbol_image(symbol).as_deref());
+            }
             menu.addItem(&added);
         }
     }
@@ -422,6 +450,10 @@ impl MenuBar {
     }
 }
 
+fn symbol_image(symbol: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None)
+}
+
 fn icon(paused: bool) -> Option<Retained<NSImage>> {
     let symbol = if paused {
         "pause.circle"
@@ -447,7 +479,7 @@ fn update(menu: &NSMenu, entries: &[Entry]) {
                 shown.setTitle(&NSString::from_str(title));
                 shown.setEnabled(*enabled);
             }
-            Entry::Submenu { title, entries } => {
+            Entry::Submenu { title, entries, .. } => {
                 shown.setTitle(&NSString::from_str(title));
                 if let Some(submenu) = shown.submenu() {
                     update(&submenu, entries);
@@ -578,6 +610,31 @@ mod tests {
                 shown.entries.contains(&item(title, resume, true)),
                 "{title}"
             );
+        }
+    }
+
+    #[test]
+    fn every_entry_of_the_menu_itself_has_a_symbol_that_exists() {
+        let mut empty = view(Status::NoBreaks);
+        empty.startable.clear();
+        let mut held = view(Status::Paused { remaining: None });
+        held.paused = vec![PausedBreak {
+            id: BreakId(2),
+            name: "Walk".to_owned(),
+            remaining: None,
+        }];
+
+        for view in [view(next(30)), empty, held] {
+            let shown = model(&view, MenuBarOptions::default(), Language::English);
+            let commands = shown
+                .entries
+                .iter()
+                .filter(|entry| !matches!(entry, Entry::Info(_) | Entry::Separator));
+            for entry in commands {
+                let symbol = symbol_of(entry);
+
+                assert!(symbol.and_then(symbol_image).is_some(), "{entry:?}");
+            }
         }
     }
 
