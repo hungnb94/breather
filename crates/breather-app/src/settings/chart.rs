@@ -36,6 +36,7 @@ const DAYS_PER_DATE: usize = 5;
 const TOP_APPS: usize = 5;
 const APP_NAME_WIDTH: f64 = 160.0;
 const APP_BAR_WIDTH: f64 = 300.0;
+const APP_BAR_HEIGHT: f64 = 10.0;
 
 /// One of the bars stacked for a day.
 struct Part {
@@ -354,7 +355,7 @@ fn app_row(name: &str, secs: u64, longest: u64, mtm: MainThreadMarker) -> Retain
     let share = secs as f64 / longest.max(1) as f64;
     fix_width(&bar, (APP_BAR_WIDTH * share).max(2.0));
     bar.heightAnchor()
-        .constraintEqualToConstant(10.0)
+        .constraintEqualToConstant(APP_BAR_HEIGHT)
         .setActive(true);
     let row = NSStackView::new(mtm);
     row.addArrangedSubview(&label);
