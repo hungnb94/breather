@@ -88,6 +88,7 @@ messages! {
     CloseWindow: "Close Window", "Đóng cửa sổ", "关闭窗口";
     MoveUp: "Move Up", "Lên", "上移";
     MoveDown: "Move Down", "Xuống", "下移";
+    MoreActions: "More actions", "Thao tác khác", "更多操作";
     Schedule: "Schedule", "Lịch", "日程";
     Duration: "Break length", "Thời lượng nghỉ", "休息时长";
     MinutesUnit: "min", "phút", "分";

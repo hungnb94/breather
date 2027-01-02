@@ -637,6 +637,13 @@ mod tests {
     }
 
     #[test]
+    fn the_controller_answers_every_action_of_the_break_menus() {
+        for (title, action) in sidebar_view::break_actions() {
+            assert!(Controller::class().responds_to(action), "{title:?}");
+        }
+    }
+
+    #[test]
     fn a_value_out_of_range_is_not_applied() {
         let before = Config::default();
         let mut after = before.clone();

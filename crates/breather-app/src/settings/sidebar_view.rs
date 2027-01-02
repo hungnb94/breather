@@ -1,5 +1,5 @@
 //! The list of breaks and pages beside the page of Settings, which takes drags
-//! to reorder the breaks, and the buttons under it.
+//! to reorder the breaks, its context menu and the buttons under it.
 
 use std::cell::{Cell, OnceCell, RefCell};
 
@@ -10,10 +10,10 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
-    NSDownArrowFunctionKey, NSDragOperation, NSDraggingInfo, NSEventModifierFlags, NSFont, NSImage,
-    NSImageView, NSLineBreakMode, NSPasteboardItem, NSPasteboardWriting, NSScrollView, NSStackView,
-    NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
-    NSTableViewDropOperation, NSTextField, NSUpArrowFunctionKey, NSView,
+    NSDragOperation, NSDraggingInfo, NSFont, NSImage,
+    NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSPasteboardItem,
+    NSPasteboardWriting, NSPopUpButton, NSScrollView, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
+    NSTableViewDropOperation, NSTextField, NSView,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -33,6 +33,17 @@ const BUTTON_SPACING: f64 = 4.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
+/// What can be done with the selected break, offered by the "more" button and
+/// by the context menu of a break.
+pub fn break_actions() -> [(Key, Sel); 4] {
+    [
+        (Key::Duplicate, sel!(duplicateBreak:)),
+        (Key::MoveUp, sel!(moveBreakUp:)),
+        (Key::MoveDown, sel!(moveBreakDown:)),
+        (Key::Delete, sel!(deleteBreak:)),
+    ]
+}
+
 /// What the user did with the list.
 #[derive(Debug, Clone, Copy)]
 pub enum ListEvent {
@@ -49,8 +60,9 @@ pub struct Ivars {
     filling: Cell<bool>,
     view: Retained<NSView>,
     table: OnceCell<Retained<NSTableView>>,
-    /// The buttons that need a selected break.
-    break_buttons: OnceCell<Vec<Retained<NSButton>>>,
+    /// The button that needs a selected break.
+    more_button: OnceCell<Retained<NSPopUpButton>>,
+    context_items: OnceCell<Vec<Retained<NSMenuItem>>>,
 }
 
 define_class!(
@@ -108,6 +120,14 @@ define_class!(
             row: isize,
         ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
             self.dragged_row(row)
+        }
+    }
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSMenuDelegate for SidebarView {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            self.follow_right_click();
         }
     }
 
@@ -174,7 +194,8 @@ impl SidebarView {
             filling: Cell::new(false),
             view: NSView::new(mtm),
             table: OnceCell::new(),
-            break_buttons: OnceCell::new(),
+            more_button: OnceCell::new(),
+            context_items: OnceCell::new(),
         });
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let sidebar: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -203,7 +224,7 @@ impl SidebarView {
             );
         }
         ivars.filling.set(false);
-        self.enable_buttons(selection);
+        self.enable_more(selection);
     }
 
     fn follow_table(&self) {
@@ -212,7 +233,7 @@ impl SidebarView {
             return;
         };
         if let Some(selection) = self.selection_at(table.selectedRow()) {
-            self.enable_buttons(selection);
+            self.enable_more(selection);
             (ivars.on_event)(ListEvent::Chosen(selection));
         }
     }
@@ -223,10 +244,26 @@ impl SidebarView {
         rows.get(usize::try_from(row).ok()?)?.selection
     }
 
-    fn enable_buttons(&self, selection: Selection) {
-        let is_break = matches!(selection, Selection::Break(_));
-        for button in self.ivars().break_buttons.get().into_iter().flatten() {
-            button.setEnabled(is_break);
+    fn enable_more(&self, selection: Selection) {
+        if let Some(button) = self.ivars().more_button.get() {
+            button.setEnabled(matches!(selection, Selection::Break(_)));
+        }
+    }
+
+    /// Selects the break that was right-clicked, so the context menu acts on
+    /// it. Anywhere else the menu has nothing to show.
+    fn follow_right_click(&self) {
+        let ivars = self.ivars();
+        let Some(table) = ivars.table.get() else {
+            return;
+        };
+        let row = table.clickedRow();
+        let on_break = matches!(self.selection_at(row), Some(Selection::Break(_)));
+        for item in ivars.context_items.get().into_iter().flatten() {
+            item.setHidden(!on_break);
+        }
+        if let (true, Ok(row)) = (on_break, usize::try_from(row)) {
+            table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
         }
     }
 
@@ -263,30 +300,24 @@ impl SidebarView {
 
     fn build(&self, target: &AnyObject) {
         let (list, table) = self.build_table();
+        let add = self.add_button(target);
+        let more = self.more_button(target);
+        let buttons = self.button_row(&[&add, &more]);
+        self.place(&list, &buttons);
 
-        let add = self.list_button(target, Key::AddBreak, sel!(addBreak:));
-        let duplicate = self.list_button(target, Key::Duplicate, sel!(duplicateBreak:));
-        let delete = self.list_button(target, Key::Delete, sel!(deleteBreak:));
-        let lower = self.button_row(&[&add, &duplicate, &delete]);
-
-        let up = self.list_button(target, Key::MoveUp, sel!(moveBreakUp:));
-        let down = self.list_button(target, Key::MoveDown, sel!(moveBreakDown:));
-        let upper = self.button_row(&[&up, &down]);
-        // Command-Option with the arrows moves the selected break.
-        for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
-            let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
-            button.setKeyEquivalent(&NSString::from_str(&key));
-            button.setKeyEquivalentModifierMask(
-                NSEventModifierFlags::Command | NSEventModifierFlags::Option,
-            );
+        let menu = NSMenu::new(self.mtm());
+        let items = self.break_items(target);
+        for item in &items {
+            menu.addItem(item);
         }
-        self.place(&list, &upper, &lower);
+        menu.setDelegate(Some(ProtocolObject::from_ref(self)));
+        // SAFETY: the table keeps the menu, and the controller keeps the
+        // sidebar, its delegate, as long as the table.
+        unsafe { table.setMenu(Some(&menu)) };
         // Each is set here only.
         let _ = self.ivars().table.set(table);
-        let _ = self
-            .ivars()
-            .break_buttons
-            .set(vec![duplicate, delete, up, down]);
+        let _ = self.ivars().more_button.set(more);
+        let _ = self.ivars().context_items.set(items);
     }
 
     /// The table and the scroll view around it.
@@ -330,10 +361,10 @@ impl SidebarView {
         row
     }
 
-    /// The list above the two rows of buttons.
-    fn place(&self, list: &NSView, upper: &NSView, lower: &NSView) {
+    /// The list above the row of buttons.
+    fn place(&self, list: &NSView, buttons: &NSView) {
         let pane = &self.ivars().view;
-        for view in [list, upper, lower] {
+        for view in [list, buttons] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             pane.addSubview(view);
             view.leadingAnchor()
@@ -345,30 +376,72 @@ impl SidebarView {
                 .constraintEqualToAnchor_constant(&pane.trailingAnchor(), -SIDE_MARGIN),
             list.topAnchor()
                 .constraintEqualToAnchor_constant(&pane.topAnchor(), END_MARGIN),
-            upper
+            buttons
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&list.bottomAnchor(), SIDE_MARGIN),
-            lower
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&upper.bottomAnchor(), BUTTON_SPACING),
             pane.bottomAnchor()
-                .constraintEqualToAnchor_constant(&lower.bottomAnchor(), END_MARGIN),
+                .constraintEqualToAnchor_constant(&buttons.bottomAnchor(), END_MARGIN),
         ] {
             pin.setActive(true);
         }
     }
 
-    fn list_button(&self, target: &AnyObject, title: Key, action: Sel) -> Retained<NSButton> {
+    fn add_button(&self, target: &AnyObject) -> Retained<NSButton> {
         // SAFETY: the action takes the sender, and the controller owns the
         // window and with it the button.
-        unsafe {
+        let button = unsafe {
             NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(self.ivars().language.text(title)),
+                ns_string!("+"),
                 Some(target),
-                Some(action),
+                Some(sel!(addBreak:)),
                 self.mtm(),
             )
+        };
+        let name = NSString::from_str(self.ivars().language.text(Key::AddBreak));
+        button.setAccessibilityLabel(Some(&name));
+        button.setToolTip(Some(&name));
+        button
+    }
+
+    /// A pull-down menu, whose first entry is its title.
+    fn more_button(&self, target: &AnyObject) -> Retained<NSPopUpButton> {
+        let button = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(self.mtm()),
+            NSRect::ZERO,
+            true,
+        );
+        button.addItemWithTitle(ns_string!("\u{22ef}"));
+        if let Some(menu) = button.menu() {
+            for item in self.break_items(target) {
+                menu.addItem(&item);
+            }
         }
+        let name = NSString::from_str(self.ivars().language.text(Key::MoreActions));
+        button.setAccessibilityLabel(Some(&name));
+        button.setToolTip(Some(&name));
+        button
+    }
+
+    /// A menu item for each of `break_actions`.
+    fn break_items(&self, target: &AnyObject) -> Vec<Retained<NSMenuItem>> {
+        let language = self.ivars().language;
+        break_actions()
+            .into_iter()
+            .map(|(title, action)| {
+                // SAFETY: the action takes the sender.
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(self.mtm()),
+                        &NSString::from_str(language.text(title)),
+                        Some(action),
+                        ns_string!(""),
+                    )
+                };
+                // SAFETY: the controller owns the window and with it the menu.
+                unsafe { item.setTarget(Some(target)) };
+                item
+            })
+            .collect()
     }
 }
 
