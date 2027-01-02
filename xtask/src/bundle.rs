@@ -66,6 +66,15 @@ pub fn bundle(
     fs::copy(binary, executables.join(EXECUTABLE))?;
     fs::write(contents.join("Info.plist"), info_plist())?;
     let resources = contents.join("Resources");
+    write_resources(&resources, metadata)?;
+    run(Command::new("codesign")
+        .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
+        .arg(&app))?;
+    Ok(app)
+}
+
+/// The texts in every language, and what macOS reads of the actions.
+fn write_resources(resources: &Path, metadata: Option<&Path>) -> Result<(), Box<dyn Error>> {
     for reasons in &REASONS {
         let folder = resources.join(format!("{}.lproj", reasons.language));
         fs::create_dir_all(&folder)?;
@@ -78,10 +87,7 @@ pub fn bundle(
             fs::write(folder.join("Localizable.strings"), strings)?;
         }
     }
-    run(Command::new("codesign")
-        .args([OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-")])
-        .arg(&app))?;
-    Ok(app)
+    Ok(())
 }
 
 /// Why each permission is asked for, as macOS shows it to the user.
