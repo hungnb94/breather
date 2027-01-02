@@ -344,6 +344,13 @@ impl Runtime {
         self.menu_bar.replace(Some(menu_bar));
     }
 
+    /// Brings the menu up to date. Call before it opens.
+    pub fn fill_menu(&self) {
+        if let Some(menu_bar) = self.menu_bar.borrow().as_ref() {
+            menu_bar.fill_menu();
+        }
+    }
+
     pub fn prepare_overlays(self: &Rc<Self>, mtm: MainThreadMarker) {
         let web_rules = self.web_rules.clone();
         let overlays = Overlays::new(Rc::downgrade(self), self.language.get(), web_rules, mtm);

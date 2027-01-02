@@ -260,6 +260,7 @@ struct TargetIvars {
     runtime: Weak<Runtime>,
     /// Indexed by the tag of a menu item.
     actions: RefCell<Vec<Action>>,
+    open: Cell<bool>,
 }
 
 define_class!(
@@ -279,7 +280,18 @@ define_class!(
         fn menu_needs_update(&self, _menu: &NSMenu) {
             if let Some(runtime) = self.ivars().runtime.upgrade() {
                 runtime.tick();
+                runtime.fill_menu();
             }
+        }
+
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _menu: &NSMenu) {
+            self.ivars().open.set(true);
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            self.ivars().open.set(false);
         }
     }
 
@@ -305,6 +317,9 @@ pub struct MenuBar {
     language: Cell<Language>,
     view: RefCell<Option<MenuView>>,
     shown: RefCell<Option<Model>>,
+    /// What the items of the menu say, which is brought up to date only for a
+    /// menu that is open or about to open.
+    filled: RefCell<Vec<Entry>>,
 }
 
 impl MenuBar {
@@ -317,6 +332,7 @@ impl MenuBar {
         let this = MenuTarget::alloc(mtm).set_ivars(TargetIvars {
             runtime,
             actions: RefCell::default(),
+            open: Cell::new(false),
         });
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let target: Retained<MenuTarget> = unsafe { msg_send![super(this), init] };
@@ -340,6 +356,7 @@ impl MenuBar {
             language: Cell::new(language),
             view: RefCell::default(),
             shown: RefCell::default(),
+            filled: RefCell::default(),
         }
     }
 
@@ -381,19 +398,36 @@ impl MenuBar {
                 button.setImage(image.as_deref());
                 button.setImagePosition(NSCellImagePosition::ImageLeading);
             }
-            button.setTitle(&NSString::from_str(&model.title));
-        }
-        match previous {
-            Some(previous) if same_shape(&previous.entries, &model.entries) => {
-                update(&self.menu, &model.entries);
-            }
-            _ => {
-                let mut actions = Vec::new();
-                self.menu.removeAllItems();
-                self.fill(&self.menu, &model.entries, &mut actions);
-                self.target.ivars().actions.replace(actions);
+            let title_changed = previous
+                .as_ref()
+                .is_none_or(|previous| previous.title != model.title);
+            if title_changed {
+                button.setTitle(&NSString::from_str(&model.title));
             }
         }
+        if self.target.ivars().open.get() {
+            self.fill_menu();
+        }
+    }
+
+    /// Brings the items of the menu up to date.
+    pub fn fill_menu(&self) {
+        let shown = self.shown.borrow();
+        let Some(Model { entries, .. }) = shown.as_ref() else {
+            return;
+        };
+        let filled = self.filled.replace(entries.clone());
+        if filled == *entries {
+            return;
+        }
+        if same_shape(&filled, entries) {
+            update(&self.menu, &filled, entries);
+            return;
+        }
+        let mut actions = Vec::new();
+        self.menu.removeAllItems();
+        self.fill(&self.menu, entries, &mut actions);
+        self.target.ivars().actions.replace(actions);
     }
 
     fn fill(&self, menu: &NSMenu, entries: &[Entry], actions: &mut Vec<Action>) {
@@ -486,9 +520,13 @@ fn icon(paused: bool) -> Option<Retained<NSImage>> {
     )
 }
 
-/// `entries` has the shape of what `menu` already shows.
-fn update(menu: &NSMenu, entries: &[Entry]) {
-    for (index, entry) in entries.iter().enumerate() {
+/// Changes the items that differ. `entries` has the shape of `filled`, which
+/// `menu` shows.
+fn update(menu: &NSMenu, filled: &[Entry], entries: &[Entry]) {
+    for (index, (old, entry)) in filled.iter().zip(entries).enumerate() {
+        if old == entry {
+            continue;
+        }
         let Some(shown) = menu.itemAtIndex(index.cast_signed()) else {
             return;
         };
@@ -501,8 +539,9 @@ fn update(menu: &NSMenu, entries: &[Entry]) {
             }
             Entry::Submenu { title, entries, .. } => {
                 shown.setTitle(&NSString::from_str(title));
-                if let Some(submenu) = shown.submenu() {
-                    update(&submenu, entries);
+                if let (Some(submenu), Entry::Submenu { entries: old, .. }) = (shown.submenu(), old)
+                {
+                    update(&submenu, old, entries);
                 }
             }
         }
