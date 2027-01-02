@@ -20,7 +20,7 @@ use breather_core::engine::Engine;
 use breather_core::i18n::{Key, Language};
 use breather_core::store::{ConfigStore, Loaded};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSApplicationLaunchIsDefaultLaunchKey};
 use objc2_foundation::{
@@ -87,6 +87,11 @@ define_class!(
     }
 
     impl AppDelegate {
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&AnyObject>) {
+            self.ivars().runtime.show_settings();
+        }
+
         #[unsafe(method(showRequested:))]
         fn show_requested(&self, _notification: &NSNotification) {
             self.open_again();
@@ -235,7 +240,13 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::runtime::AnyObject;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_delegate_of_the_app_opens_settings_for_the_main_menu() {
+        // Registering the class checks every method against its protocol.
+        assert!(AppDelegate::class().responds_to(sel!(showSettings:)));
+    }
 
     #[test]
     fn a_launch_that_is_not_the_default_one_is_not_the_users() {

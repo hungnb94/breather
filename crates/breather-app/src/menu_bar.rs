@@ -142,6 +142,15 @@ fn symbol_of(entry: &Entry) -> Option<&'static str> {
     }
 }
 
+/// The key that picks the command with Command held, if it has one.
+fn key_of(action: Action) -> &'static str {
+    match action {
+        Action::Settings => ",",
+        Action::Quit => "q",
+        Action::Engine(_) | Action::NewBreak => "",
+    }
+}
+
 fn start_item(id: BreakId, name: &str) -> Entry {
     item(name, Action::Engine(Command::Start(id)), true)
 }
@@ -432,6 +441,7 @@ impl MenuBar {
         actions: &mut Vec<Action>,
     ) -> Retained<NSMenuItem> {
         let added = self.titled(title);
+        added.setKeyEquivalent(&NSString::from_str(key_of(action)));
         added.setTag(actions.len().cast_signed());
         actions.push(action);
         // SAFETY: `chosen:` takes the sending item, and the target lives as
@@ -636,6 +646,14 @@ mod tests {
                 assert!(symbol.and_then(symbol_image).is_some(), "{entry:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_settings_and_quit_have_keys() {
+        assert_eq!(key_of(Action::Settings), ",");
+        assert_eq!(key_of(Action::Quit), "q");
+        assert_eq!(key_of(Action::NewBreak), "");
+        assert_eq!(key_of(Action::Engine(Command::Reset)), "");
     }
 
     #[test]

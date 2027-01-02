@@ -26,7 +26,8 @@ struct Submenu {
 }
 
 /// Every action goes to whoever in the responder chain answers it: a standard
-/// one to the window in front, one for the breaks to the delegate of Settings.
+/// one to the window in front, one for the breaks to the delegate of Settings,
+/// and `showSettings:` to the delegate of the app.
 fn submenus() -> [Submenu; 3] {
     let entry = |title, action, key: &str| Entry {
         title,
@@ -44,6 +45,7 @@ fn submenus() -> [Submenu; 3] {
         Submenu {
             title: None,
             entries: vec![
+                entry(Key::Settings, sel!(showSettings:), ","),
                 entry(Key::CloseWindow, sel!(performClose:), "w"),
                 entry(Key::QuitApp, sel!(terminate:), "q"),
             ],
@@ -126,9 +128,9 @@ mod tests {
 
     #[test]
     fn closing_quitting_and_editing_keep_their_keys() {
-        let keys: Vec<_> = keys().into_iter().take(8).map(|(key, _)| key).collect();
+        let keys: Vec<_> = keys().into_iter().take(9).map(|(key, _)| key).collect();
 
-        assert_eq!(keys, ["w", "q", "z", "Z", "x", "c", "v", "a"]);
+        assert_eq!(keys, [",", "w", "q", "z", "Z", "x", "c", "v", "a"]);
     }
 
     #[test]
@@ -137,7 +139,7 @@ mod tests {
         let option = command | NSEventModifierFlags::Option;
 
         assert_eq!(
-            keys()[8..],
+            keys()[9..],
             [
                 ("n".to_owned(), command),
                 ("d".to_owned(), command),
