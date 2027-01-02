@@ -1,5 +1,6 @@
 mod backdrop;
 mod breathing;
+mod button;
 mod clock_face;
 mod loads;
 mod panel;

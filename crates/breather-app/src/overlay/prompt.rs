@@ -3,7 +3,6 @@
 use breather_core::engine::{Button, PromptView};
 use breather_core::i18n::{Key, Language, clock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSColor, NSFont, NSLayoutAttribute, NSLineBreakMode, NSPanel,
@@ -13,6 +12,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::OverlayTarget;
+use super::button::button;
 
 const SIZE: NSSize = NSSize::new(360.0, 120.0);
 /// Between the panel and the edges of the screen.
@@ -82,19 +82,6 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn new(target: &OverlayTarget, mtm: MainThreadMarker) -> Self {
-        let button = |action: Sel| {
-            let target: &AnyObject = target;
-            // SAFETY: the actions of `OverlayTarget` take the sender, and the
-            // target outlives the panel.
-            unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::new(),
-                    Some(target),
-                    Some(action),
-                    mtm,
-                )
-            }
-        };
         let name = NSTextField::labelWithString(&NSString::new(), mtm);
         name.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
         name.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -102,9 +89,9 @@ impl Prompt {
             window: window(mtm),
             name,
             countdown: NSTextField::labelWithString(&NSString::new(), mtm),
-            start: button(sel!(startAsked:)),
-            postpone: button(sel!(postponeAsked:)),
-            skip: button(sel!(skipAsked:)),
+            start: button(target, sel!(startAsked:), mtm),
+            postpone: button(target, sel!(postponeAsked:), mtm),
+            skip: button(target, sel!(skipAsked:), mtm),
         };
         prompt
             .start
@@ -185,6 +172,7 @@ impl Prompt {
 mod tests {
     use super::*;
     use objc2::ClassType;
+    use objc2::runtime::AnyObject;
 
     #[test]
     fn the_panel_never_takes_the_keyboard() {

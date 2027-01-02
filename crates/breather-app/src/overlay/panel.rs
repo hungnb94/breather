@@ -9,7 +9,6 @@ use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
 use breather_core::theme::Scene;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
@@ -23,6 +22,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use super::backdrop::{backdrop, has_light_text, text_appearance};
+use super::button::button;
 use super::loads::{Loaded, Loads};
 use super::picture::Arrival;
 use super::progress::{Progress, Shape};
@@ -259,20 +259,6 @@ impl Panel {
         mtm: MainThreadMarker,
     ) -> Self {
         let window = break_window(rect(overlay.frame), mtm);
-
-        let button = |action: Sel| {
-            let target: &AnyObject = target;
-            // SAFETY: the actions of `OverlayTarget` take the sender, and the
-            // target outlives every panel.
-            unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::new(),
-                    Some(target),
-                    Some(action),
-                    mtm,
-                )
-            }
-        };
         let bounds = NSRect::new(NSPoint::ZERO, rect(overlay.frame).size);
         let countdown = label(96.0, mtm);
         let progress = Progress::new(&countdown, mtm);
@@ -296,9 +282,9 @@ impl Panel {
             progress,
             lock: label(15.0, mtm),
             counts: label(13.0, mtm),
-            postpone: button(sel!(postpone:)),
-            skip: button(sel!(skip:)),
-            end_early: button(sel!(endEarly:)),
+            postpone: button(target, sel!(postpone:), mtm),
+            skip: button(target, sel!(skip:), mtm),
+            end_early: button(target, sel!(endEarly:), mtm),
             window,
         };
         panel.lay_out(mtm);
