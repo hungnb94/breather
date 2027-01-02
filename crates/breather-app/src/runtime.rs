@@ -171,6 +171,10 @@ impl Runtime {
             if let Some(overlays) = runtime.overlays.borrow().as_ref() {
                 overlays.show_loaded();
             }
+            let settings = runtime.settings.borrow().clone();
+            if let Some(settings) = settings {
+                settings.show_loaded();
+            }
         });
         self.when_posted(mtm, ns_string!(THEME_COPIED), |runtime| {
             runtime.take_copies();

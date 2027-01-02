@@ -28,6 +28,14 @@ pub(super) fn name_of(theme: &Theme, language: Language) -> String {
     }
 }
 
+/// The name of `id`, which is empty for a theme that is gone.
+pub(super) fn shown_name(id: &ThemeId, language: Language, own: &[Theme]) -> String {
+    offered(language, own)
+        .into_iter()
+        .find(|(other, _)| other == id)
+        .map_or_else(String::new, |(_, name)| name)
+}
+
 /// The themes a break can take, in the order they take turns: the built-in
 /// ones, then the user's as they were made.
 fn offered(language: Language, own: &[Theme]) -> Vec<(ThemeId, String)> {
@@ -120,6 +128,14 @@ mod tests {
             offered[4],
             (ThemeId::new("u1"), "Untitled theme".to_owned())
         );
+    }
+
+    #[test]
+    fn a_theme_is_named_by_its_id_and_a_gone_one_has_no_name() {
+        let name = |id| shown_name(&ThemeId::new(id), Language::English, &[]);
+
+        assert_eq!(name(CLOCK), "Clock");
+        assert_eq!(name("u9"), "");
     }
 
     #[test]

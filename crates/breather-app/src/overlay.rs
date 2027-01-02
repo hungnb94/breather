@@ -24,11 +24,13 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 
 use crate::runtime::Runtime;
 use crate::system::screens;
-use loads::Loads;
-pub use loads::STAGE_LOADED;
+pub use backdrop::{backdrop, text_appearance};
+pub use loads::{Loads, STAGE_LOADED};
 use panel::Panel;
+pub use picture::Arrival;
 use preview::{Content, Preview};
 use prompt::Prompt;
+pub use stage::Stage;
 
 /// The texts of a break screen that change while it is shown.
 struct PanelText {

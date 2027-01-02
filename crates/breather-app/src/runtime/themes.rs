@@ -15,6 +15,7 @@ use objc2_foundation::{NSFileManager, NSString, NSURL};
 
 use super::Runtime;
 use crate::notice::Notice;
+use crate::overlay::Loads;
 use crate::system;
 use crate::system::timer::{self, Repeat};
 
@@ -125,6 +126,19 @@ impl Runtime {
         if let Some(overlays) = self.overlays.borrow().as_ref() {
             overlays.preview(id, &scene, appearance, Box::new(dismiss));
         }
+    }
+
+    /// The loads of a small preview, which keeps its results apart from those
+    /// the break screens wait for.
+    pub fn preview_loads(&self) -> Loads {
+        Loads::new(self.web_rules.clone())
+    }
+
+    /// The first theme and the background of the break `id`.
+    pub fn look_of_break(&self, id: BreakId) -> Option<(ThemeId, Appearance, Scene)> {
+        let (theme, appearance) = look_of(&self.config(), id)?;
+        let scene = self.scene_of(&theme);
+        Some((theme, appearance, scene))
     }
 
     /// What the theme shows first.

@@ -14,6 +14,7 @@ mod group;
 mod hours;
 mod natural_break;
 mod page_host;
+mod preview_box;
 mod recorder;
 mod rules;
 mod schedule;
@@ -48,6 +49,7 @@ use activity::ActivityViews;
 use break_edits::Direction;
 use form::{Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use page_host::{PageHost, Shown, Unfolded};
+use preview_box::PreviewBox;
 use recorder::Recorder;
 use sidebar::Selection;
 use sidebar_view::{ListEvent, SidebarView};
@@ -66,6 +68,8 @@ struct Views {
     /// The Enabled switch of the page, which the engine can switch off.
     enabled: RefCell<Option<EnabledSwitch>>,
     failures: RefCell<Vec<(FailureSource, FailureLine)>>,
+    /// The small preview of the page, which waits for its picture.
+    preview: RefCell<Option<PreviewBox>>,
     /// What of the Activity page shows the log, while it is shown.
     log: RefCell<Option<ActivityViews>>,
     /// The whole content, replaced when the language changes, kept while the
@@ -468,12 +472,14 @@ impl Controller {
             bindings,
             failures,
             calendar,
+            preview,
         } = form.finish();
         self.ivars().calendar.replace(calendar);
         self.ivars().bindings.replace(bindings);
         let views = &self.ivars().views;
         views.enabled.replace(enabled);
         views.failures.replace(failures);
+        views.preview.replace(preview);
         if let Some(host) = views.page.borrow().as_ref() {
             let shown = Shown {
                 selection,
@@ -620,6 +626,13 @@ impl Settings {
         let page = self.controller.ivars().views.log.borrow().clone();
         if let Some(page) = page {
             page.show(log);
+        }
+    }
+
+    /// Hands what was loaded to the preview of the page.
+    pub fn show_loaded(&self) {
+        if let Some(preview) = self.controller.ivars().views.preview.borrow_mut().as_mut() {
+            preview.show_loaded();
         }
     }
 

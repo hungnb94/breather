@@ -19,6 +19,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSDate, NSRect, NSString, NSTimer};
 
 use super::group;
+use super::preview_box::PreviewBox;
 use crate::actions::ActionKey;
 use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
@@ -194,6 +195,8 @@ pub struct Page {
     pub failures: Vec<(FailureSource, FailureLine)>,
     /// What the page shows of the calendars, if it does.
     pub calendar: Option<calendar::Status>,
+    /// The small preview, on the page of a break that has one.
+    pub preview: Option<PreviewBox>,
 }
 
 /// Builds one page of Settings. Every control needs a label, which VoiceOver
@@ -210,6 +213,7 @@ pub struct Form<'a> {
     bindings: Vec<Binding>,
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
+    pub preview: Option<PreviewBox>,
 }
 
 impl<'a> Form<'a> {
@@ -230,6 +234,7 @@ impl<'a> Form<'a> {
             bindings: Vec::new(),
             failures: Vec::new(),
             calendar: None,
+            preview: None,
         }
     }
 
@@ -239,6 +244,7 @@ impl<'a> Form<'a> {
             bindings: self.bindings.into_iter().map(Rc::new).collect(),
             failures: self.failures,
             calendar: self.calendar,
+            preview: self.preview,
         }
     }
 

@@ -4,9 +4,11 @@ use std::rc::Weak;
 
 use breather_core::config::{BreakConfig, BreakId, BreakOption, Config, Level, SettingsMode, Tab};
 use breather_core::i18n::{Key, Language};
+use objc2_app_kit::NSView;
 
 use super::form::{After, Form};
 use super::page_host::Unfolded;
+use super::preview_box::{Look, PreviewBox};
 use super::{
     EnabledSwitch, actions, appearance, controls, hours, natural_break, schedule, start_mode,
     theme_choice,
@@ -193,7 +195,9 @@ fn name_and_enabled(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -
     )
 }
 
-fn preview_button(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
+/// The small preview of the break and the button for the full one.
+fn preview_row(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
+    let shown = small_preview(form, id, runtime);
     let title = form.text_of(Key::PreviewBreak);
     let runtime = runtime.clone();
     let button = form.button(title, title, true, move |_| {
@@ -201,7 +205,23 @@ fn preview_button(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
             runtime.preview_break(id);
         }
     });
-    form.row("", &[&button]);
+    let mut views: Vec<&NSView> = shown.iter().map(PreviewBox::view).collect();
+    views.push(&button);
+    form.row("", &views);
+    form.preview = shown;
+}
+
+fn small_preview(form: &Form<'_>, id: BreakId, runtime: &Weak<Runtime>) -> Option<PreviewBox> {
+    let runtime = runtime.upgrade()?;
+    let (theme, appearance, scene) = runtime.look_of_break(id)?;
+    let name = theme_choice::shown_name(&theme, form.language, runtime.library().themes());
+    let look = Look {
+        scene: &scene,
+        appearance,
+        name: &name,
+    };
+    let loads = runtime.preview_loads();
+    Some(PreviewBox::new(&look, form.language, loads, form.mtm))
 }
 
 /// The rows that set `option`.
@@ -222,14 +242,14 @@ fn rows(
         BreakOption::StartMode => start_mode::rows(form, config, entry),
         BreakOption::NaturalBreak => natural_break::rows(form, config, entry),
         BreakOption::Cover => appearance::cover(form, entry),
-        BreakOption::Background => appearance::background_rows(form, entry),
+        BreakOption::Background => {
+            preview_row(form, entry.id, runtime);
+            appearance::background_rows(form, entry);
+        }
         BreakOption::Opacity => appearance::opacity(form, entry),
         BreakOption::FadeIn => appearance::fade_in(form, config, entry),
         BreakOption::FadeOut => appearance::fade_out(form, config, entry),
-        BreakOption::Themes => {
-            theme_choice::rows(form, entry, runtime);
-            preview_button(form, entry.id, runtime);
-        }
+        BreakOption::Themes => theme_choice::rows(form, entry, runtime),
         BreakOption::ShowPostpone => controls::show_postpone(form, entry),
         BreakOption::ShowSkip => controls::show_skip(form, entry),
         BreakOption::AllowEndEarly => controls::allow_end_early(form, entry),
