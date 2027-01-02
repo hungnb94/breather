@@ -98,6 +98,37 @@ impl GradientPreset {
     }
 }
 
+/// WCAG relative luminance of sRGB parts from 0 to 1.
+pub fn luminance(parts: [f64; 3]) -> f64 {
+    let [red, green, blue] = parts.map(linear);
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+/// `parts` in the same hue, as bright as `most` allows.
+pub fn dimmed(parts: [f64; 3], most: f64) -> [f64; 3] {
+    let found = luminance(parts);
+    if found <= most {
+        return parts;
+    }
+    parts.map(|part| encoded(linear(part) * most / found))
+}
+
+fn linear(part: f64) -> f64 {
+    if part <= 0.04045 {
+        part / 12.92
+    } else {
+        ((part + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn encoded(linear: f64) -> f64 {
+    if linear <= 0.04045 / 12.92 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 /// The built-in colors beside the free choice.
 pub const PRESET_COLORS: [Rgb; 6] = [
     DEFAULT_COLOR,
@@ -167,6 +198,17 @@ mod tests {
                 let contrast = label_contrast(color, screen);
                 assert!(contrast >= 4.5, "{color:?} on {screen}: {contrast}");
             }
+        }
+    }
+
+    #[test]
+    fn dimming_keeps_dark_colors_and_brings_bright_ones_to_the_limit() {
+        let dark = [0.0, 0.2, 0.4];
+        assert_eq!(dimmed(dark, 0.17), dark);
+
+        for bright in [[1.0, 1.0, 1.0], [1.0, 0.78, 0.0], [0.04, 0.52, 1.0]] {
+            let found = super::luminance(dimmed(bright, 0.17));
+            assert!((found - 0.17).abs() < 0.001, "{bright:?}: {found}");
         }
     }
 

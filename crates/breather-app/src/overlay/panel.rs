@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 use std::time::Duration;
 
 use block2::RcBlock;
-use breather_core::config::{Appearance, Background};
+use breather_core::config::{Appearance, Background, dimmed};
 use breather_core::displays::Overlay;
 use breather_core::engine::{BreakView, Button};
 use breather_core::i18n::{Key, Language};
@@ -14,8 +14,8 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameDarkAqua, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox,
-    NSBoxType, NSButton, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
-    NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
+    NSBoxType, NSButton, NSColor, NSColorSpace, NSControlSize, NSEvent, NSEventModifierFlags,
+    NSFont, NSFontWeightRegular, NSLayoutAttribute, NSLayoutConstraint, NSPanel, NSStackView,
     NSStatusWindowLevel, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOcclusionState,
     NSWindowOrderingMode, NSWindowStyleMask,
@@ -92,10 +92,28 @@ fn label(size: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
 
 const BUTTON_FONT: f64 = 17.0;
 
+/// On a bezel no brighter than this, white text has a contrast of 4.7:1.
+const BEZEL_LUMINANCE: f64 = 0.17;
+
 /// Only End Break stands out. It gets no key, as Return would end a break by
-/// accident.
+/// accident. The title stays the light one of AppKit, which is also drawn in a
+/// window without the keyboard, where the bezel is not.
 fn bezel(button: Key) -> Option<Retained<NSColor>> {
-    (button == Key::EndBreak).then(NSColor::controlAccentColor)
+    (button == Key::EndBreak).then(|| under_white(&NSColor::controlAccentColor()))
+}
+
+/// `color` dark enough for a white title.
+fn under_white(color: &NSColor) -> Retained<NSColor> {
+    let Some(color) = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else {
+        return NSColor::blackColor();
+    };
+    let parts = [
+        color.redComponent(),
+        color.greenComponent(),
+        color.blueComponent(),
+    ];
+    let [red, green, blue] = dimmed(parts, BEZEL_LUMINANCE);
+    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
 }
 
 /// The color of what is drawn straight on the background.
@@ -505,6 +523,32 @@ mod tests {
         assert!(bezel(Key::EndBreak).is_some());
         assert!(bezel(Key::Postpone).is_none());
         assert!(bezel(Key::Skip).is_none());
+    }
+
+    #[test]
+    fn white_can_be_read_on_end_break_whatever_the_accent_color_is() {
+        let accents = [
+            NSColor::systemBlueColor(),
+            NSColor::systemPurpleColor(),
+            NSColor::systemPinkColor(),
+            NSColor::systemRedColor(),
+            NSColor::systemOrangeColor(),
+            NSColor::systemYellowColor(),
+            NSColor::systemGreenColor(),
+            NSColor::systemGrayColor(),
+            NSColor::whiteColor(),
+        ];
+
+        for accent in accents {
+            let bezel = under_white(&accent);
+            let bezel = [
+                bezel.redComponent(),
+                bezel.greenComponent(),
+                bezel.blueComponent(),
+            ];
+            let contrast = 1.05 / (breather_core::config::luminance(bezel) + 0.05);
+            assert!(contrast >= 4.5, "{accent:?}: {contrast}");
+        }
     }
 
     /// The opacity of the system's label color in dark mode.
