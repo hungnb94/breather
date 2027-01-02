@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use jiff::{SignedDuration, civil};
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Background, CalendarFilter, ConfigError, DEFAULT_COLOR, Field};
+use super::{Action, Background, CalendarFilter, ConfigError, Field, GradientPreset};
 use crate::schedule::ActiveHours;
 use crate::theme::ThemeChoice;
 
@@ -222,8 +222,8 @@ impl BreakConfig {
             active_hours: ActiveHours::default(),
             appearance: Appearance {
                 screens: ScreenScope::All,
-                background: Background::Color {
-                    color: DEFAULT_COLOR,
+                background: Background::Gradient {
+                    gradient: GradientPreset::Ocean,
                 },
                 opacity: 92,
                 fade_in_ms: 1000,
