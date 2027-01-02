@@ -136,6 +136,13 @@ messages! {
     BackgroundColor: "Solid color", "Màu đơn sắc", "纯色";
     BackgroundBlur: "Blur", "Làm mờ", "模糊";
     BackgroundRandom: "Random color", "Màu ngẫu nhiên", "随机颜色";
+    BackgroundGradient: "Gradient", "Dải màu", "渐变";
+    GradientOcean: "Ocean", "Đại dương", "海洋";
+    GradientForest: "Forest", "Rừng", "森林";
+    GradientDusk: "Dusk", "Hoàng hôn", "黄昏";
+    GradientPlum: "Plum", "Mận", "紫李";
+    GradientEmber: "Ember", "Than hồng", "余烬";
+    GradientMidnight: "Midnight", "Nửa đêm", "午夜";
     Color: "Color", "Màu", "颜色";
     Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
     FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";

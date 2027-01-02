@@ -73,6 +73,7 @@ objc2-image-io = { version = "0.3", default-features = false, features = [
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std",
     "CAAnimation",
+    "CAGradientLayer",
     "CALayer",
     "CAMediaTiming",
     "CAMediaTimingFunction",

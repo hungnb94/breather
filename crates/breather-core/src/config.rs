@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Language;
 
 pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
-pub use background::{Background, DEFAULT_COLOR, Rgb};
+pub use background::{Background, DEFAULT_COLOR, GradientPreset, PRESET_COLORS, Rgb};
 pub use break_config::{
     Anchor, Appearance, BreakConfig, BreakId, Controls, EventEdge, Limit, Minute, NaturalBreak,
     Schedule, ScreenScope, Span, StartMode,

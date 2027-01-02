@@ -1,12 +1,14 @@
-use breather_core::config::{Appearance, Background, DEFAULT_COLOR, Rgb};
+use breather_core::config::{Appearance, Background, DEFAULT_COLOR, GradientPreset, Rgb};
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBox, NSBoxType, NSColor,
     NSTitlePosition, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSVisualEffectState, NSVisualEffectView,
 };
-use objc2_foundation::NSRect;
+use objc2_foundation::{NSArray, NSPoint, NSRect};
+use objc2_quartz_core::CAGradientLayer;
 
 /// The view behind the texts. The opacity applies to it alone, so that the
 /// countdown and the buttons stay solid.
@@ -25,14 +27,10 @@ pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -
             view.setBoxType(NSBoxType::Custom);
             view.setTitlePosition(NSTitlePosition::NoTitle);
             view.setBorderWidth(0.0);
-            view.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-                f64::from(color.red) / 255.0,
-                f64::from(color.green) / 255.0,
-                f64::from(color.blue) / 255.0,
-                alpha,
-            ));
+            view.setFillColor(&color_of(color, alpha));
             Retained::into_super(view)
         }
+        Background::Gradient { gradient } => gradient_view(gradient, alpha, frame, mtm),
         Background::Blur | Background::RandomColor => {
             let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
             view.setMaterial(NSVisualEffectMaterial::FullScreenUI);
@@ -42,6 +40,40 @@ pub fn backdrop(appearance: &Appearance, frame: NSRect, mtm: MainThreadMarker) -
             Retained::into_super(view)
         }
     }
+}
+
+fn color_of(color: Rgb, alpha: f64) -> Retained<NSColor> {
+    let part = |value: u8| f64::from(value) / 255.0;
+    NSColor::colorWithSRGBRed_green_blue_alpha(
+        part(color.red),
+        part(color.green),
+        part(color.blue),
+        alpha,
+    )
+}
+
+/// From the top left corner to the bottom right one.
+fn gradient_view(
+    gradient: GradientPreset,
+    alpha: f64,
+    frame: NSRect,
+    mtm: MainThreadMarker,
+) -> Retained<NSView> {
+    let ends = gradient
+        .colors()
+        .map(|color| color_of(color, 1.0).CGColor());
+    let colors: [&AnyObject; 2] = [ends[0].as_ref(), ends[1].as_ref()];
+    let layer = CAGradientLayer::new();
+    // SAFETY: the colors of a gradient layer are `CGColor`s.
+    unsafe { layer.setColors(Some(&NSArray::from_slice(&colors))) };
+    layer.setStartPoint(NSPoint::new(0.0, 1.0));
+    layer.setEndPoint(NSPoint::new(1.0, 0.0));
+    let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
+    // The layer is set first, which makes the view host it.
+    view.setLayer(Some(&layer));
+    view.setWantsLayer(true);
+    view.setAlphaValue(alpha);
+    view
 }
 
 /// The system appearance whose text colors can be read on the background.

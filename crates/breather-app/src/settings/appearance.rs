@@ -1,5 +1,6 @@
 use breather_core::config::{
-    Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, ScreenScope,
+    Appearance, Background, BreakConfig, BreakId, Config, DEFAULT_COLOR, GradientPreset,
+    ScreenScope,
 };
 use breather_core::i18n::Key;
 
@@ -17,11 +18,15 @@ enum Fade {
 fn background(current: Background, kind: usize) -> Background {
     match (kind, current) {
         (0, Background::Color { color }) => Background::Color { color },
-        (0, Background::Blur | Background::RandomColor) => Background::Color {
+        (0, _) => Background::Color {
             color: DEFAULT_COLOR,
         },
         (1, _) => Background::Blur,
-        _ => Background::RandomColor,
+        (2, _) => Background::RandomColor,
+        (_, Background::Gradient { gradient }) => Background::Gradient { gradient },
+        _ => Background::Gradient {
+            gradient: GradientPreset::ALL[0],
+        },
     }
 }
 
@@ -31,7 +36,39 @@ fn kind_of(background: Background) -> usize {
         Background::Color { .. } => 0,
         Background::Blur => 1,
         Background::RandomColor => 2,
+        Background::Gradient { .. } => 3,
     }
+}
+
+fn name_of(gradient: GradientPreset) -> Key {
+    match gradient {
+        GradientPreset::Ocean => Key::GradientOcean,
+        GradientPreset::Forest => Key::GradientForest,
+        GradientPreset::Dusk => Key::GradientDusk,
+        GradientPreset::Plum => Key::GradientPlum,
+        GradientPreset::Ember => Key::GradientEmber,
+        GradientPreset::Midnight => Key::GradientMidnight,
+    }
+}
+
+fn gradient_popup(form: &mut Form<'_>, id: BreakId, shown: GradientPreset) {
+    let titles = GradientPreset::ALL.map(|preset| form.text_of(name_of(preset)));
+    let selected = GradientPreset::ALL
+        .iter()
+        .position(|preset| *preset == shown)
+        .unwrap_or(0);
+    form.popup(
+        Key::BackgroundGradient,
+        &titles,
+        selected,
+        move |chosen, config| {
+            if let Some(&gradient) = GradientPreset::ALL.get(chosen) {
+                edit(config, id, |appearance| {
+                    appearance.background = Background::Gradient { gradient };
+                });
+            }
+        },
+    );
 }
 
 /// Seconds such as `1.5`, as milliseconds.
@@ -71,6 +108,7 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
         form.text_of(Key::BackgroundColor),
         form.text_of(Key::BackgroundBlur),
         form.text_of(Key::BackgroundRandom),
+        form.text_of(Key::BackgroundGradient),
     ];
     let selected = kind_of(shown.background);
     form.popup(
@@ -89,6 +127,9 @@ pub fn section(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) {
                 appearance.background = Background::Color { color };
             });
         });
+    }
+    if let Background::Gradient { gradient } = shown.background {
+        gradient_popup(form, id, gradient);
     }
 
     form.percent(Key::Opacity, shown.opacity, move |opacity, config| {
@@ -141,6 +182,21 @@ mod tests {
     }
 
     #[test]
+    fn choosing_gradient_again_keeps_the_chosen_gradient() {
+        let chosen = Background::Gradient {
+            gradient: GradientPreset::Plum,
+        };
+
+        assert_eq!(background(chosen, 3), chosen);
+        assert_eq!(
+            background(chosen, 0),
+            Background::Color {
+                color: DEFAULT_COLOR
+            }
+        );
+    }
+
+    #[test]
     fn choosing_color_again_keeps_the_chosen_color() {
         let color = Rgb {
             red: 1,
@@ -151,7 +207,7 @@ mod tests {
 
         assert_eq!(background(chosen, 0), chosen);
         assert_eq!(background(chosen, 1), Background::Blur);
-        for kind in 0..3 {
+        for kind in 0..4 {
             assert_eq!(kind_of(background(chosen, kind)), kind);
         }
         assert_eq!(

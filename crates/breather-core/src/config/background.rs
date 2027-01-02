@@ -53,7 +53,60 @@ pub enum Background {
     Blur,
     /// Another color for each break.
     RandomColor,
+    /// Stored by name, so that its shades can still be tuned.
+    Gradient {
+        gradient: GradientPreset,
+    },
 }
+
+/// A built-in gradient, dark enough for the light text of the break screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientPreset {
+    Ocean,
+    Forest,
+    Dusk,
+    Plum,
+    Ember,
+    Midnight,
+}
+
+const fn rgb(red: u8, green: u8, blue: u8) -> Rgb {
+    Rgb { red, green, blue }
+}
+
+impl GradientPreset {
+    pub const ALL: [Self; 6] = [
+        Self::Ocean,
+        Self::Forest,
+        Self::Dusk,
+        Self::Plum,
+        Self::Ember,
+        Self::Midnight,
+    ];
+
+    /// The colors of the two ends.
+    pub const fn colors(self) -> [Rgb; 2] {
+        match self {
+            Self::Ocean => [rgb(12, 74, 110), rgb(17, 94, 89)],
+            Self::Forest => [rgb(20, 83, 45), rgb(6, 55, 48)],
+            Self::Dusk => [rgb(76, 29, 149), rgb(131, 24, 67)],
+            Self::Plum => [rgb(59, 7, 100), rgb(30, 27, 75)],
+            Self::Ember => [rgb(124, 45, 18), rgb(88, 18, 42)],
+            Self::Midnight => [rgb(30, 41, 59), rgb(15, 23, 42)],
+        }
+    }
+}
+
+/// The built-in colors beside the free choice.
+pub const PRESET_COLORS: [Rgb; 6] = [
+    DEFAULT_COLOR,
+    rgb(15, 48, 87),
+    rgb(20, 68, 52),
+    rgb(68, 32, 90),
+    rgb(101, 28, 46),
+    rgb(51, 65, 85),
+];
 
 #[cfg(test)]
 mod tests {
@@ -70,5 +123,61 @@ mod tests {
         }
         assert_ne!(Rgb::of_hue(0), Rgb::of_hue(120));
         assert_eq!(Rgb::of_hue(360), Rgb::of_hue(0));
+    }
+
+    /// The default opacity of a new break.
+    const COVERED: f64 = 0.92;
+    /// The opacity of the system's label color in dark mode.
+    const LABEL: f64 = 0.847;
+
+    fn over(top: f64, alpha: f64, bottom: f64) -> f64 {
+        top * alpha + bottom * (1.0 - alpha)
+    }
+
+    /// WCAG relative luminance of sRGB parts from 0 to 255.
+    fn luminance(parts: [f64; 3]) -> f64 {
+        let linear = parts.map(|part| {
+            let part = part / 255.0;
+            if part <= 0.04045 {
+                part / 12.92
+            } else {
+                ((part + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    /// The contrast of the label color on `background` over a screen of the
+    /// gray `screen`.
+    fn label_contrast(background: Rgb, screen: f64) -> f64 {
+        let shown = [background.red, background.green, background.blue]
+            .map(|part| over(f64::from(part), COVERED, screen));
+        let text = shown.map(|part| over(255.0, LABEL, part));
+        (luminance(text) + 0.05) / (luminance(shown) + 0.05)
+    }
+
+    #[test]
+    fn the_label_color_can_be_read_on_every_built_in_background() {
+        let ends = GradientPreset::ALL
+            .iter()
+            .flat_map(|preset| preset.colors());
+
+        for color in ends.chain(PRESET_COLORS) {
+            for screen in [0.0, 255.0] {
+                let contrast = label_contrast(color, screen);
+                assert!(contrast >= 4.5, "{color:?} on {screen}: {contrast}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_gradient_is_stored_by_name() {
+        let background = Background::Gradient {
+            gradient: GradientPreset::Ocean,
+        };
+
+        let stored = serde_json::to_string(&background).unwrap();
+
+        assert_eq!(stored, r#"{"type":"gradient","gradient":"ocean"}"#);
     }
 }
