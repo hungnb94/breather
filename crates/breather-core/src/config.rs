@@ -3,6 +3,7 @@ mod background;
 mod break_config;
 mod break_list;
 mod hotkey;
+mod options;
 mod rule;
 mod setup;
 
@@ -19,6 +20,7 @@ pub use break_config::{
     Schedule, ScreenScope, Span, StartMode,
 };
 pub use hotkey::{Hotkey, HotkeyAction, Hotkeys, Modifiers};
+pub use options::{BreakOption, Level, Tab};
 pub use rule::{AppRef, AppliesTo, CalendarFilter, Condition, Rule, RuleId, RuleOutcome};
 pub use setup::Samples;
 
