@@ -228,7 +228,8 @@ The Themes page of Settings also makes your own:
 
 Pictures and pages are copied into Breather's folder, so moving the originals
 changes nothing. One copy takes at most 200 MB and 2000 files, and links are
-not followed. Preview shows a theme on the screen in use until you click or
+not followed. To save memory a picture is shown with one pixel per point, which
+is a little softer than a Retina screen could show it. Preview shows a theme on the screen in use until you click or
 press Esc. A deleted theme goes to the Trash, and breaks that used it show
 Simple. So does a theme that cannot be shown, such as a missing file or a web
 page that has not loaded within 5 seconds; the break is not delayed.
