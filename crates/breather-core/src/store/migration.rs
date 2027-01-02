@@ -19,6 +19,9 @@ const STEPS: [Step; CONFIG_VERSION as usize] = [
     // Version 5 adds the Focus condition, the highest id given out, the menu
     // bar options and the pending setup, which no older file has.
     |_| {},
+    // Version 6 adds the mode of Settings and gradients. The mode depends on
+    // the whole configuration, so it is chosen once that is read.
+    |_| {},
 ];
 
 /// Upgrades `document` in place and returns the version it had. `None` for a

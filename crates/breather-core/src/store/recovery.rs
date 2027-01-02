@@ -7,7 +7,10 @@ use serde_json::Value;
 
 use super::atomic::{unused_path, write_atomically};
 use super::{BACKUP, ConfigStore, Loaded, PRIMARY, StoreError, io_error, migration};
-use crate::config::{CONFIG_VERSION, Config};
+use crate::config::{CONFIG_VERSION, Config, SettingsMode};
+
+/// The first version that says how much of the options Settings shows.
+const FIRST_WITH_MODE: u32 = 6;
 
 /// What the user has to be told after a load. `kept` lists the damaged files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +101,11 @@ impl ConfigStore {
 fn decode(bytes: &[u8]) -> Option<(Config, u32)> {
     let mut document: Value = serde_json::from_slice(bytes).ok()?;
     let version = migration::upgrade(&mut document)?;
-    let config: Config = serde_json::from_value(document).ok()?;
+    let mut config: Config = serde_json::from_value(document).ok()?;
     config.validate().ok()?;
+    // Who changed what Simple hides must go on seeing it.
+    if version < FIRST_WITH_MODE && config.has_hidden_changes() {
+        config.general.settings_mode = SettingsMode::Expert;
+    }
     Some((config, version))
 }

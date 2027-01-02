@@ -93,8 +93,8 @@ mod tests {
     use super::*;
     use crate::config::{
         Action, ActionId, ActionKind, AppRef, AppliesTo, BreakId, CalendarFilter, Condition,
-        Hotkey, HotkeyAction, MenuBarOptions, MenuBarValue, Modifiers, RuleOutcome, SoundSource,
-        Timing,
+        Hotkey, HotkeyAction, MenuBarOptions, MenuBarValue, Modifiers, RuleOutcome, SettingsMode,
+        SoundSource, Timing,
     };
 
     fn changed_config() -> Config {
@@ -270,6 +270,7 @@ mod tests {
 
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_0).unwrap();
         expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(loaded.notice, None);
         assert_eq!(
@@ -294,6 +295,7 @@ mod tests {
         assert!(loaded.config.general.hotkeys.is_empty());
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_1).unwrap();
         expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(
             fs::read(dir.path().join("config.v1.json")).unwrap(),
@@ -315,6 +317,7 @@ mod tests {
         assert!(loaded.config.rules.is_empty());
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_2).unwrap();
         expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(
             fs::read(dir.path().join("config.v2.json")).unwrap(),
@@ -336,6 +339,7 @@ mod tests {
         assert_eq!(loaded.config.rules.len(), 2);
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_3).unwrap();
         expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(
             fs::read(dir.path().join("config.v3.json")).unwrap(),
@@ -356,11 +360,77 @@ mod tests {
         assert_eq!(loaded.notice, None);
         let mut expected: serde_json::Value = serde_json::from_slice(VERSION_4).unwrap();
         expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
         assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
         assert_eq!(
             fs::read(dir.path().join("config.v4.json")).unwrap(),
             VERSION_4
         );
+    }
+
+    const VERSION_5: &[u8] = include_bytes!("../tests/fixtures/config-v5.json");
+
+    #[test]
+    fn a_version_5_file_keeps_every_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path());
+        fs::write(dir.path().join(PRIMARY), VERSION_5).unwrap();
+
+        let loaded = store.load().unwrap();
+
+        assert_eq!(loaded.notice, None);
+        let mut expected: serde_json::Value = serde_json::from_slice(VERSION_5).unwrap();
+        expected["version"] = crate::config::CONFIG_VERSION.into();
+        expected["general"]["settings_mode"] = "expert".into();
+        assert_eq!(serde_json::to_value(&loaded.config).unwrap(), expected);
+        assert_eq!(
+            fs::read(dir.path().join("config.v5.json")).unwrap(),
+            VERSION_5
+        );
+    }
+
+    /// `config` as the file of `version`, read back.
+    fn reloaded_from(config: &Config, version: u32, name: &str) -> Config {
+        let dir = tempfile::tempdir().unwrap();
+        let mut document = serde_json::to_value(config).unwrap();
+        document["version"] = version.into();
+        fs::write(
+            dir.path().join(name),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+        ConfigStore::new(dir.path()).load().unwrap().config
+    }
+
+    #[test]
+    fn an_older_file_without_hidden_changes_opens_in_simple() {
+        let loaded = reloaded_from(&Config::default(), 5, PRIMARY);
+
+        assert_eq!(loaded.general.settings_mode, SettingsMode::Simple);
+    }
+
+    #[test]
+    fn an_older_backup_with_hidden_changes_opens_in_expert() {
+        let mut config = Config::default();
+        config.breaks[1].show_counts = true;
+
+        let loaded = reloaded_from(&config, 5, BACKUP);
+
+        assert_eq!(loaded.general.settings_mode, SettingsMode::Expert);
+    }
+
+    #[test]
+    fn a_current_file_keeps_the_mode_it_says() {
+        let mut config = Config::default();
+        config.breaks[1].show_counts = true;
+        let current = crate::config::CONFIG_VERSION;
+
+        let simple = reloaded_from(&config, current, PRIMARY);
+        assert_eq!(simple.general.settings_mode, SettingsMode::Simple);
+
+        config.general.settings_mode = SettingsMode::Expert;
+        let expert = reloaded_from(&config, current, PRIMARY);
+        assert_eq!(expert, config);
     }
 
     #[test]
