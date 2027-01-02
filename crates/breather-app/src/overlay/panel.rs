@@ -110,6 +110,8 @@ fn ink(background: Background) -> Retained<NSColor> {
 /// Between the controls and the edge of the dark plate behind them.
 const PLATE_PADDING: f64 = 24.0;
 const PLATE_FROM_BOTTOM: f64 = 48.0;
+/// Red, green, blue and alpha.
+const PLATE_COLOR: [f64; 4] = [0.0, 0.0, 0.0, 0.72];
 
 /// The dark box that keeps the controls readable over any theme.
 fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
@@ -118,8 +120,9 @@ fn plate(mtm: MainThreadMarker) -> Retained<NSBox> {
     plate.setTitlePosition(NSTitlePosition::NoTitle);
     plate.setBorderWidth(0.0);
     plate.setCornerRadius(16.0);
+    let [red, green, blue, alpha] = PLATE_COLOR;
     plate.setFillColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
-        0.0, 0.0, 0.0, 0.72,
+        red, green, blue, alpha,
     ));
     plate.setTranslatesAutoresizingMaskIntoConstraints(false);
     plate
