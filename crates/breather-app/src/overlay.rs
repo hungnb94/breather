@@ -13,7 +13,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Weak;
 
-use breather_core::config::ScreenScope;
+use breather_core::config::{Appearance, ScreenScope};
 use breather_core::displays::{Overlay, OverlayChange, reconcile};
 use breather_core::engine::{BreakView, Command, Event, PromptView};
 use breather_core::i18n::{Key, Language, clock};
@@ -167,9 +167,16 @@ impl Overlays {
         self.refresh();
     }
 
-    /// Shows `theme` on the screen in use. A break on screen or a question
-    /// comes first. `dismiss` is called when the user wants it gone.
-    pub fn preview(&self, theme: &ThemeId, scene: &Scene, dismiss: Box<dyn Fn()>) {
+    /// Shows `theme` over the background of `appearance` on the screen in
+    /// use. A break on screen or a question comes first. `dismiss` is called
+    /// when the user wants it gone.
+    pub fn preview(
+        &self,
+        theme: &ThemeId,
+        scene: &Scene,
+        appearance: Appearance,
+        dismiss: Box<dyn Fn()>,
+    ) {
         self.end_preview();
         if self.view.borrow().is_some() || self.asked.borrow().is_some() {
             return;
@@ -188,6 +195,7 @@ impl Overlays {
         let note = preview::failure_note(theme, scene, language);
         let preview = Preview::open(
             screen,
+            appearance,
             scene,
             note.as_deref(),
             language,

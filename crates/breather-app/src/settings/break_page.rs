@@ -193,6 +193,17 @@ fn name_and_enabled(form: &mut Form<'_>, config: &Config, entry: &BreakConfig) -
     )
 }
 
+fn preview_button(form: &mut Form<'_>, id: BreakId, runtime: &Weak<Runtime>) {
+    let title = form.text_of(Key::PreviewBreak);
+    let runtime = runtime.clone();
+    let button = form.button(title, title, true, move |_| {
+        if let Some(runtime) = runtime.upgrade() {
+            runtime.preview_break(id);
+        }
+    });
+    form.row("", &[&button]);
+}
+
 /// The rows that set `option`.
 fn rows(
     form: &mut Form<'_>,
@@ -215,7 +226,10 @@ fn rows(
         BreakOption::Opacity => appearance::opacity(form, entry),
         BreakOption::FadeIn => appearance::fade_in(form, config, entry),
         BreakOption::FadeOut => appearance::fade_out(form, config, entry),
-        BreakOption::Themes => theme_choice::rows(form, entry, runtime),
+        BreakOption::Themes => {
+            theme_choice::rows(form, entry, runtime);
+            preview_button(form, entry.id, runtime);
+        }
         BreakOption::ShowPostpone => controls::show_postpone(form, entry),
         BreakOption::ShowSkip => controls::show_skip(form, entry),
         BreakOption::AllowEndEarly => controls::allow_end_early(form, entry),

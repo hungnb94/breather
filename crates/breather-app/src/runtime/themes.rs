@@ -7,8 +7,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
+use breather_core::config::{Appearance, BreakConfig, BreakId, Config};
 use breather_core::theme::library::{ImportError, Library, Theme, ThemeKind, ThemeStore};
-use breather_core::theme::{Look, ThemeId};
+use breather_core::theme::{Look, SIMPLE, ThemeId};
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
@@ -77,14 +78,36 @@ fn move_to_trash(folder: &Path) -> Result<(), String> {
         .map_err(|error| error.localizedDescription().to_string())
 }
 
+/// The theme and the background that the break `id` is previewed with.
+fn look_of(config: &Config, id: BreakId) -> Option<(ThemeId, Appearance)> {
+    let entry = config.break_by_id(id)?;
+    let theme = entry.themes.themes.first().cloned();
+    Some((
+        theme.unwrap_or_else(|| ThemeId::new(SIMPLE)),
+        entry.appearance,
+    ))
+}
+
 impl Runtime {
     pub fn library(&self) -> Ref<'_, Library> {
         self.themes.library.borrow()
     }
 
-    /// Shows a theme on the whole screen, until it is dismissed, a break
-    /// comes or the user goes away.
+    /// Shows a theme on the whole screen over the background of a new break,
+    /// until it is dismissed, a break comes or the user goes away.
     pub fn preview_theme(self: &Rc<Self>, id: &ThemeId) {
+        self.show_preview(id, BreakConfig::normal(BreakId(0)).appearance);
+    }
+
+    /// Like `preview_theme`, with the background and the first theme of the
+    /// break `id`.
+    pub fn preview_break(self: &Rc<Self>, id: BreakId) {
+        if let Some((theme, appearance)) = look_of(&self.config(), id) {
+            self.show_preview(&theme, appearance);
+        }
+    }
+
+    fn show_preview(self: &Rc<Self>, id: &ThemeId, appearance: Appearance) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -105,7 +128,7 @@ impl Runtime {
             });
         };
         if let Some(overlays) = self.overlays.borrow().as_ref() {
-            overlays.preview(id, &scene, Box::new(dismiss));
+            overlays.preview(id, &scene, appearance, Box::new(dismiss));
         }
     }
 
@@ -260,5 +283,27 @@ impl Runtime {
 
     fn show_not_saved(&self, error: &str) {
         self.show_notice(&Notice::not_saved(error, self.language.get()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_break_is_previewed_with_its_background_and_first_theme() {
+        let mut config = Config::default();
+        config.breaks[1].themes.themes = vec![ThemeId::new("clock"), ThemeId::new("u1")];
+
+        let (theme, appearance) = look_of(&config, BreakId(2)).unwrap();
+
+        assert_eq!(theme, ThemeId::new("clock"));
+        assert_eq!(appearance, config.breaks[1].appearance);
+        config.breaks[1].themes.themes.clear();
+        assert_eq!(
+            look_of(&config, BreakId(2)).unwrap().0,
+            ThemeId::new(SIMPLE)
+        );
+        assert!(look_of(&config, BreakId(99)).is_none());
     }
 }

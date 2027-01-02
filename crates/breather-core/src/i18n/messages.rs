@@ -98,6 +98,7 @@ messages! {
     Tabs: "Section", "Phần", "分区";
     TabLook: "Look", "Giao diện", "外观";
     Advanced: "Advanced", "Chuyên sâu", "更多选项";
+    PreviewBreak: "Preview on Full Screen", "Xem trước toàn màn hình", "全屏预览";
     Schedule: "Schedule", "Lịch", "日程";
     Duration: "Break length", "Thời lượng nghỉ", "休息时长";
     MinutesUnit: "min", "phút", "分";
