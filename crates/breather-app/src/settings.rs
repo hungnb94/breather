@@ -40,7 +40,8 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSScrollView,
-    NSSegmentedControl, NSSwitch, NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
+    NSSegmentedControl, NSSwitch, NSTextFieldDelegate, NSViewController, NSWindow,
+    NSWindowDelegate,
 };
 use objc2_foundation::{NSNotification, NSString, NSTimer};
 
@@ -83,7 +84,7 @@ struct Views {
     log: RefCell<Option<ActivityViews>>,
     /// The whole content, replaced when the language changes, kept while the
     /// control whose action replaced it still runs.
-    previous_content: RefCell<Option<Retained<NSView>>>,
+    previous_content: RefCell<Option<Retained<NSViewController>>>,
 }
 
 struct Ivars {
@@ -704,8 +705,13 @@ impl Controller {
             .replace(views.sidebar.replace(Some(sidebar)));
         views.page.replace(Some(page));
         views.mode_switch.replace(Some(mode_switch));
-        views.previous_content.replace(window.contentView());
-        window.setContentView(Some(&content));
+        views
+            .previous_content
+            .replace(window.contentViewController());
+        // A window takes the size of a new content controller.
+        let frame = window.frame();
+        window.setContentViewController(Some(&content));
+        window.setFrame_display(frame, true);
     }
 }
 

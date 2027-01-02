@@ -12,9 +12,9 @@ use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
     NSDeleteCharacter, NSDeleteFunctionKey, NSDragOperation, NSDraggingInfo, NSEvent, NSFont,
     NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSPasteboardItem,
-    NSPasteboardWriting, NSPopUpButton, NSScrollView, NSStackView, NSTableCellView, NSTableColumn,
-    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTableViewDropOperation, NSTextField,
-    NSView,
+    NSPasteboardWriting, NSPopUpArrowPosition, NSPopUpButton, NSPopUpButtonCell, NSScrollView,
+    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewDropOperation, NSTableViewStyle, NSTextField, NSView,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -23,9 +23,9 @@ use objc2_foundation::{
 use super::sidebar::{self, Row, Selection};
 
 pub const SIDEBAR_WIDTH: f64 = 220.0;
-const SIDE_MARGIN: f64 = 8.0;
+/// Beside the buttons and between them and the list.
+const SIDE_MARGIN: f64 = 12.0;
 const END_MARGIN: f64 = 12.0;
-const LIST_WIDTH: f64 = SIDEBAR_WIDTH - 2.0 * SIDE_MARGIN;
 const LINE_HEIGHT: f64 = 24.0;
 const TWO_LINE_HEIGHT: f64 = 36.0;
 const SYMBOL_WIDTH: f64 = 20.0;
@@ -356,10 +356,12 @@ impl SidebarView {
 
     fn build_table(&self) -> (Retained<NSScrollView>, Retained<NSTableView>) {
         let mtm = self.mtm();
-        let place = NSRect::new(NSPoint::ZERO, NSSize::new(LIST_WIDTH, LIST_WIDTH));
+        let place = NSRect::new(NSPoint::ZERO, NSSize::new(SIDEBAR_WIDTH, SIDEBAR_WIDTH));
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), place);
         scroll.setHasVerticalScroller(true);
-        scroll.setBorderType(NSBorderType::BezelBorder);
+        scroll.setBorderType(NSBorderType::NoBorder);
+        // The material of the sidebar shows through the list.
+        scroll.setDrawsBackground(false);
         let sidebar = objc2::rc::Weak::from_retained(&self.retain());
         let on_delete = move || {
             if let Some(sidebar) = sidebar.load() {
@@ -369,8 +371,10 @@ impl SidebarView {
         let table = Retained::into_super(BreakTable::new(place, Box::new(on_delete), mtm));
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
-        column.setWidth(LIST_WIDTH - 8.0);
+        column.setWidth(SIDEBAR_WIDTH - 2.0 * SIDE_MARGIN);
         table.addTableColumn(&column);
+        table.setStyle(NSTableViewStyle::SourceList);
+        table.setBackgroundColor(&NSColor::clearColor());
         table.setHeaderView(None);
         table.setAllowsEmptySelection(false);
         table.setFloatsGroupRows(false);
@@ -405,15 +409,17 @@ impl SidebarView {
         for view in [list, buttons] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             pane.addSubview(view);
-            view.leadingAnchor()
-                .constraintEqualToAnchor_constant(&pane.leadingAnchor(), SIDE_MARGIN)
-                .setActive(true);
         }
         for pin in [
+            // A source list keeps its own distance from the sides.
+            list.leadingAnchor()
+                .constraintEqualToAnchor(&pane.leadingAnchor()),
             list.trailingAnchor()
-                .constraintEqualToAnchor_constant(&pane.trailingAnchor(), -SIDE_MARGIN),
-            list.topAnchor()
-                .constraintEqualToAnchor_constant(&pane.topAnchor(), END_MARGIN),
+                .constraintEqualToAnchor(&pane.trailingAnchor()),
+            list.topAnchor().constraintEqualToAnchor(&pane.topAnchor()),
+            buttons
+                .leadingAnchor()
+                .constraintEqualToAnchor_constant(&pane.leadingAnchor(), SIDE_MARGIN),
             buttons
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&list.bottomAnchor(), SIDE_MARGIN),
@@ -449,6 +455,11 @@ impl SidebarView {
             true,
         );
         button.addItemWithTitle(ns_string!("\u{22ef}"));
+        // The dots say that it opens a menu, so no arrow beside them.
+        let cell = button.cell();
+        if let Some(cell) = cell.and_then(|cell| cell.downcast::<NSPopUpButtonCell>().ok()) {
+            cell.setArrowPosition(NSPopUpArrowPosition::NoArrow);
+        }
         if let Some(menu) = button.menu() {
             for item in self.break_items(target) {
                 menu.addItem(&item);

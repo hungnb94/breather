@@ -6,9 +6,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSSegmentSwitchTracking, NSSegmentedControl, NSSplitView,
-    NSSplitViewDividerStyle, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
-    NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarItemIdentifier, NSView, NSWindow,
+    NSAccessibility, NSSegmentSwitchTracking, NSSegmentedControl, NSSplitViewController,
+    NSSplitViewItem, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
+    NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarItemIdentifier,
+    NSToolbarSidebarTrackingSeparatorItemIdentifier, NSView, NSViewController, NSWindow,
     NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, ns_string};
@@ -82,9 +83,15 @@ define_class!(
 );
 
 fn identifiers() -> Retained<NSArray<NSToolbarItemIdentifier>> {
-    // SAFETY: a constant string of AppKit.
-    let space = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
-    NSArray::from_slice(&[space, ns_string!("mode")])
+    // SAFETY: constant strings of AppKit.
+    let (separator, space) = unsafe {
+        (
+            NSToolbarSidebarTrackingSeparatorItemIdentifier,
+            NSToolbarFlexibleSpaceItemIdentifier,
+        )
+    };
+    // The title stands over the page, after the edge of the sidebar.
+    NSArray::from_slice(&[separator, space, ns_string!("mode")])
 }
 
 impl ModeSwitch {
@@ -134,7 +141,10 @@ pub fn build(
     delegate: &ProtocolObject<dyn NSWindowDelegate>,
     mtm: MainThreadMarker,
 ) -> Retained<NSWindow> {
-    let style = NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable;
+    // The sidebar reaches the top of the window, under the title bar.
+    let style = NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
     let window = window::closable(FIRST_SIZE, style, mtm);
     window.setContentMinSize(SMALLEST_SIZE);
     window.setDelegate(Some(delegate));
@@ -150,23 +160,50 @@ pub fn remember_frame(window: &NSWindow) {
     window.setFrameAutosaveName(ns_string!("BreatherSettings"));
 }
 
-/// The list beside the page. The list keeps its width, the page takes the rest.
-pub fn content(sidebar: &NSView, page: &NSView, mtm: MainThreadMarker) -> Retained<NSView> {
-    let split = NSSplitView::initWithFrame(
-        NSSplitView::alloc(mtm),
-        NSRect::new(NSPoint::ZERO, FIRST_SIZE),
-    );
-    split.setVertical(true);
-    split.setDividerStyle(NSSplitViewDividerStyle::Thin);
-    for pane in [sidebar, page] {
-        pane.setTranslatesAutoresizingMaskIntoConstraints(false);
-        split.addArrangedSubview(pane);
+/// The list beside the page, as a sidebar of the system. The list keeps its
+/// width, the page takes the rest.
+pub fn content(
+    sidebar: &NSView,
+    page: &NSView,
+    mtm: MainThreadMarker,
+) -> Retained<NSSplitViewController> {
+    let split = NSSplitViewController::new(mtm);
+    let list = NSSplitViewItem::sidebarWithViewController(&below_title_bar(sidebar, mtm));
+    list.setCanCollapse(false);
+    list.setMinimumThickness(SIDEBAR_WIDTH);
+    list.setMaximumThickness(SIDEBAR_WIDTH);
+    split.addSplitViewItem(&list);
+    let page = below_title_bar(page, mtm);
+    split.addSplitViewItem(&NSSplitViewItem::splitViewItemWithViewController(&page));
+    split
+}
+
+/// A pane whose content stays clear of the title bar, so that nothing scrolls
+/// under it.
+fn below_title_bar(content: &NSView, mtm: MainThreadMarker) -> Retained<NSViewController> {
+    let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, FIRST_SIZE));
+    content.setTranslatesAutoresizingMaskIntoConstraints(false);
+    view.addSubview(content);
+    let safe = view.safeAreaLayoutGuide();
+    for pin in [
+        content
+            .leadingAnchor()
+            .constraintEqualToAnchor(&safe.leadingAnchor()),
+        content
+            .trailingAnchor()
+            .constraintEqualToAnchor(&safe.trailingAnchor()),
+        content
+            .topAnchor()
+            .constraintEqualToAnchor(&safe.topAnchor()),
+        content
+            .bottomAnchor()
+            .constraintEqualToAnchor(&safe.bottomAnchor()),
+    ] {
+        pin.setActive(true);
     }
-    sidebar
-        .widthAnchor()
-        .constraintEqualToConstant(SIDEBAR_WIDTH)
-        .setActive(true);
-    Retained::into_super(split)
+    let controller = NSViewController::new(mtm);
+    controller.setView(&view);
+    controller
 }
 
 #[cfg(test)]
@@ -178,6 +215,14 @@ mod tests {
     fn the_class_matches_what_the_toolbar_declares() {
         // Registering a class checks every method against its protocol.
         let _ = ModeSwitch::class();
+    }
+
+    #[test]
+    fn the_title_starts_where_the_sidebar_ends() {
+        // SAFETY: a constant string of AppKit.
+        let separator = unsafe { NSToolbarSidebarTrackingSeparatorItemIdentifier };
+
+        assert_eq!(&*identifiers().objectAtIndex(0), separator);
     }
 
     #[test]
