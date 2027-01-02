@@ -8,6 +8,7 @@ mod controls;
 mod file_picker;
 pub mod form;
 pub mod general;
+mod group;
 mod hours;
 mod natural_break;
 mod recorder;
@@ -621,7 +622,7 @@ impl Controller {
         views.previous_page.replace(scroll.documentView());
         scroll.setDocumentView(Some(&document));
         let clip = scroll.contentView();
-        let pins: [Retained<NSLayoutConstraint>; 6] = [
+        let pins: [Retained<NSLayoutConstraint>; 7] = [
             document
                 .leadingAnchor()
                 .constraintEqualToAnchor(&clip.leadingAnchor()),
@@ -635,6 +636,9 @@ impl Controller {
                 .constraintEqualToAnchor_constant(&document.leadingAnchor(), PAGE_SIDE_MARGIN),
             page.topAnchor()
                 .constraintEqualToAnchor_constant(&document.topAnchor(), PAGE_END_MARGIN),
+            document
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&page.trailingAnchor(), PAGE_SIDE_MARGIN),
             document
                 .bottomAnchor()
                 .constraintEqualToAnchor_constant(&page.bottomAnchor(), PAGE_END_MARGIN),

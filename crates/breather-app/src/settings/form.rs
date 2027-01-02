@@ -13,15 +13,15 @@ use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSlider, NSStackView,
-    NSTextAlignment, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
+    NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{NSDate, NSRect, NSString, NSTimer};
 
+use super::group;
 use crate::actions::ActionKey;
 use crate::system::calendar;
 use crate::system::timer::{self, Repeat};
 
-const LABEL_WIDTH: f64 = 150.0;
 const FAILURE_WIDTH: f64 = 380.0;
 /// A number takes effect once nothing was typed for this long. With the delay
 /// of the writer it is on disk within a second of the last key.
@@ -204,6 +204,8 @@ pub struct Form<'a> {
     target: &'a AnyObject,
     delegate: &'a ProtocolObject<dyn NSTextFieldDelegate>,
     page: Retained<NSStackView>,
+    /// Takes the rows of the group that is open.
+    group: Option<Retained<NSStackView>>,
     bindings: Vec<Binding>,
     failures: Vec<(FailureSource, FailureLine)>,
     pub calendar: Option<calendar::Status>,
@@ -223,6 +225,7 @@ impl<'a> Form<'a> {
             target,
             delegate,
             page,
+            group: None,
             bindings: Vec::new(),
             failures: Vec::new(),
             calendar: None,
@@ -242,22 +245,27 @@ impl<'a> Form<'a> {
         self.language.text(key)
     }
 
+    /// The title of a group of rows. The next row opens its box.
     pub fn heading(&mut self, key: Key) {
-        let heading =
-            NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
-        heading.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-        self.page.addArrangedSubview(&heading);
+        let title = self.title(self.text_of(key));
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
     }
 
-    /// A view of its own under the rows.
+    /// A view of its own under the groups.
     pub fn add(&mut self, view: &NSView) {
+        self.group = None;
         self.page.addArrangedSubview(view);
     }
 
-    /// The name of a group of rows, as long as it needs to be.
+    /// The title of a group inside a section, as long as it needs to be.
     pub fn subheading(&mut self, text: &str) {
+        self.title(text);
+    }
+
+    fn title(&mut self, text: &str) -> Retained<NSTextField> {
         let title = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
-        self.page.addArrangedSubview(&title);
+        self.add(&title);
+        title
     }
 
     pub fn failure(&mut self, source: FailureSource, message: Option<String>) {
@@ -298,19 +306,19 @@ impl<'a> Form<'a> {
         button
     }
 
-    /// `label` on the left of `views`.
+    /// `label` at the start and `views` at the end of a row of the open group.
     pub fn row(&mut self, label: &str, views: &[&NSView]) -> Retained<NSStackView> {
-        let row = NSStackView::new(self.mtm);
-        row.setSpacing(8.0);
-        let title = NSTextField::labelWithString(&NSString::from_str(label), self.mtm);
-        title.setAlignment(NSTextAlignment::Right);
-        fix_width(&title, LABEL_WIDTH);
-        row.addArrangedSubview(&title);
-        for view in views {
-            row.addArrangedSubview(view);
-        }
-        self.page.addArrangedSubview(&row);
-        row
+        let title = (!label.is_empty())
+            .then(|| NSTextField::labelWithString(&NSString::from_str(label), self.mtm));
+        let rows = self
+            .group
+            .get_or_insert_with(|| group::open(&self.page, self.mtm));
+        group::row(
+            rows,
+            title.as_ref().map(|t| -> &NSView { t }),
+            views,
+            self.mtm,
+        )
     }
 
     /// A checkbox on its own row. It shows its own label.
@@ -576,6 +584,7 @@ impl<'a> Form<'a> {
 
     pub fn note(&mut self, key: Key) {
         let note = NSTextField::labelWithString(&NSString::from_str(self.text_of(key)), self.mtm);
+        style_as_note(&note);
         self.row("", &[&note]);
     }
 
@@ -585,6 +594,7 @@ impl<'a> Form<'a> {
         let note = NSTextField::wrappingLabelWithString(&text, self.mtm);
         note.setPreferredMaxLayoutWidth(FAILURE_WIDTH);
         fix_width(&note, FAILURE_WIDTH);
+        style_as_note(&note);
         self.row("", &[&note]);
     }
 
@@ -640,6 +650,13 @@ impl Part {
         };
         Some(Span::from_secs(secs))
     }
+}
+
+fn style_as_note(note: &NSTextField) {
+    note.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
 }
 
 /// The sRGB parts of a color. `None` for a pattern, which has none.
