@@ -103,6 +103,14 @@ pub fn luminance(parts: [f64; 3]) -> f64 {
     0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
+/// WCAG contrast of the label color of the dark appearance, which is white at
+/// 84.7%, on `surface`, sRGB parts from 0 to 1.
+pub fn label_contrast(surface: [f64; 3]) -> f64 {
+    const OPACITY: f64 = 0.847;
+    let text = surface.map(|part| OPACITY + part * (1.0 - OPACITY));
+    (luminance(text) + 0.05) / (luminance(surface) + 0.05)
+}
+
 /// `parts` in the same hue, as bright as `most` allows.
 pub fn dimmed(parts: [f64; 3], most: f64) -> [f64; 3] {
     let found = luminance(parts);
@@ -156,33 +164,12 @@ mod tests {
 
     /// The default opacity of a new break.
     const COVERED: f64 = 0.92;
-    /// The opacity of the system's label color in dark mode.
-    const LABEL: f64 = 0.847;
-
-    fn over(top: f64, alpha: f64, bottom: f64) -> f64 {
-        top * alpha + bottom * (1.0 - alpha)
-    }
-
-    /// WCAG relative luminance of sRGB parts from 0 to 255.
-    fn luminance(parts: [f64; 3]) -> f64 {
-        let linear = parts.map(|part| {
-            let part = part / 255.0;
-            if part <= 0.04045 {
-                part / 12.92
-            } else {
-                ((part + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-    }
-
     /// The contrast of the label color on `background` over a screen of the
     /// gray `screen`.
-    fn label_contrast(background: Rgb, screen: f64) -> f64 {
+    fn contrast_over(background: Rgb, screen: f64) -> f64 {
         let shown = [background.red, background.green, background.blue]
-            .map(|part| over(f64::from(part), COVERED, screen));
-        let text = shown.map(|part| over(255.0, LABEL, part));
-        (luminance(text) + 0.05) / (luminance(shown) + 0.05)
+            .map(|part| f64::from(part) / 255.0 * COVERED + screen * (1.0 - COVERED));
+        label_contrast(shown)
     }
 
     #[test]
@@ -192,8 +179,8 @@ mod tests {
             .flat_map(|preset| preset.colors());
 
         for color in ends.chain(PRESET_COLORS) {
-            for screen in [0.0, 255.0] {
-                let contrast = label_contrast(color, screen);
+            for screen in [0.0, 1.0] {
+                let contrast = contrast_over(color, screen);
                 assert!(contrast >= 4.5, "{color:?} on {screen}: {contrast}");
             }
         }
@@ -205,7 +192,7 @@ mod tests {
         assert_eq!(dimmed(dark, 0.17), dark);
 
         for bright in [[1.0, 1.0, 1.0], [1.0, 0.78, 0.0], [0.04, 0.52, 1.0]] {
-            let found = super::luminance(dimmed(bright, 0.17));
+            let found = luminance(dimmed(bright, 0.17));
             assert!((found - 0.17).abs() < 0.001, "{bright:?}: {found}");
         }
     }

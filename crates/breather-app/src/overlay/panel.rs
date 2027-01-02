@@ -514,6 +514,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use breather_core::config::{label_contrast, luminance};
 
     #[test]
     fn only_end_break_stands_out() {
@@ -543,32 +544,16 @@ mod tests {
                 bezel.greenComponent(),
                 bezel.blueComponent(),
             ];
-            let contrast = 1.05 / (breather_core::config::luminance(bezel) + 0.05);
+            let contrast = 1.05 / (luminance(bezel) + 0.05);
             assert!(contrast >= 4.5, "{accent:?}: {contrast}");
         }
     }
 
-    /// The opacity of the system's label color in dark mode.
-    const LABEL: f64 = 0.847;
-
-    /// WCAG relative luminance of sRGB parts from 0 to 1.
-    fn luminance(parts: [f64; 3]) -> f64 {
-        let [red, green, blue] = parts.map(|part| {
-            if part <= 0.04045 {
-                part / 12.92
-            } else {
-                ((part + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * red + 0.7152 * green + 0.0722 * blue
-    }
-
     /// The contrast of the label color on the plate over a `pixel`.
-    fn label_contrast(pixel: [f64; 3]) -> f64 {
+    fn contrast_over(pixel: [f64; 3]) -> f64 {
         let [red, green, blue, alpha] = PLATE_COLOR;
         let shown = [0, 1, 2].map(|i| [red, green, blue][i] * alpha + pixel[i] * (1.0 - alpha));
-        let text = shown.map(|part| LABEL + part * (1.0 - LABEL));
-        (luminance(text) + 0.05) / (luminance(shown) + 0.05)
+        label_contrast(shown)
     }
 
     // A busy picture is any mix of pixels, and the corners of the color cube
@@ -578,7 +563,7 @@ mod tests {
         for corner in 0..8_u8 {
             let pixel = [1, 2, 4].map(|bit| f64::from(u8::from(corner & bit != 0)));
 
-            let contrast = label_contrast(pixel);
+            let contrast = contrast_over(pixel);
 
             assert!(contrast >= 4.5, "over {pixel:?}: {contrast}");
         }

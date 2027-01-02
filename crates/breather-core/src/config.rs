@@ -15,7 +15,8 @@ use crate::i18n::Language;
 
 pub use action::{Action, ActionId, ActionKind, SoundSource, Timing};
 pub use background::{
-    Background, DEFAULT_COLOR, GradientPreset, PRESET_COLORS, Rgb, dimmed, luminance,
+    Background, DEFAULT_COLOR, GradientPreset, PRESET_COLORS, Rgb, dimmed, label_contrast,
+    luminance,
 };
 pub use break_config::{
     Anchor, Appearance, BreakConfig, BreakId, Controls, EventEdge, Limit, Minute, NaturalBreak,
