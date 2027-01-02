@@ -6,8 +6,8 @@ written in Rust and uses the standard AppKit controls.
 - Any number of breaks with their own length, schedule, days and hours, also
   timed by calendar events.
 - Rules that skip, postpone or rest a break while something is going on.
-- A break screen with a countdown on every display, with optional Postpone,
-  Skip and End Break buttons and limits on them.
+- A break screen with a countdown and its progress on every display, with
+  optional Postpone, Skip and End Break buttons and limits on them.
 - Time away from the keyboard, sleep, screen sleep and a locked screen count
   as rest.
 - Themes behind a break: text, pictures, pages on your Mac or on the web.
@@ -43,8 +43,8 @@ It needs macOS 26 or later.
    cargo xtask install
    ```
 
-This builds a release, signs it ad hoc and puts `Breather.app` in
-`/Applications`. Open it from there. To update, run the same command again,
+This builds a release with its icon, signs it ad hoc and puts `Breather.app`
+in `/Applications`. Open it from there. To update, run the same command again,
 then quit Breather and open it again. Your settings are kept.
 
 The command line tools are enough for everything except the actions for
@@ -61,16 +61,44 @@ works.
 ### The first time
 
 On its first run Breather opens an assistant: choose the language, whether to
-open at login, and the breaks to start with: Normal (10 minutes every 60
-minutes), Micro (15 seconds every 15 minutes), both or none. Closing it
-without Done keeps both. "Setup Assistant…" under General opens it again; it
+open at login, and the breaks to start with. Each of the two cards, Normal (10
+minutes every 60 minutes) and Micro (15 seconds every 15 minutes), is chosen
+on its own, so you can take both, one or none. Closing it without Done keeps
+both. "Setup Assistant…" under General opens it again; it
 then only adds the breaks you choose and changes none that are there.
+
+## Settings
+
+The sidebar of Settings lists your breaks, each with its schedule, above the
+other pages. Drag a break to move it. To add, copy, move or delete one, use
+the "+" and "⋯" buttons, right-click it, or use the keyboard:
+
+| Keys | What they do |
+|---|---|
+| Command+N | Adds a break. |
+| Command+D | Copies the chosen break. |
+| Option+Command+Up or Down | Moves the chosen break. |
+| Delete | Deletes the chosen break, after asking. The list has to have the keyboard. |
+| Command+, | Opens Settings, from any window of Breather. |
+| Command+W | Closes the window. |
+| Command+Q | Quits Breather. |
+
+The Simple and Expert switch in the toolbar applies to the whole window and is
+remembered. It changes no setting of a break.
+
+- **Simple** has one page for a break: its name, on or off, length, repeats,
+  days and hours, background, themes, and whether it offers Postpone and Skip.
+  It says how many of the options it hides are changed, with a button to
+  Expert. A new installation starts here.
+- **Expert** has every option on the tabs Schedule, Look, Controls and
+  Actions, with the rare ones under "Advanced". After an update Breather
+  starts here if your settings use an option that Simple hides.
 
 ## Menu bar
 
 The menu of the menu bar item starts, postpones, skips, pauses and resets
-breaks. It also lists each break that is paused by itself, to resume it. Under
-General choose:
+breaks, and opens Settings. It also lists each break that is paused by itself,
+to resume it. Under General choose:
 
 - Whether the item is shown at all. Without it and without the Dock icon, open
   Breather again from the Finder to get to Settings.
@@ -170,8 +198,17 @@ A break you start yourself starts at once. Further choices, all off at first:
 
 A theme is what a break screen shows behind the countdown and the buttons.
 Choose one or more on the page of each break; several take turns, in order or
-at random. The background can also be a new random color for each break.
-A break shows Simple, the plain background, unless you choose otherwise.
+at random. A break shows Simple, the plain background, unless you choose
+otherwise.
+
+The background is one of six built-in gradients, one of six built-in colors or
+a color of your own, a blur of the screen, or a new random color for each
+break. New breaks and Normal start with a gradient, Micro with the blur.
+
+The page of a break shows a small preview of its background and first theme.
+For an HTML or web page it shows only an icon and the name, so that Settings
+never uses the network. "Preview on Full Screen" shows the break as it will
+look, until you click or press Esc.
 
 | Theme | What it shows |
 |---|---|
@@ -251,7 +288,7 @@ They get the break's name in `BREATHER_BREAK` and the moment in
 `BREATHER_EVENT` (`before_start`, `start`, `end`, `postponed` or
 `skipped`). An action that fails never delays or stops a break.
 
-## Keyboard shortcuts
+## Global shortcuts
 
 Under General, set shortcuts for starting the next break, postponing,
 skipping, and pausing or resuming. None is set at first. A shortcut needs
@@ -309,7 +346,9 @@ The configuration is stored in
 `~/Library/Application Support/Breather/config.json`, with a copy in
 `config.json.bak`. If the file is damaged, Breather keeps it under another
 name, loads the copy and tells you. A configuration of an older version is
-upgraded with every value kept.
+upgraded with every value kept. The size and place of the Settings window are
+not in this file. macOS keeps them in the preferences of the app,
+`~/Library/Preferences/io.github.hungnb94.breather.plist`.
 
 The other files are in the same folder and stay on your Mac:
 
@@ -321,7 +360,8 @@ The other files are in the same folder and stay on your Mac:
 | `web-rules/` | The rules that keep web pages off the network or on `https`, as macOS compiled them. |
 
 To remove Breather, switch off "Open at login" in Settings, quit the app, and
-delete `/Applications/Breather.app` and the folder above.
+delete `/Applications/Breather.app`, the folder above and the preferences
+file.
 
 ## Development
 
