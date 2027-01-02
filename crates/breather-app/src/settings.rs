@@ -30,11 +30,11 @@ use std::rc::{Rc, Weak};
 use breather_core::config::{BreakConfig, BreakId, Config};
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSSwitch, NSTextFieldDelegate, NSView, NSWindow,
-    NSWindowDelegate,
+    NSControl, NSControlTextEditingDelegate, NSMenuItem, NSMenuItemValidation, NSSwitch,
+    NSTextFieldDelegate, NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{NSNotification, NSString};
 
@@ -96,6 +96,15 @@ define_class!(
 
     // SAFETY: every method is optional.
     unsafe impl NSTextFieldDelegate for Controller {}
+
+    // SAFETY: the signature matches the protocol's.
+    unsafe impl NSMenuItemValidation for Controller {
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let on_break = matches!(self.ivars().selection.get(), Selection::Break(_));
+            on_break || !item.action().is_some_and(needs_a_break)
+        }
+    }
 
     // SAFETY: the signature matches the protocol's.
     unsafe impl NSWindowDelegate for Controller {
@@ -170,12 +179,7 @@ define_class!(
 
         #[unsafe(method(deleteBreak:))]
         fn delete_break(&self, _sender: Option<&AnyObject>) {
-            let Selection::Break(id) = self.ivars().selection.get() else {
-                return;
-            };
-            if self.confirm_delete(id) {
-                self.change_list(|config| break_edits::delete(config, id));
-            }
+            self.delete_selected();
         }
     }
 );
@@ -194,6 +198,13 @@ fn outcome(
     ((valid && after != *before).then_some(after), rebuild)
 }
 
+/// Whether the menu action `action` works on the selected break.
+fn needs_a_break(action: Sel) -> bool {
+    sidebar_view::break_actions()
+        .iter()
+        .any(|(_, of_break)| *of_break == action)
+}
+
 fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
     notification.object()?.downcast::<NSControl>().ok()
 }
@@ -201,6 +212,15 @@ fn control_of(notification: &NSNotification) -> Option<Retained<NSControl>> {
 impl Controller {
     fn language(&self) -> Language {
         self.ivars().language.get()
+    }
+
+    fn delete_selected(&self) {
+        let Selection::Break(id) = self.ivars().selection.get() else {
+            return;
+        };
+        if self.confirm_delete(id) {
+            self.change_list(|config| break_edits::delete(config, id));
+        }
     }
 
     fn change_selected(&self, change: impl FnOnce(&mut Config, BreakId) -> Option<Selection>) {
@@ -342,6 +362,7 @@ impl Controller {
             ListEvent::Dropped(id, row) => {
                 self.change_list(|config| break_edits::drop_at(config, id, row));
             }
+            ListEvent::DeleteAsked => self.delete_selected(),
         }
     }
 
@@ -628,7 +649,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::ClassType;
+    use objc2::{ClassType, sel};
 
     #[test]
     fn the_controller_class_matches_what_its_protocols_declare() {
@@ -641,6 +662,12 @@ mod tests {
         for (title, action) in sidebar_view::break_actions() {
             assert!(Controller::class().responds_to(action), "{title:?}");
         }
+    }
+
+    #[test]
+    fn a_new_break_needs_no_selected_break() {
+        assert!(needs_a_break(sel!(duplicateBreak:)));
+        assert!(!needs_a_break(sel!(addBreak:)));
     }
 
     #[test]

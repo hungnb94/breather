@@ -7,13 +7,14 @@ use breather_core::config::BreakId;
 use breather_core::i18n::{Key, Language};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBorderType, NSButton, NSColor, NSControlTextEditingDelegate,
-    NSDragOperation, NSDraggingInfo, NSFont, NSImage, NSImageView, NSLineBreakMode, NSMenu,
-    NSMenuDelegate, NSMenuItem, NSPasteboardItem, NSPasteboardWriting, NSPopUpButton, NSScrollView,
-    NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSView,
+    NSDeleteCharacter, NSDeleteFunctionKey, NSDragOperation, NSDraggingInfo, NSEvent, NSFont,
+    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSPasteboardItem,
+    NSPasteboardWriting, NSPopUpButton, NSScrollView, NSStackView, NSTableCellView, NSTableColumn,
+    NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTableViewDropOperation, NSTextField,
+    NSView,
 };
 use objc2_foundation::{
     NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -33,6 +34,46 @@ const BUTTON_SPACING: f64 = 4.0;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
+/// Whether a key typed into the list deletes the selected break.
+fn deletes_break(typed: &str) -> bool {
+    let mut typed = typed.chars().map(u32::from);
+    let (Some(key), None) = (typed.next(), typed.next()) else {
+        return false;
+    };
+    key == NSDeleteCharacter || key == NSDeleteFunctionKey
+}
+
+define_class!(
+    // SAFETY: `NSTableView` may be subclassed and `BreakTable` does not
+    // implement `Drop`.
+    #[unsafe(super(NSTableView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Box<dyn Fn()>]
+    struct BreakTable;
+
+    impl BreakTable {
+        // Only the focused list gets the key, not a field being typed in.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let typed = event.charactersIgnoringModifiers();
+            if typed.is_some_and(|typed| deletes_break(&typed.to_string())) {
+                (self.ivars())();
+            } else {
+                // SAFETY: the signature matches that of `NSResponder`.
+                unsafe { msg_send![super(self), keyDown: event] }
+            }
+        }
+    }
+);
+
+impl BreakTable {
+    fn new(frame: NSRect, on_delete: Box<dyn Fn()>, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(on_delete);
+        // SAFETY: `initWithFrame:` is the initialiser of `NSTableView`.
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+}
+
 /// What can be done with the selected break, offered by the "more" button and
 /// by the context menu of a break.
 pub fn break_actions() -> [(Key, Sel); 4] {
@@ -50,6 +91,8 @@ pub enum ListEvent {
     Chosen(Selection),
     /// A break was dragged above the row with this number.
     Dropped(BreakId, usize),
+    /// The delete key was pressed in the list.
+    DeleteAsked,
 }
 
 pub struct Ivars {
@@ -327,7 +370,13 @@ impl SidebarView {
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), place);
         scroll.setHasVerticalScroller(true);
         scroll.setBorderType(NSBorderType::BezelBorder);
-        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), place);
+        let sidebar = objc2::rc::Weak::from_retained(&self.retain());
+        let on_delete = move || {
+            if let Some(sidebar) = sidebar.load() {
+                (sidebar.ivars().on_event)(ListEvent::DeleteAsked);
+            }
+        };
+        let table = Retained::into_super(BreakTable::new(place, Box::new(on_delete), mtm));
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
         column.setWidth(LIST_WIDTH - 8.0);
@@ -545,5 +594,15 @@ mod tests {
     fn the_class_matches_what_the_table_declares() {
         // Registering a class checks every method against its protocol.
         let _ = SidebarView::class();
+        let _ = BreakTable::class();
+    }
+
+    #[test]
+    fn only_a_delete_key_deletes_a_break() {
+        assert!(deletes_break("\u{7f}"));
+        assert!(deletes_break("\u{f728}"));
+        assert!(!deletes_break("d"));
+        assert!(!deletes_break("\u{7f}\u{7f}"));
+        assert!(!deletes_break(""));
     }
 }
