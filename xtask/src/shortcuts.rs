@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::bundle::{MINIMUM_MACOS, run};
+use crate::bundle::{Arch, MINIMUM_MACOS, join_archs, run};
 
 /// The name macOS looks for in the resources of an app.
 pub const METADATA: &str = "Metadata.appintents";
@@ -61,9 +61,14 @@ fn build_version(printed: &str) -> Option<&str> {
         .find_map(|line| line.strip_prefix("Build version "))
 }
 
-/// Compiles the Swift files of `sources` into `output`. `None` when the tools
-/// are missing; code that does not compile is an error.
-pub fn build(sources: &Path, output: &Path) -> Result<Option<Shortcuts>, Box<dyn Error>> {
+/// Compiles the Swift files of `sources` into `output`, as one library for all
+/// of `archs`. `None` when the tools are missing; code that does not compile is
+/// an error.
+pub fn build(
+    sources: &Path,
+    output: &Path,
+    archs: &[Arch],
+) -> Result<Option<Shortcuts>, Box<dyn Error>> {
     let Some(tools) = Tools::find() else {
         return Ok(None);
     };
@@ -72,28 +77,37 @@ pub fn build(sources: &Path, output: &Path) -> Result<Option<Shortcuts>, Box<dyn
     }
     fs::create_dir_all(output)?;
     let files = swift_files(sources)?;
-    let target = target_triple();
-    let library = output.join(format!("lib{MODULE}.a"));
-    let values = output.join("values.swiftconstvalues");
     let protocols = output.join("protocols.json");
     fs::write(&protocols, PROTOCOLS)?;
-    run(Command::new(&tools.swiftc)
-        .args(["-emit-library", "-static", "-parse-as-library"])
-        .args(["-O", "-whole-module-optimization"])
-        .args(["-swift-version", "6", "-module-name", MODULE])
-        .args(["-target", &target])
-        .arg("-sdk")
-        .arg(&tools.sdk)
-        .arg("-import-objc-header")
-        .arg(sources.join("breather.h"))
-        .arg("-emit-const-values-path")
-        .arg(&values)
-        .args(["-Xfrontend", "-const-gather-protocols-file", "-Xfrontend"])
-        .arg(&protocols)
-        .arg("-o")
-        .arg(&library)
-        .args(&files))?;
+    let mut libraries = Vec::new();
+    for &arch in archs {
+        let folder = output.join(arch.apple_name());
+        fs::create_dir(&folder)?;
+        let library = folder.join(format!("lib{MODULE}.a"));
+        run(Command::new(&tools.swiftc)
+            .args(["-emit-library", "-static", "-parse-as-library"])
+            .args(["-O", "-whole-module-optimization"])
+            .args(["-swift-version", "6", "-module-name", MODULE])
+            .args(["-target", &target_triple(arch)])
+            .arg("-sdk")
+            .arg(&tools.sdk)
+            .arg("-import-objc-header")
+            .arg(sources.join("breather.h"))
+            .arg("-emit-const-values-path")
+            .arg(const_values(&folder))
+            .args(["-Xfrontend", "-const-gather-protocols-file", "-Xfrontend"])
+            .arg(&protocols)
+            .arg("-o")
+            .arg(&library)
+            .args(&files))?;
+        libraries.push(library);
+    }
+    let library = output.join(format!("lib{MODULE}.a"));
+    join_archs(&libraries, &library)?;
 
+    // The actions are the same for every processor, so one describes them all.
+    let described = *archs.first().ok_or("no processor to build for")?;
+    let values = const_values(&output.join(described.apple_name()));
     let file_list = output.join("files.txt");
     fs::write(&file_list, lines(&files))?;
     let value_list = output.join("values.txt");
@@ -109,7 +123,7 @@ pub fn build(sources: &Path, output: &Path) -> Result<Option<Shortcuts>, Box<dyn
         .args(["--xcode-version", &tools.xcode_build])
         .args(["--platform-family", "macOS"])
         .args(["--deployment-target", MINIMUM_MACOS])
-        .args(["--target-triple", &target])
+        .args(["--target-triple", &target_triple(described)])
         .arg("--source-file-list")
         .arg(&file_list)
         .arg("--swift-const-vals-list")
@@ -143,12 +157,12 @@ fn swift_files(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn target_triple() -> String {
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("{arch}-apple-macos{MINIMUM_MACOS}")
+fn const_values(folder: &Path) -> PathBuf {
+    folder.join("values.swiftconstvalues")
+}
+
+fn target_triple(arch: Arch) -> String {
+    format!("{}-apple-macos{MINIMUM_MACOS}", arch.apple_name())
 }
 
 fn lines(paths: &[PathBuf]) -> String {
