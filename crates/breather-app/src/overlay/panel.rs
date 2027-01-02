@@ -113,13 +113,23 @@ fn opacity_fade(from: f64, to: f64, length: Duration) -> Retained<CABasicAnimati
     fade
 }
 
-/// Leaves `content` at the opacity `to`.
+/// Leaves `content` at the opacity `to`, and replaces a fade under way.
 fn fade_layer(content: &NSView, from: f64, to: f64, length: Duration) {
     content.setWantsLayer(true);
     content.setAlphaValue(to);
     if let Some(layer) = content.layer() {
-        layer.addAnimation_forKey(&opacity_fade(from, to, length), None);
+        let fade = opacity_fade(from, to, length);
+        layer.addAnimation_forKey(&fade, Some(ns_string!("fade")));
     }
+}
+
+/// The opacity `content` has on screen, also in the middle of a fade.
+fn shown_opacity(content: &NSView) -> f64 {
+    // SAFETY: the copy is only read, and at once.
+    let layer = content
+        .layer()
+        .and_then(|layer| unsafe { layer.presentationLayer() });
+    layer.map_or(1.0, |layer| f64::from(layer.opacity()))
 }
 
 /// How long a closing overlay stays up to fade. Nothing fades out of sight,
@@ -533,6 +543,8 @@ impl Panel {
             .window
             .occlusionState()
             .contains(NSWindowOcclusionState::Visible);
+        let content = self.window.contentView();
+        let opacity = content.as_deref().map_or(1.0, shown_opacity);
         self.window.setIgnoresMouseEvents(true);
         self.window.orderOut(None);
         let Some(fade) = fade_on_close(self.appearance.fade_out_ms, on_screen) else {
@@ -540,7 +552,7 @@ impl Panel {
         };
         self.window.orderFrontRegardless();
         match self.fade_of() {
-            FadeOf::Layer => self.fade_content(1.0, 0.0, fade),
+            FadeOf::Layer => self.fade_content(opacity, 0.0, fade),
             FadeOf::Window => animate_alpha(&self.window, 0.0, fade),
         }
         let window = self.window.clone();
