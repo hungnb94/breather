@@ -42,12 +42,19 @@ pub struct PageHost {
 }
 
 impl PageHost {
-    pub fn new(scroll: Retained<NSScrollView>) -> Self {
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
+        scroll.setHasVerticalScroller(true);
+        scroll.setDrawsBackground(false);
         Self {
             scroll,
             shown: Cell::new(None),
             previous: RefCell::default(),
         }
+    }
+
+    pub fn view(&self) -> &NSView {
+        &self.scroll
     }
 
     /// Replaces the shown page with `page`, the page of `selection`.

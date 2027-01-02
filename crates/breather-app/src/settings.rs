@@ -361,7 +361,7 @@ impl Controller {
         }
     }
 
-    fn build_sidebar(&self, content: &NSView) {
+    fn build_sidebar(&self) -> Retained<SidebarView> {
         let controller = objc2::rc::Weak::from_retained(&self.retain());
         let on_event = move |event| {
             if let Some(controller) = controller.load() {
@@ -369,11 +369,7 @@ impl Controller {
             }
         };
         let target: &AnyObject = self;
-        let sidebar = SidebarView::new(content, target, self.language(), on_event, self.mtm());
-        let views = &self.ivars().views;
-        views
-            .previous_sidebar
-            .replace(views.sidebar.replace(Some(sidebar)));
+        SidebarView::new(target, self.language(), on_event, self.mtm())
     }
 
     fn show_page(&self) {
@@ -452,6 +448,7 @@ impl Controller {
     fn build_window(&self) {
         let window = window::build(ProtocolObject::from_ref(self), self.mtm());
         self.fill_window(&window);
+        window::remember_frame(&window);
         let _ = self.ivars().views.window.set(window);
     }
 
@@ -461,10 +458,14 @@ impl Controller {
         window.setTitle(&NSString::from_str(
             self.language().text(Key::SettingsTitle),
         ));
-        let (content, detail) = window::content(mtm);
-        self.build_sidebar(&content);
+        let sidebar = self.build_sidebar();
+        let page = PageHost::new(mtm);
+        let content = window::content(sidebar.view(), page.view(), mtm);
         let views = &self.ivars().views;
-        views.page.replace(Some(PageHost::new(detail)));
+        views
+            .previous_sidebar
+            .replace(views.sidebar.replace(Some(sidebar)));
+        views.page.replace(Some(page));
         views.previous_content.replace(window.contentView());
         window.setContentView(Some(&content));
     }

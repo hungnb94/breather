@@ -16,7 +16,7 @@ const BORDER_WIDTH: f64 = 1.0;
 const PADDING: f64 = 12.0;
 const SPACING: f64 = 8.0;
 /// The room for a row in the narrowest Settings window.
-pub const NARROWEST_ROW: f64 = 490.0;
+pub const NARROWEST_ROW: f64 = 480.0;
 
 /// A new box at the end of `page`, as wide as the page. Returns the column
 /// that takes its rows.

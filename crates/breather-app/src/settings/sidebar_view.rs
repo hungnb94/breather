@@ -15,13 +15,16 @@ use objc2_app_kit::{
     NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
     NSTableViewDropOperation, NSTextField, NSUpArrowFunctionKey, NSView,
 };
-use objc2_foundation::{NSArray, NSIndexSet, NSNotification, NSRect, NSString, ns_string};
+use objc2_foundation::{
+    NSArray, NSIndexSet, NSNotification, NSPoint, NSRect, NSSize, NSString, ns_string,
+};
 
 use super::sidebar::{self, Row, Selection};
-use super::window::{WINDOW, frame};
 
-pub const SIDEBAR_WIDTH: f64 = 210.0;
-const BUTTON_BAR: f64 = 76.0;
+pub const SIDEBAR_WIDTH: f64 = 220.0;
+const SIDE_MARGIN: f64 = 8.0;
+const END_MARGIN: f64 = 12.0;
+const LIST_WIDTH: f64 = SIDEBAR_WIDTH - 2.0 * SIDE_MARGIN;
 /// Carries the id of a dragged break.
 const DRAGGED_BREAK: &str = "io.github.hungnb94.breather.break";
 
@@ -39,6 +42,7 @@ pub struct Ivars {
     rows: RefCell<Vec<Row>>,
     /// Set while the table is filled, which is not a choice of the user.
     filling: Cell<bool>,
+    view: Retained<NSView>,
     table: OnceCell<Retained<NSTableView>>,
     /// The buttons that need a selected break.
     break_buttons: OnceCell<Vec<Retained<NSButton>>>,
@@ -124,10 +128,9 @@ define_class!(
 );
 
 impl SidebarView {
-    /// Builds the list into `content`. `target` takes the actions of the
+    /// `target` takes the actions of the
     /// buttons and keeps the sidebar as long as they are shown.
     pub fn new(
-        content: &NSView,
         target: &AnyObject,
         language: Language,
         on_event: impl Fn(ListEvent) + 'static,
@@ -138,13 +141,18 @@ impl SidebarView {
             on_event: Box::new(on_event),
             rows: RefCell::default(),
             filling: Cell::new(false),
+            view: NSView::new(mtm),
             table: OnceCell::new(),
             break_buttons: OnceCell::new(),
         });
         // SAFETY: `init` of `NSObject` takes no arguments and returns `Self`.
         let sidebar: Retained<Self> = unsafe { msg_send![super(this), init] };
-        sidebar.build(content, target);
+        sidebar.build(target);
         sidebar
+    }
+
+    pub fn view(&self) -> &NSView {
+        &self.ivars().view
     }
 
     /// Fills the list and selects the row of `selection`.
@@ -224,23 +232,17 @@ impl SidebarView {
         Some(centered(&label, self.mtm()))
     }
 
-    fn build(&self, content: &NSView, target: &AnyObject) {
-        let list = frame(
-            12.0,
-            BUTTON_BAR,
-            SIDEBAR_WIDTH,
-            WINDOW.height - BUTTON_BAR - 12.0,
-        );
-        let table = self.build_table(content, list);
+    fn build(&self, target: &AnyObject) {
+        let (list, table) = self.build_table();
 
         let add = self.list_button(target, Key::AddBreak, sel!(addBreak:));
         let duplicate = self.list_button(target, Key::Duplicate, sel!(duplicateBreak:));
         let delete = self.list_button(target, Key::Delete, sel!(deleteBreak:));
-        self.button_row(content, 12.0, &[&add, &duplicate, &delete]);
+        let lower = self.button_row(&[&add, &duplicate, &delete]);
 
         let up = self.list_button(target, Key::MoveUp, sel!(moveBreakUp:));
         let down = self.list_button(target, Key::MoveDown, sel!(moveBreakDown:));
-        self.button_row(content, 44.0, &[&up, &down]);
+        let upper = self.button_row(&[&up, &down]);
         // Command-Option with the arrows moves the selected break.
         for (button, arrow) in [(&up, NSUpArrowFunctionKey), (&down, NSDownArrowFunctionKey)] {
             let key = char::from_u32(arrow).map(String::from).unwrap_or_default();
@@ -249,6 +251,7 @@ impl SidebarView {
                 NSEventModifierFlags::Command | NSEventModifierFlags::Option,
             );
         }
+        self.place(&list, &upper, &lower);
         // Each is set here only.
         let _ = self.ivars().table.set(table);
         let _ = self
@@ -257,15 +260,17 @@ impl SidebarView {
             .set(vec![duplicate, delete, up, down]);
     }
 
-    fn build_table(&self, content: &NSView, place: NSRect) -> Retained<NSTableView> {
+    /// The table and the scroll view around it.
+    fn build_table(&self) -> (Retained<NSScrollView>, Retained<NSTableView>) {
         let mtm = self.mtm();
+        let place = NSRect::new(NSPoint::ZERO, NSSize::new(LIST_WIDTH, LIST_WIDTH));
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), place);
         scroll.setHasVerticalScroller(true);
         scroll.setBorderType(NSBorderType::BezelBorder);
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), place);
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("name"));
-        column.setWidth(SIDEBAR_WIDTH - 24.0);
+        column.setWidth(LIST_WIDTH - 8.0);
         table.addTableColumn(&column);
         table.setHeaderView(None);
         table.setAllowsEmptySelection(false);
@@ -278,23 +283,49 @@ impl SidebarView {
             table.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         scroll.setDocumentView(Some(&table));
-        content.addSubview(&scroll);
 
         table.registerForDraggedTypes(&NSArray::from_slice(&[ns_string!(DRAGGED_BREAK)]));
         table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
-        table
+        (scroll, table)
     }
 
-    /// Buttons side by side under the list. A stack gives each the width of
-    /// its title in every language.
-    fn button_row(&self, content: &NSView, y: f64, buttons: &[&NSButton]) {
+    /// Buttons side by side. A stack gives each the width of its title in
+    /// every language.
+    fn button_row(&self, buttons: &[&NSButton]) -> Retained<NSStackView> {
         let row = NSStackView::new(self.mtm());
         row.setSpacing(4.0);
-        row.setFrame(frame(12.0, y, SIDEBAR_WIDTH, 28.0));
         for button in buttons {
             row.addArrangedSubview(button);
         }
-        content.addSubview(&row);
+        row
+    }
+
+    /// The list above the two rows of buttons.
+    fn place(&self, list: &NSView, upper: &NSView, lower: &NSView) {
+        let pane = &self.ivars().view;
+        for view in [list, upper, lower] {
+            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            pane.addSubview(view);
+            view.leadingAnchor()
+                .constraintEqualToAnchor_constant(&pane.leadingAnchor(), SIDE_MARGIN)
+                .setActive(true);
+        }
+        for pin in [
+            list.trailingAnchor()
+                .constraintEqualToAnchor_constant(&pane.trailingAnchor(), -SIDE_MARGIN),
+            list.topAnchor()
+                .constraintEqualToAnchor_constant(&pane.topAnchor(), END_MARGIN),
+            upper
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&list.bottomAnchor(), SIDE_MARGIN),
+            lower
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&upper.bottomAnchor(), 4.0),
+            pane.bottomAnchor()
+                .constraintEqualToAnchor_constant(&lower.bottomAnchor(), END_MARGIN),
+        ] {
+            pin.setActive(true);
+        }
     }
 
     fn list_button(&self, target: &AnyObject, title: Key, action: Sel) -> Retained<NSButton> {
