@@ -21,6 +21,7 @@ mod schedule_text;
 mod sidebar;
 mod sidebar_view;
 mod start_mode;
+mod swatches;
 mod theme_choice;
 mod themes;
 mod window;

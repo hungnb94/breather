@@ -12,7 +12,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSColorSpace, NSColorWell, NSControl, NSControlStateValue,
     NSControlStateValueOff, NSControlStateValueOn, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSFont, NSLayoutAttribute, NSPopUpButton, NSSegmentSwitchTracking,
+    NSDatePickerStyle, NSFont, NSImage, NSLayoutAttribute, NSPopUpButton, NSSegmentSwitchTracking,
     NSSegmentedControl, NSSlider, NSStackView, NSSwitch, NSTextField, NSTextFieldDelegate,
     NSUserInterfaceLayoutOrientation, NSView,
 };
@@ -588,8 +588,32 @@ impl<'a> Form<'a> {
         self.row(label, &[&picker]);
     }
 
-    pub fn color(&mut self, label: Key, shown: Rgb, apply: impl Fn(Rgb, &mut Config) + 'static) {
-        let label = self.text_of(label);
+    /// A button that shows `picture` alone, which applies `apply` and rebuilds
+    /// the page. VoiceOver reads `label`, and whether it is the `chosen` one.
+    pub fn picture_button(
+        &mut self,
+        picture: &NSImage,
+        label: &str,
+        chosen: bool,
+        apply: impl Fn(&mut Config) + 'static,
+    ) -> Retained<NSButton> {
+        // SAFETY: the target and the action are set by `bind`.
+        let button =
+            unsafe { NSButton::buttonWithImage_target_action(picture, None, None, self.mtm) };
+        button.setBordered(false);
+        button.setAccessibilitySelected(chosen);
+        let pressed = move |_: &NSControl, config: &mut Config| apply(config);
+        self.bind(&button, label, Box::new(pressed), None, After::Rebuild);
+        button
+    }
+
+    /// A color well for the caller to place in a row.
+    pub fn inline_color(
+        &mut self,
+        label: &str,
+        shown: Rgb,
+        apply: impl Fn(Rgb, &mut Config) + 'static,
+    ) -> Retained<NSColorWell> {
         let well = NSColorWell::initWithFrame(NSColorWell::alloc(self.mtm), NSRect::ZERO);
         let part = |value: u8| f64::from(value) / 255.0;
         well.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(
@@ -608,7 +632,7 @@ impl<'a> Form<'a> {
             }
         };
         self.bind(&well, label, Box::new(read), None, After::Stay);
-        self.row(label, &[&well]);
+        well
     }
 
     /// A slider from 10 to 100 with its value next to it.

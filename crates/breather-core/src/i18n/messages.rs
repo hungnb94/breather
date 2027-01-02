@@ -152,6 +152,12 @@ messages! {
     GradientPlum: "Plum", "Mận", "紫李";
     GradientEmber: "Ember", "Than hồng", "余烬";
     GradientMidnight: "Midnight", "Nửa đêm", "午夜";
+    ColorCharcoal: "Charcoal", "Than chì", "炭灰";
+    ColorNavy: "Navy", "Xanh hải quân", "藏青";
+    ColorPine: "Pine", "Xanh thông", "松绿";
+    ColorPlum: "Violet", "Tím", "紫色";
+    ColorWine: "Wine", "Rượu vang", "酒红";
+    ColorSlate: "Slate", "Xám đá", "石板灰";
     Color: "Color", "Màu", "颜色";
     Opacity: "Background opacity", "Độ đậm của nền", "背景不透明度";
     FadeIn: "Fade in (seconds)", "Hiện dần (giây)", "淡入（秒）";

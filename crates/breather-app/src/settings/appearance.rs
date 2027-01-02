@@ -5,6 +5,7 @@ use breather_core::config::{
 use breather_core::i18n::Key;
 
 use super::form::{Form, edit_break};
+use super::swatches;
 
 const SCOPES: [ScreenScope; 2] = [ScreenScope::All, ScreenScope::Active];
 
@@ -38,37 +39,6 @@ fn kind_of(background: Background) -> usize {
         Background::RandomColor => 2,
         Background::Gradient { .. } => 3,
     }
-}
-
-fn name_of(gradient: GradientPreset) -> Key {
-    match gradient {
-        GradientPreset::Ocean => Key::GradientOcean,
-        GradientPreset::Forest => Key::GradientForest,
-        GradientPreset::Dusk => Key::GradientDusk,
-        GradientPreset::Plum => Key::GradientPlum,
-        GradientPreset::Ember => Key::GradientEmber,
-        GradientPreset::Midnight => Key::GradientMidnight,
-    }
-}
-
-fn gradient_popup(form: &mut Form<'_>, id: BreakId, shown: GradientPreset) {
-    let titles = GradientPreset::ALL.map(|preset| form.text_of(name_of(preset)));
-    let selected = GradientPreset::ALL
-        .iter()
-        .position(|preset| *preset == shown)
-        .unwrap_or(0);
-    form.popup(
-        Key::BackgroundGradient,
-        &titles,
-        selected,
-        move |chosen, config| {
-            if let Some(&gradient) = GradientPreset::ALL.get(chosen) {
-                edit(config, id, |appearance| {
-                    appearance.background = Background::Gradient { gradient };
-                });
-            }
-        },
-    );
 }
 
 /// Seconds such as `1.5`, as milliseconds.
@@ -124,16 +94,18 @@ pub fn background_rows(form: &mut Form<'_>, entry: &BreakConfig) {
             });
         },
     );
-    if let Background::Color { color } = shown.background {
-        form.color(Key::Color, color, move |color, config| {
-            edit(config, id, |appearance| {
-                appearance.background = Background::Color { color };
-            });
+    let free = match shown.background {
+        Background::Color { color } => color,
+        Background::Gradient { .. } => DEFAULT_COLOR,
+        Background::Blur | Background::RandomColor => return,
+    };
+    let label = form.text_of(Key::Color);
+    let well = form.inline_color(label, free, move |color, config| {
+        edit(config, id, |appearance| {
+            appearance.background = Background::Color { color };
         });
-    }
-    if let Background::Gradient { gradient } = shown.background {
-        gradient_popup(form, id, gradient);
-    }
+    });
+    swatches::rows(form, id, shown.background, &well);
 }
 
 pub fn opacity(form: &mut Form<'_>, entry: &BreakConfig) {
