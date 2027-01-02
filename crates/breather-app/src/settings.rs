@@ -21,6 +21,7 @@ mod sidebar_view;
 mod start_mode;
 mod theme_choice;
 mod themes;
+mod window;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
@@ -31,24 +32,23 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSControl, NSControlTextEditingDelegate, NSScrollView, NSSwitch, NSTextFieldDelegate, NSView,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSControl, NSControlTextEditingDelegate, NSSwitch, NSTextFieldDelegate, NSView, NSWindow,
+    NSWindowDelegate,
 };
-use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSNotification, NSString};
 
 use crate::notice::Notice;
 use crate::runtime::{ReadLog, Runtime};
 use crate::system::calendar;
-use crate::window;
+use crate::window as app_window;
 use activity::ActivityViews;
 use break_edits::Direction;
 use form::{After, Binding, FailureLine, FailureSource, Form, Page, Typing, set_switch};
 use page_host::PageHost;
 use recorder::Recorder;
 use sidebar::Selection;
-use sidebar_view::{ListEvent, SIDEBAR_WIDTH, SidebarView};
+use sidebar_view::{ListEvent, SidebarView};
 
-const WINDOW: NSSize = NSSize::new(860.0, 620.0);
 type EnabledSwitch = Retained<NSSwitch>;
 
 #[derive(Default)]
@@ -450,9 +450,7 @@ impl Controller {
     }
 
     fn build_window(&self) {
-        let window = window::closable(WINDOW, NSWindowStyleMask::Miniaturizable, self.mtm());
-        window.setDelegate(Some(ProtocolObject::from_ref(self)));
-        window.center();
+        let window = window::build(ProtocolObject::from_ref(self), self.mtm());
         self.fill_window(&window);
         let _ = self.ivars().views.window.set(window);
     }
@@ -463,29 +461,13 @@ impl Controller {
         window.setTitle(&NSString::from_str(
             self.language().text(Key::SettingsTitle),
         ));
-        let content = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, WINDOW));
+        let (content, detail) = window::content(mtm);
         self.build_sidebar(&content);
-        let detail = NSScrollView::initWithFrame(
-            NSScrollView::alloc(mtm),
-            frame(
-                SIDEBAR_WIDTH + 24.0,
-                12.0,
-                WINDOW.width - SIDEBAR_WIDTH - 36.0,
-                WINDOW.height - 24.0,
-            ),
-        );
-        detail.setHasVerticalScroller(true);
-        detail.setDrawsBackground(false);
-        content.addSubview(&detail);
         let views = &self.ivars().views;
         views.page.replace(Some(PageHost::new(detail)));
         views.previous_content.replace(window.contentView());
         window.setContentView(Some(&content));
     }
-}
-
-fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
 fn break_page(
@@ -575,7 +557,7 @@ impl Settings {
         if !window.isVisible() {
             controller.reload();
         }
-        window::bring_to_front(window, controller.mtm());
+        app_window::bring_to_front(window, controller.mtm());
     }
 
     /// Shows a configuration that was changed outside this window.

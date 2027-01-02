@@ -18,7 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSIndexSet, NSNotification, NSRect, NSString, ns_string};
 
 use super::sidebar::{self, Row, Selection};
-use super::{WINDOW, frame};
+use super::window::{WINDOW, frame};
 
 pub const SIDEBAR_WIDTH: f64 = 210.0;
 const BUTTON_BAR: f64 = 76.0;
