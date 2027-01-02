@@ -329,8 +329,24 @@ impl Controller {
         }
         if rebuild {
             self.show_page();
-        } else if applied && binding.is_text() {
-            self.show_dragged(binding, &runtime.config());
+        } else if applied {
+            let config = runtime.config();
+            if binding.is_text() {
+                self.show_dragged(binding, &config);
+            }
+            self.repaint_preview(&config);
+        }
+    }
+
+    /// Brings the preview up to date on a page that is not built again.
+    fn repaint_preview(&self, config: &Config) {
+        let Selection::Break(id) = self.ivars().selection.get() else {
+            return;
+        };
+        if let Some(preview) = self.ivars().views.preview.borrow_mut().as_mut()
+            && let Some(entry) = config.break_by_id(id)
+        {
+            preview.paint(entry.appearance, self.mtm());
         }
     }
 

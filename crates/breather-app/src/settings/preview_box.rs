@@ -44,8 +44,15 @@ pub struct Look<'a> {
     pub name: &'a str,
 }
 
+/// Whether `new` has another backdrop than `old`.
+fn repaints(old: &Appearance, new: &Appearance) -> bool {
+    old.background != new.background || old.opacity != new.opacity
+}
+
 pub struct PreviewBox {
     view: Retained<NSView>,
+    backdrop: Retained<NSView>,
+    appearance: Appearance,
     stage: Option<Stage>,
     loads: Loads,
 }
@@ -66,7 +73,8 @@ impl PreviewBox {
             pin.setActive(true);
         }
         view.setAppearance(text_appearance(look.appearance.background).as_deref());
-        view.addSubview(&behind(&look.appearance, bounds, mtm));
+        let backdrop = behind(&look.appearance, bounds, mtm);
+        view.addSubview(&backdrop);
         let stage = match card_symbol(look.scene) {
             Some(symbol) => {
                 add_card(&view, symbol, look.name, mtm);
@@ -74,11 +82,30 @@ impl PreviewBox {
             }
             None => add_theme(&view, look.scene, language, &loads, mtm),
         };
-        Self { view, stage, loads }
+        Self {
+            view,
+            backdrop,
+            appearance: look.appearance,
+            stage,
+            loads,
+        }
     }
 
     pub fn view(&self) -> &NSView {
         &self.view
+    }
+
+    /// Follows a background or an opacity that is being dragged.
+    pub fn paint(&mut self, appearance: Appearance, mtm: MainThreadMarker) {
+        if !repaints(&self.appearance, &appearance) {
+            return;
+        }
+        self.appearance = appearance;
+        self.view
+            .setAppearance(text_appearance(appearance.background).as_deref());
+        let backdrop = behind(&appearance, self.view.bounds(), mtm);
+        self.view.replaceSubview_with(&self.backdrop, &backdrop);
+        self.backdrop = backdrop;
     }
 
     /// Brings in the picture the theme waits for.
@@ -165,7 +192,27 @@ fn add_card(view: &NSView, symbol: &str, name: &str, mtm: MainThreadMarker) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use breather_core::config::{Background, BreakConfig, BreakId};
     use breather_core::theme::library::PictureFit;
+
+    #[test]
+    fn only_the_background_and_the_opacity_paint_the_box_anew() {
+        let old = BreakConfig::normal(BreakId(1)).appearance;
+        let mut faded = old;
+        faded.opacity -= 1;
+        let blurred = Appearance {
+            background: Background::Blur,
+            ..old
+        };
+        let slower = Appearance {
+            fade_in_ms: old.fade_in_ms + 1,
+            ..old
+        };
+
+        assert!(repaints(&old, &faded));
+        assert!(repaints(&old, &blurred));
+        assert!(!repaints(&old, &slower));
+    }
 
     #[test]
     fn a_page_is_never_loaded_into_the_box() {
