@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "breather-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2",
  "breather-core",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "breather-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "serde",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tempfile",
 ]
