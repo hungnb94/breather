@@ -7,8 +7,9 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSSegmentSwitchTracking, NSSegmentedControl, NSSplitView,
-    NSSplitViewDividerStyle, NSToolbar, NSToolbarDelegate, NSToolbarFlexibleSpaceItemIdentifier,
-    NSToolbarItem, NSToolbarItemIdentifier, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSSplitViewDividerStyle, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
+    NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarItemIdentifier, NSView, NSWindow,
+    NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, ns_string};
 
@@ -118,6 +119,8 @@ impl ModeSwitch {
             ns_string!("BreatherSettingsToolbar"),
         );
         toolbar.setDelegate(Some(ProtocolObject::from_ref(&*switch)));
+        // Room for labels under the items would leave a strip under the title.
+        toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
         window.setToolbar(Some(&toolbar));
         switch
     }
@@ -135,13 +138,15 @@ pub fn build(
     let window = window::closable(FIRST_SIZE, style, mtm);
     window.setContentMinSize(SMALLEST_SIZE);
     window.setDelegate(Some(delegate));
-    window.center();
     window
 }
 
-/// Gives the window the size and place of the last time, and keeps them from
-/// now on. Call once the content is there.
+/// Gives the window the size and place of the last time, or the first size in
+/// the middle of the screen, and keeps them from now on. Call once the content
+/// and the toolbar are there, as both can change the size.
 pub fn remember_frame(window: &NSWindow) {
+    window.setContentSize(FIRST_SIZE);
+    window.center();
     window.setFrameAutosaveName(ns_string!("BreatherSettings"));
 }
 
